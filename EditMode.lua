@@ -485,7 +485,8 @@ end
 local function refreshOverlay(entry)
     local overlay = entry.overlay
     if not overlay or dragging == entry then return end
-    if entry.removed then
+    -- entry.isActive: the module says the frame is switched off right now (hidden gryphon ends); no outline then.
+    if entry.removed or (entry.isActive and not entry.isActive()) then
         overlay:Hide()
         return
     end
@@ -707,6 +708,7 @@ shown:SetScript("OnClick", function(self)
     entry.config.hidden = not self:GetChecked() or nil
     applyShown(entry)
     refreshOverlay(entry)
+    if entry.onShownChanged then entry.onShownChanged() end
     schedule()
 end)
 
@@ -1083,6 +1085,22 @@ end
 -- Gryphons: each end cap moves on its own (holder frames from StockPanels.lua). Classic and Retail keep separate
 -- spots in config.positions.classic/retail; config.position is the spot of the current layout (swapGryphonSpots).
 local gryphonEntries = {}
+local gryphonBox -- the "Show gryphons" switch of the editor panel (PLAYER_LOGIN)
+-- An end is shown when both editor switches allow it and its own "Show" switch is on (capAlpha in
+-- StockPanels.lua). A hidden end has no outline; the "Show gryphons" switch brings both ends back.
+local function gryphonShown(entry)
+    return settings ~= nil and settings.showGryphons ~= false and settings.barArtHidden ~= true
+        and not (entry.config and entry.config.hidden == true)
+end
+local function anyGryphonHidden()
+    for _, entry in ipairs(gryphonEntries) do
+        if entry.config and entry.config.hidden == true then return true end
+    end
+    return false
+end
+local function refreshGryphonBox()
+    if gryphonBox and gryphonBox.Refresh then gryphonBox:Refresh() end
+end
 local function barLayoutKey()
     return settings and settings.barLayout == "retail" and "retail" or "classic"
 end
@@ -1102,6 +1120,8 @@ for index, name in ipairs(ui.GryphonHolders or {}) do
             local position = entry.config and entry.config.position
             if type(position) == "table" then gryphonSpots(entry)[barLayoutKey()] = { position[1], position[2] } end
         end
+        entry.isActive = function() return gryphonShown(entry) end
+        entry.onShownChanged = refreshGryphonBox
         gryphonEntries[#gryphonEntries + 1] = entry
     end
 end
@@ -1236,6 +1256,7 @@ end
 editor:SetScript("OnShow", function()
     placeEditor()
     redrawGrid()
+    refreshGryphonBox()
     for _, entry in ipairs(entries) do
         if not entry.overlay then createOverlay(entry) end
         refreshOverlay(entry)
@@ -1421,11 +1442,33 @@ driver:SetScript("OnEvent", function(self, event)
         snapControl:SetPoint("TOPLEFT", 196, -38)
         ui.Slider(editor, "editGridSpacing", ru and "Шаг сетки" or "Grid spacing", -81,
             { 8, 64, 4, 24 }, redrawGrid)
-        ui.Checkbox(editor, "showGryphons", ru and "Показывать грифонов" or "Show gryphons", -105,
-            true, ui.ApplyGryphons, nil, 188)
+        -- Ticked only while both ends are shown; ticking it also brings back an end switched off with its own
+        -- "Show" switch (config.hidden).
+        gryphonBox = ui.Checkbox(editor, "showGryphons", ru and "Показывать грифонов" or "Show gryphons", -105,
+            true, function()
+                if settings.showGryphons ~= false then
+                    for _, entry in ipairs(gryphonEntries) do
+                        if entry.config and entry.config.hidden == true then
+                            entry.config.hidden = nil
+                            applyShown(entry)
+                        end
+                    end
+                end
+                if ui.ApplyGryphons then ui.ApplyGryphons() end
+                schedule()
+            end, nil, 188)
+        if gryphonBox and gryphonBox.access then
+            local access = gryphonBox.access
+            access.get = function() return settings.showGryphons ~= false and not anyGryphonHidden() end
+            access.isDefault = function() return access.get() end
+            refreshGryphonBox()
+        end
         -- Only the buttons: no stock bar backgrounds and no gryphons (`barArtHidden`, StockPanels.lua).
         ui.Checkbox(editor, "barArtHidden", ru and "Без фона панелей и грифонов" or "No bar background or gryphons",
-            -133, false, function() if ui.ActionBars then ui.ActionBars.Apply() end end, nil, 250)
+            -133, false, function()
+                if ui.ActionBars then ui.ActionBars.Apply() end
+                schedule()
+            end, nil, 250)
         -- Gryphon look: each click moves to the next style (by faction, gryphon, wyvern, the earlier lions).
         local styleNames = {
             faction = ru and "по фракции" or "by faction", gryphon = ru and "грифон" or "gryphon",

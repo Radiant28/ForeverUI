@@ -142,8 +142,22 @@ end
 
 local settings = {}
 local ui = { russian = true, Settings = function() return settings end }
-function ui.Checkbox(parent) return new("CheckButton", nil, parent) end
-ui.Slider = ui.Checkbox
+function ui.Slider(parent) return new("CheckButton", nil, parent) end
+-- Like Core/Compat.lua: the row reads and writes settings[key] through row.access, a click flips access.get().
+local checkboxes = {}
+function ui.Checkbox(parent, key, _, _, default, apply)
+    local row = new("CheckButton", nil, parent)
+    if type(settings[key]) ~= "boolean" then settings[key] = default end
+    row.access = {
+        get = function() return settings[key] end,
+        set = function(value) settings[key] = value; apply(); row:Refresh() end,
+    }
+    function row:Refresh() self.checked = self.access.get() and true or false end
+    function row:Click() self.access.set(not self.access.get()) end
+    row:Refresh()
+    checkboxes[key] = row
+    return row
+end
 -- Gryphon holders (StockPanels.lua creates them before EditMode.lua loads).
 ui.GryphonHolders = { "ForeverStockUILeftGryphon", "ForeverStockUIRightGryphon" }
 for _, name in ipairs(ui.GryphonHolders) do new("Frame", name, UIParent) end
@@ -267,6 +281,54 @@ assert(leftSpot.position[1] == -800 and leftSpot.position[2] == -600, "Retail sp
 ui.ApplyEditLayout("classic")
 assert(leftSpot.position[1] == -100, "Classic spot back")
 
+-- Hidden gryphons have no outline; "Show gryphons" is ticked only while both ends show and brings both back.
+local function runOnce()
+    for frame in pairs(eventFrames) do
+        local update = frame.scripts.OnUpdate
+        if update then update(frame, 0.02) end
+    end
+end
+local gryphonBox, artBox = checkboxes.showGryphons, checkboxes.barArtHidden
+local leftOverlay, rightOverlay = overlayFor("Левый грифон"), overlayFor("Правый грифон")
+local leftHolder = ForeverStockUILeftGryphon
+runOnce()
+assert(leftOverlay:IsShown() and rightOverlay:IsShown() and gryphonBox:GetChecked(), "both ends shown")
+gryphonBox:Click()
+runOnce()
+assert(settings.showGryphons == false and not gryphonBox:GetChecked(), "gryphons switched off")
+assert(not leftOverlay:IsShown() and not rightOverlay:IsShown(), "no outlines for switched off gryphons")
+gryphonBox:Click()
+runOnce()
+assert(leftOverlay:IsShown() and rightOverlay:IsShown(), "outlines back")
+artBox:Click()
+runOnce()
+assert(not leftOverlay:IsShown() and not rightOverlay:IsShown(), "no outlines without bar art")
+assert(gryphonBox:GetChecked(), "the bar art switch leaves the gryphon switch alone")
+artBox:Click()
+runOnce()
+assert(leftOverlay:IsShown(), "outlines back with bar art")
+-- One end off with its own "Show" switch: its outline goes, the gryphon switch unticks.
+leftOverlay.scripts.OnClick(leftOverlay)
+assert(shownBox:IsShown() and shownBox:GetChecked(), "gryphon end has the Show switch")
+shownBox:SetChecked(false)
+shownBox.scripts.OnClick(shownBox)
+runOnce()
+assert(leftSpot.hidden == true and leftHolder:GetParent() == hider, "left end parked")
+assert(not leftOverlay:IsShown() and rightOverlay:IsShown(), "only the hidden end loses its outline")
+assert(settings.showGryphons ~= false and not gryphonBox:GetChecked(), "gryphon switch unticked for one end off")
+gryphonBox:Click()
+runOnce()
+assert(leftSpot.hidden == nil and leftHolder:GetParent() == UIParent, "ticking the switch brings the end back")
+assert(leftOverlay:IsShown() and gryphonBox:GetChecked() and settings.showGryphons == true, "both ends shown again")
+-- Reopened editor: the switch follows a gryphon hidden elsewhere (setup wizard, profile).
+ForeverStockUIEditMode:Hide()
+settings.editLayout.ForeverStockUIRightGryphon.hidden = true
+ForeverStockUIEditMode:Show()
+assert(not gryphonBox:GetChecked() and not rightOverlay:IsShown(), "state read again on open")
+settings.editLayout.ForeverStockUIRightGryphon.hidden = nil
+ForeverStockUIEditMode:Hide()
+ForeverStockUIEditMode:Show()
+
 -- Setup wizard API: a spot by point, a layout loaded in place, the stock spot back for frames without a position.
 local function runUpdates()
     for _ = 1, 2 do
@@ -349,4 +411,4 @@ local report = table.concat(lines, "\n")
 assert(report:find("PlayerFrame %+0%.0 %+12%.0"), "shift over the combat: " .. report)
 assert(report:find("1x PlayerFrame | UIParent%.lua:100 `UIParent_ManageFramePositions'"), "caller counted once: " .. report)
 
-print("EditModeFrames OK: Retail look before measuring, pet and totem grids, buff and debuff grids, row limit, hiding auras, Show switch, popup sliders, setup API (place, load in place, stock spots back)")
+print("EditModeFrames OK: Retail look before measuring, pet and totem grids, buff and debuff grids, row limit, hiding auras, Show switch, popup sliders, hidden gryphons without outlines, setup API (place, load in place, stock spots back)")
