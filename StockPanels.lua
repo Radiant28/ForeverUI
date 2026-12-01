@@ -444,6 +444,138 @@ local function applyXpBar()
     end
 end
 
+-- Retail reputation bar (watched faction). The client anchors ReputationWatchBar to MainMenuBar at 1024 px
+-- (ReputationWatchBar_Update: on top of the bar below the level cap, over its top strip at the cap); in the Retail
+-- stack that put it next to the bottom row of buttons, under them and out to the micro menu. In Retail it takes the
+-- XP bar's width and look: in the XP bar's place when that one is hidden (level cap, XP switched off), right under
+-- it otherwise (the Retail layout keeps that row free, EditLayouts.lua), above it only when there is no screen
+-- left under it (a layout saved before that row). A spot saved in Edit Mode wins. Classic gets the client's
+-- anchor, size and look back.
+local stockRep, repSkin
+local repRetail = false
+local REP_STOCK_ART = { "ReputationWatchBarTexture", "ReputationXPBarTexture" }
+
+local function framePoints(frame)
+    local saved = {}
+    for index = 1, frame:GetNumPoints() do saved[index] = { frame:GetPoint(index) } end
+    return saved
+end
+
+local function setPoints(frame, saved)
+    if not saved or #saved == 0 then return end
+    frame:ClearAllPoints()
+    for _, point in ipairs(saved) do frame:SetPoint(unpack(point, 1, 5)) end
+end
+
+local function repEditSpot()
+    local entry = ui.EditMode and ui.EditMode.Entry and ui.EditMode.Entry("ReputationWatchBar")
+    local position = entry and entry.config and entry.config.position
+    return type(position) == "table" and type(position[1]) == "number" and type(position[2]) == "number"
+end
+
+-- The client's own anchor of the bar and of its text, read right after ReputationWatchBar_Update set them. The
+-- client hides or shows the XP bar inside that update, and our OnShow/OnHide hook may already have put the Retail
+-- anchor back (on the XP bar, the text on the bar itself): that one is not the client's.
+local function relativeOf(frame)
+    if frame:GetNumPoints() == 0 then return nil end
+    return select(2, frame:GetPoint(1))
+end
+local function captureClientRep()
+    local bar, text = ReputationWatchBar, ReputationWatchStatusBarText
+    if not stockRep or not bar then return end
+    local relative = relativeOf(bar)
+    if relative and relative ~= MainMenuExpBar then stockRep.points = framePoints(bar) end
+    relative = text and relativeOf(text)
+    if relative and relative ~= bar then stockRep.text = framePoints(text) end
+end
+
+local function applyRepBar()
+    local bar, status, xp = ReputationWatchBar, ReputationWatchStatusBar, MainMenuExpBar
+    if not bar or not status or not xp then return end
+    if (bar:IsProtected() or xp:IsProtected()) and InCombatLockdown() then
+        ui.RunOutOfCombat("fui-repbar", applyRepBar)
+        return
+    end
+    local retail = retailLayout()
+    if not retail then
+        if not repRetail then return end
+        repRetail = false
+        bar:SetWidth(stockRep.width)
+        bar:SetHeight(stockRep.height)
+        setPoints(status, stockRep.status)
+        if not repEditSpot() then setPoints(bar, stockRep.points) end
+        if ReputationWatchStatusBarText then setPoints(ReputationWatchStatusBarText, stockRep.text) end
+        repSkin.back:SetAlpha(0)
+        repSkin.border:SetAlpha(0)
+        for _, entry in ipairs(repSkin.stock) do entry[1]:SetAlpha(entry[2]) end
+        return
+    end
+    if not stockRep then
+        stockRep = { width = bar:GetWidth(), height = bar:GetHeight(), points = framePoints(bar),
+            status = framePoints(status),
+            text = ReputationWatchStatusBarText and framePoints(ReputationWatchStatusBarText) }
+        -- The stock strips sit on the overlay frame above the status bar; the Retail border goes there too.
+        local overlay = ReputationWatchBarOverlayFrame
+            or (ReputationWatchBarTexture0 and ReputationWatchBarTexture0:GetParent()) or bar
+        repSkin = { back = status:CreateTexture(nil, "BACKGROUND", nil, -8),
+            border = overlay:CreateTexture(nil, "ARTWORK", nil, 7), stock = {} }
+        repSkin.back:SetPoint("TOPLEFT", bar, "TOPLEFT", -1, 0)
+        repSkin.back:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 2, 0)
+        repSkin.back:SetTexture(xpSheet)
+        repSkin.back:SetTexCoord(0, 570 / 1024, 20 / 256, 29 / 256)
+        repSkin.border:SetPoint("TOPLEFT", bar, "TOPLEFT", -3, 3)
+        repSkin.border:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 3, -6)
+        repSkin.border:SetTexture(xpSheet)
+        repSkin.border:SetTexCoord(1 / 1024, 572 / 1024, 1 / 256, 18 / 256)
+        for _, prefix in ipairs(REP_STOCK_ART) do
+            for index = 0, 3 do
+                local texture = _G[prefix .. index]
+                if texture then repSkin.stock[#repSkin.stock + 1] = { texture, texture:GetAlpha() } end
+            end
+        end
+    end
+    repRetail = true
+    -- The client shows and hides its strips on every update; alpha keeps them out of the Retail look.
+    for _, entry in ipairs(repSkin.stock) do entry[1]:SetAlpha(0) end
+    repSkin.back:SetAlpha(1)
+    repSkin.border:SetAlpha(1)
+    bar:SetHeight(XP_HEIGHT)
+    status:ClearAllPoints()
+    status:SetAllPoints(bar)
+    if ReputationWatchStatusBarText then
+        ReputationWatchStatusBarText:ClearAllPoints()
+        ReputationWatchStatusBarText:SetPoint("CENTER", bar, "CENTER", 0, 1)
+    end
+    if repEditSpot() then
+        -- Edit Mode puts it back on the saved spot (one TOPRIGHT point), so the width is set here.
+        bar:SetWidth(xp:GetWidth())
+        if ui.RefreshEditLayout then ui.RefreshEditLayout() end
+        return
+    end
+    local gap = ui.RETAIL_BAR_GAP or 4
+    bar:ClearAllPoints()
+    if not xp:IsShown() then
+        bar:SetPoint("TOPLEFT", xp, "TOPLEFT", 0, 0)
+        bar:SetPoint("TOPRIGHT", xp, "TOPRIGHT", 0, 0)
+        return
+    end
+    -- Room under the XP bar, in screen px, down to the bottom of the screen.
+    local bottom, floor = xp:GetBottom(), UIParent and UIParent:GetBottom() or 0
+    local room = true
+    if bottom then
+        local need = (gap + XP_HEIGHT) * (bar:GetEffectiveScale() or 1)
+        local uiScale = UIParent and UIParent:GetEffectiveScale() or 1
+        room = bottom * (xp:GetEffectiveScale() or 1) - need >= (floor or 0) * uiScale - 0.5
+    end
+    if room then
+        bar:SetPoint("TOPLEFT", xp, "BOTTOMLEFT", 0, -gap)
+        bar:SetPoint("TOPRIGHT", xp, "BOTTOMRIGHT", 0, -gap)
+    else
+        bar:SetPoint("BOTTOMLEFT", xp, "TOPLEFT", 0, gap)
+        bar:SetPoint("BOTTOMRIGHT", xp, "TOPRIGHT", 0, gap)
+    end
+end
+
 -- The page arrows and number next to the main bar are not part of the Retail look.
 local function applyPager()
     local hidden = retailLayout()
@@ -492,6 +624,7 @@ local function applyArt()
     ui.ApplyGryphons()
     applyBags()
     applyXpBar()
+    applyRepBar()
     applyPager()
     if ui.MicroMenu and ui.MicroMenu.ApplyLayout then ui.MicroMenu.ApplyLayout() end
     fitTexts()
@@ -722,8 +855,20 @@ ui.ActionBars.WingOutsets = wingOutsets
 ui.ActionBars.wings = wings
 ui.ActionBars.bonusWings = bonusWings
 ui.ActionBars.LayoutWings = layoutWings
--- The XP and reputation bars come and go (level cap, watched faction); keep the backdrops off them.
-if ReputationWatchBar_Update then hooksecurefunc("ReputationWatchBar_Update", layoutWings) end
+-- The XP and reputation bars come and go (level cap, watched faction); keep the backdrops off them. The client
+-- re-anchors the reputation bar there (and moves frames in UIParent_ManageFramePositions): the Retail spot is set
+-- again after it.
+if ReputationWatchBar_Update then
+    hooksecurefunc("ReputationWatchBar_Update", function()
+        captureClientRep()
+        applyRepBar()
+        layoutWings()
+    end)
+end
+-- No OnShow/OnHide hook on the XP bar: the client shows and hides it inside ReputationWatchBar_Update, so such a
+-- hook would put the Retail anchor back before the client's own one is read above.
+if UIParent_ManageFramePositions then hooksecurefunc("UIParent_ManageFramePositions", applyRepBar) end
+ui.ActionBars.ApplyRepBar = applyRepBar
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 
 local function skinProgress(bar)

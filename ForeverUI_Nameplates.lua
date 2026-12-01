@@ -19,15 +19,22 @@ local WIDTH, HEIGHT, INSET = 120, 14, 2
 local NAME_INSET, NAME_HEIGHT = 2, 16
 -- Names may run past the bar by this share of its width, so long names are not cut to the bar.
 local NAME_SPILL = 0.3
-local AURA_COUNT = 4
+-- Aura icons per plate: cfg.auraCount (1..AURA_MAX, normalised by wfn.NormalizeStyle); slots are made on demand.
+local AURA_MAX = 12
 local INTERVAL = 0.05
 local CROWD_INTERVAL = 0.2
 local random = math.random
-local THREAT_GRACE = 0.15
+-- grace: how long a blinking native glow keeps its status. [status]: bar colour by ReadThreat status
+-- (cfg.threatColour): 1 = yellow native glow (about to pull), 2/3 = orange or red (the mob is on me).
+-- Status 0 or nil keeps the client's colour. One table: the main chunk is at the Lua 5.1 limit of 200 locals.
+local THREAT = { grace = 0.15, {1, 0.5, 0}, {1, 0.15, 0.85}, {1, 0.15, 0.85} }
+wfn.THREAT = THREAT -- the same colours on the top-edge target plate (ForeverUI_NameplateEdge.lua)
 
 local world = WorldFrame
 local driver = CreateFrame("Frame")
 local known, visible = {}, {}
+-- Shown plates (plate -> view) for the top-edge substitutes in ForeverUI_NameplateEdge.lua.
+wfn.visiblePlates = visible
 wfn.releasePreviewMouse = function()
     for _, view in pairs(visible) do
         for _, box in pairs(view.boxes) do
@@ -86,24 +93,26 @@ local defaults = {
     crowdSaver = true, crowdThreshold = 15,
     hideFriendlyInDungeons = true, hideTotems = false, hideMinions = true,
     stacking = true, stackForever = true, stackNearestFirst = true, stackBehindAlpha = 0.7, verticalSpacing = 0.90, maxDistance = 41,
-    edgeFade = true, edgeFadeInner = 100, edgeFadeOuter = 160,
-    plateOffsetX = 0, plateOffsetY = 8,
+    edgeFade = true, edgeFadeInner = 150, edgeFadeOuter = 175,
+    -- Over the top edge (ForeverUI_NameplateEdge.lua): the target's own plate and markers of the pack.
+    edgeTarget = true, edgeMarkers = true,
+    plateOffsetX = 0, plateOffsetY = 0,
     widthEnemy = WIDTH, widthFriend = WIDTH, heightEnemy = HEIGHT, heightFriend = HEIGHT,
     outerLine = 0.25, frameThickness = 1, targetGlow = true, targetGlowStrength = 0.85,
     sideGlow = false, sideGlowFriend = {0.30, 1, 0.42}, sideGlowStrength = 0.55,
-    glowSize = 1, glowBlend = "light", level = true,
+    glowSize = 1, glowBlend = "light", level = true, threatColour = true,
     cast = true, castWidthEnemy = 120, castWidthFriend = 120, castHeightEnemy = 15, castHeightFriend = 15,
     castX = 15, castY = 4, castTextSize = 8, castTextPlace = "inside", castTextAlign = "left",
     castIcon = true, castIconSize = 15, castColour = true, previewCast = true,
     castColourOpen = {0.29, 0.85, 0.38}, castColourBusy = {0.98, 0.58, 0.16}, castColourShut = {0.56, 0.56, 0.62},
     nameTextColour = {1, 1, 1},
     nameFont = "", castFont = "", nameSizeEnemy = 12, nameSizeFriend = 12,
-    nameColour = "white", nameOutline = "soft", namePlace = "above", nameAlign = "center", nameLift = 6, nameX = 0,
-    auraDebuffs = true, auraBuffs = true, auraMine = true, auraOthers = true, auraOthersClass = false,
+    nameColour = "white", nameOutline = "soft", namePlace = "above", nameAlign = "center", nameLift = 0, nameX = 0,
+    auraDebuffs = true, auraBuffs = false, auraMine = true, auraOthers = true, auraOthersClass = false,
     auraTimerText = true, auraTimerFont = "", auraTimerSize = 0, auraTimerOutline = "thin", auraTimerColour = {1, 1, 1},
-    classColourEnemy = true, classColourFriend = true, friendlyNameOnly = false, friendlyNPCNameOnly = true, clickFollowsPlate = true,
+    classColourEnemy = true, classColourFriend = true, friendlyNameOnly = true, friendlyNPCNameOnly = true, clickFollowsPlate = true,
     npcTitles = true, playerGuilds = true, subtitleSize = 10, nameReactionColour = true,
-    clickMatchBar = true, clickWidth = 100, clickHeight = 20, clickShowZone = false,
+    clickMatchBar = true, clickWidth = 100, clickHeight = 20, clickShowZone = false, clickExtendDown = 0,
     friendlyClickOffInCombat = true,
     hoverGlow = true, hoverGlowStrength = 0.45, hoverGlowColour = {1, 1, 1}, hoverAlpha = 1, hoverScale = 1.08,
 }
@@ -152,19 +161,25 @@ local function LoadConfig()
     if type(cfg.npcTitleCache) ~= "table" then cfg.npcTitleCache = {} end
     if type(cfg.npcEliteCache) ~= "table" then cfg.npcEliteCache = {} end
     if type(cfg.guildCache) ~= "table" then cfg.guildCache = {} end
+    -- Learning the gap to the model and lowering plates by it (2026-11-29) were removed the same day at the
+    -- user's request; their saved data goes.
+    cfg.modelGapCache, cfg.modelLower = nil, nil
     -- Removed 2026-11-28 with the other-faction investigation (client behaviour): faction cache and plate dumps.
     cfg.factionCache, cfg.platesDump, cfg.whyDump = nil, nil, nil
     cfg.crowdThreshold = Clamp(cfg.crowdThreshold, 5, 60, defaults.crowdThreshold)
     cfg.subtitleSize = Clamp(cfg.subtitleSize, 6, 18, defaults.subtitleSize)
     cfg.edgeFadeInner = Clamp(cfg.edgeFadeInner, 10, 190, defaults.edgeFadeInner)
     cfg.edgeFadeOuter = Clamp(cfg.edgeFadeOuter, 20, 200, defaults.edgeFadeOuter)
-    -- The edge-fade defaults moved from 60/120 to 100/160; profiles still on the old defaults follow them once.
-    if not cfg.edgeFadeDefault100 then
-        if cfg.edgeFadeInner == 60 and cfg.edgeFadeOuter == 120 then
+    -- The edge-fade defaults moved from 60/120 to 100/160 and on 2026-12-01 to 150/175; profiles still on an old
+    -- default follow the new one once, values set by hand stay.
+    if not cfg.edgeFadeDefault150 then
+        local inner, outer = cfg.edgeFadeInner, cfg.edgeFadeOuter
+        if (inner == 60 and outer == 120) or (inner == 100 and outer == 160) then
             cfg.edgeFadeInner, cfg.edgeFadeOuter = defaults.edgeFadeInner, defaults.edgeFadeOuter
         end
-        cfg.edgeFadeDefault100 = true
+        cfg.edgeFadeDefault150 = true
     end
+    cfg.edgeFadeDefault100 = nil
     -- The default spacing moved from 1.10 to 0.90; profiles still on the old default follow it once.
     if not cfg.spacingDefault090 then
         if abs(cfg.verticalSpacing - 1.10) < 0.001 then cfg.verticalSpacing = defaults.verticalSpacing end
@@ -180,6 +195,10 @@ local function LoadConfig()
     cfg.clickFollowsPlate = true
     cfg.clickWidth = Clamp(cfg.clickWidth, 20, 250, defaults.clickWidth)
     cfg.clickHeight = Clamp(cfg.clickHeight, 4, 80, defaults.clickHeight)
+    -- The click area below the bar (2026-11-29, up to 60 px) is gone with the plate list: plates in a list
+    -- would cover each other's bars with it. The mechanism stays (wfn.PlateExt) at 0.
+    cfg.clickExtendDown, cfg.clickExtendDefault30, cfg.clickExtendDefault60 = 0, nil, nil
+    if not InCombatLockdown() then wfn.clickExt = 0 end
     cfg.hoverGlowStrength = Clamp(cfg.hoverGlowStrength, 0, 1, defaults.hoverGlowStrength)
     cfg.hoverAlpha = Clamp(cfg.hoverAlpha, 0.1, 1, defaults.hoverAlpha)
     cfg.hoverScale = Clamp(cfg.hoverScale, 1, 1.5, defaults.hoverScale)
@@ -190,6 +209,23 @@ local function LoadConfig()
     if cfg.auraTimerOutline ~= "none" and cfg.auraTimerOutline ~= "thick" then cfg.auraTimerOutline = "thin" end
     wfn.LoadBoxes(cfg)
     wfn.NormalizeStyle()
+    -- The plate list (2026-11-29): the name sits on the bar's top edge and the auras left of the bar. Profiles
+    -- still on the old defaults (name 6 px above the bar, aura row 4 px above the name) follow once.
+    -- The default lift moved from 8 px to 0 (plates closer to the model); profiles still on 8 follow once.
+    if not cfg.modelLowerSet then
+        if cfg.plateOffsetY == 8 then cfg.plateOffsetY = 0 end
+        cfg.modelLowerSet = true
+    end
+    if not cfg.plateList then
+        if cfg.nameLift == 6 then cfg.nameLift = 0 end
+        cfg.plateList = true
+    end
+    -- The auras went back above the name the same day; a profile moved from 4 to 0 for the row left of the bar
+    -- gets its 4 back once.
+    if not cfg.auraAboveSet then
+        if cfg.plateList and cfg.auraOffsetY == 0 then cfg.auraOffsetY = 4 end
+        cfg.auraAboveSet = true
+    end
 end
 
 local function SetSupportedCVar(name, value)
@@ -237,6 +273,7 @@ local function CutLetters(name, limit)
     end
     return name
 end
+wfn.CutLetters = CutLetters -- the name of the top-edge target plate (ForeverUI_NameplateEdge.lua)
 
 -- Fitted names are cached by name, font and width: a pack of namesakes is measured once, not per plate.
 local fitted, fittedCount = {}, 0
@@ -283,6 +320,15 @@ local function Snap(value, pixel)
     return floor(value / pixel + 0.5) * pixel
 end
 
+-- Click area below the bar (`clickExtendDown`, plate units): the real frame is that much taller and the drawn
+-- plate sits that much above its bottom, so the bar stays where it was. `wfn.clickExt` is the value the plates
+-- were last sized with (it changes only out of combat, when plates can be resized); an ally plate shrunk for
+-- combat (`allyClicks`) has no extension. On `wfn`, not a local: the main chunk is at the 200-local limit.
+function wfn.PlateExt(plate)
+    local ext = wfn.clickExt or 0
+    return ext > 0 and plate:GetHeight() > ext and ext or 0
+end
+
 local function SnapChrome(view, friendly)
     local scale = view:GetEffectiveScale()
     if scale <= 0 then return end
@@ -297,7 +343,7 @@ local function SnapChrome(view, friendly)
         view.threatGlow:SetBlendMode(cfg.glowBlend == "colour" and "BLEND" or "ADD")
         local spill = floor(width * NAME_SPILL + 0.5)
         -- A new spill re-anchors the name (StyleName); pixel changes alone keep the anchors.
-        if spill ~= view.nameSpill then view.nameSpill, view.nameUnder = spill, nil end
+        if spill ~= view.nameSpill then view.nameSpill, view.namePlaced = spill, nil end
         view.nameWidth = width - 2 * (INSET + NAME_INSET) + spill
         view.fullName = nil
     end
@@ -309,7 +355,11 @@ local function SnapChrome(view, friendly)
     -- Convert offsets from the native scale so the gap stays steady as the overlay shrinks.
     local ratio = native:GetEffectiveScale() / scale
     local dx, dy = 0, 0
-    if not clickbox then dx, dy = cfg.plateOffsetX * ratio, cfg.plateOffsetY * ratio + (view.stackOffset or 0) end
+    if not clickbox then
+        dx, dy = cfg.plateOffsetX * ratio, cfg.plateOffsetY * ratio + (view.stackOffset or 0)
+    else
+        dy = wfn.PlateExt(clickbox) * ratio
+    end
     local x, y = native:GetCenter(), clickbox and native:GetBottom() or native:GetTop()
     if x and y then
         local left = x * ratio + dx - width / 2
@@ -333,7 +383,7 @@ local function ReadThreat(view, unit, inCombat, now)
         if r > 0.5 and b < 0.5 then status = g >= 0.9 and 1 or 2 end
     end
     if status ~= nil then
-        view.threatUntil = status > 0 and now + THREAT_GRACE or nil
+        view.threatUntil = status > 0 and now + THREAT.grace or nil
         return status
     end
     -- The native indicator can disappear for one scan while the client updates it.
@@ -427,28 +477,79 @@ local function UpdateRadial(slot, now, enabled)
     if not radial:IsShown() then radial:Show() end
 end
 
+local function MakeAuraSlot(view, i)
+    local slot = CreateFrame("Frame", nil, view.auraRow)
+    slot:Hide()
+    slot.icon = slot:CreateTexture(nil, "BACKGROUND")
+    slot.icon:SetPoint("TOPLEFT", slot, "TOPLEFT", 1, -1)
+    slot.icon:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", -1, 1)
+    slot.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    Chrome(slot, 56, 40, 32, 32):SetAllPoints(slot)
+    -- Keep both numbers above the cooldown sweep.
+    local text = CreateFrame("Frame", nil, slot)
+    text:SetAllPoints(slot)
+    text:SetFrameLevel(slot:GetFrameLevel() + 5)
+    slot.time = MakeText(text, 11)
+    slot.time:SetPoint("CENTER", text, "CENTER")
+    slot.count = MakeText(text, 8)
+    slot.count:SetPoint("BOTTOMRIGHT", text, "BOTTOMRIGHT", -1, 1)
+    view[i] = slot
+    view.auraSlots = i
+end
+
+local function AuraCount()
+    local count = tonumber(cfg.auraCount) or 8
+    return max(1, min(AURA_MAX, floor(count)))
+end
+
+-- Auras sit above the name, from its left edge to the right (back there 2026-11-29 at the user's request after
+-- a day left of the bar). Icons wrap into rows as wide as the bar (`view.auraPerRow`); the block grows upward:
+-- the first icons (debuffs) climb to the top rows and the later ones take the bottom row just above the name.
+-- `view.auraAbove` is how far the block reaches above the name, for the plate list (StackPlates makes room).
+-- On `wfn`, not a local: the main chunk is at the 200-local limit of Lua 5.1.
+function wfn.PlaceAuras(view, used)
+    if used == view.auraPlaced then return end
+    view.auraPlaced = used
+    local perRow, step = view.auraPerRow, view.auraStep
+    local rows = max(1, ceil(used / perRow))
+    view.auraRow:SetSize(perRow * step - view.auraGap, rows * step - view.auraGap)
+    view.auraAbove = used > 0 and view.auraY + rows * step - view.auraGap or 0
+    for i = 1, used do
+        local slot = view[i]
+        slot:ClearAllPoints()
+        slot:SetPoint("BOTTOMLEFT", view.auraRow, "BOTTOMLEFT", (i - 1) % perRow * step, (rows - ceil(i / perRow)) * step)
+    end
+end
+
 local function LayoutAuras(view)
-    local size, gap, x, y = cfg.auraSize, cfg.auraGap, cfg.auraOffsetX, cfg.auraOffsetY
+    local size, gap, x, y, count = cfg.auraSize, cfg.auraGap, cfg.auraOffsetX, cfg.auraOffsetY, AuraCount()
+    local width = view.chromeWidth or WIDTH
     if size == view.auraSize and gap == view.auraGap and x == view.auraX and y == view.auraY
-        and view.auraRevision == wfn.revision then return end
+        and count == view.auraCount and width == view.auraWidth and view.auraRevision == wfn.revision then return end
+    if count ~= view.auraCount then view.revision = nil end -- read the auras again into the new number of slots
     view.auraSize, view.auraGap, view.auraX, view.auraY, view.auraRevision = size, gap, x, y, wfn.revision
+    view.auraCount, view.auraWidth, view.auraStep = count, width, size + gap
+    view.auraPerRow = max(1, min(count, floor((width + gap) / (size + gap))))
+    for i = (view.auraSlots or 0) + 1, count do MakeAuraSlot(view, i) end
     local timerFont = wfn.Font(cfg.auraTimerFont)
     local outline = cfg.auraTimerOutline
     local flags = outline == "thick" and "THICKOUTLINE" or outline == "none" and "" or "OUTLINE"
     local timerSize = cfg.auraTimerSize > 0 and cfg.auraTimerSize or max(7, floor(size * 11 / 16 + 0.5))
     local tint = cfg.auraTimerColour
-    local row = view.auraRow
-    row:SetSize(AURA_COUNT * (size + gap) - gap, size)
-    row:SetPoint("BOTTOMLEFT", view.name, "TOPLEFT", x, y)
-    for i = 1, AURA_COUNT do
+    view.auraRow:ClearAllPoints()
+    view.auraRow:SetPoint("BOTTOMLEFT", view.name, "TOPLEFT", x, y)
+    local shown = 0
+    for i = 1, view.auraSlots do
         local slot = view[i]
         slot:SetSize(size, size)
-        slot:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", (i - 1) * (size + gap), 0)
         slot.time:SetFont(timerFont, timerSize, flags)
         slot.time:SetTextColor(tint[1], tint[2], tint[3])
         slot.count:SetFont(timerFont, max(6, floor(size / 2 + 0.5)), flags)
         slot.seconds = nil
+        if i > count then slot:Hide() elseif slot:IsShown() then shown = i end
     end
+    view.auraPlaced = nil
+    wfn.PlaceAuras(view, shown)
 end
 
 local function ClearAuraSweep(slot)
@@ -506,12 +607,14 @@ local function AuraAllowed(debuff, name, caster)
     end
     return GetSpellInfo(name) ~= nil
 end
+-- The same filter for the debuff row of the top-edge target plate (ForeverUI_NameplateEdge.lua).
+wfn.AuraAllowed = AuraAllowed
 
 local function UpdateAuras(view, unit, now)
-    local readAura, index, used = UnitDebuff, 1, 0
+    local readAura, index, used, limit = UnitDebuff, 1, 0, min(AuraCount(), view.auraSlots or 0)
     if unit and not (cfg.auraDebuffs and (cfg.auraMine or cfg.auraOthers)) then readAura = UnitBuff end
     if not cfg.auraBuffs and readAura == UnitBuff then unit = nil end
-    while unit and used < AURA_COUNT do
+    while unit and used < limit do
         local name, _, icon, count, _, duration, expires, caster = readAura(unit, index)
         if not name then
             if readAura == UnitBuff or not cfg.auraBuffs then break end
@@ -529,20 +632,21 @@ local function UpdateAuras(view, unit, now)
             end
         end
     end
-    for i = used + 1, AURA_COUNT do
+    for i = used + 1, view.auraSlots or 0 do
         local slot = view[i]
         ClearAuraSweep(slot)
         HideRadial(slot)
         UpdateAuraPulse(slot, 0, false)
         slot:Hide()
     end
+    if view.auraPerRow then wfn.PlaceAuras(view, used) end
 end
 
 local function UpdateTimers(view, now)
     local mode = cfg.auraTimerAnimation
     local sweep, pulse = mode == "sweep" or mode == "both", mode == "pulse" or mode == "both" or mode == "foreverPulse"
     local radial = mode == "forever" or mode == "foreverPulse"
-    for i = 1, AURA_COUNT do
+    for i = 1, view.auraSlots or 0 do
         local slot = view[i]
         if slot:IsShown() then
             local remaining = slot.expires > 0 and slot.expires - now or 0
@@ -659,12 +763,15 @@ end
 --  * `clickMatchBar` (default): exactly the drawn bar of this plate, its size times the plate's own
 --    scale (target and distance scaling). Without a view (the in-combat resizer) the unscaled bar.
 --  * otherwise the fixed `clickWidth` x `clickHeight`.
+-- Both add the area below the bar (`wfn.clickExt`, see PlateExt): the gap down to the model, the plate's own
+-- cast bar and subtitle. It does not scale with the plate.
 local function ClickSize(view)
-    if not cfg.clickMatchBar then return cfg.clickWidth, cfg.clickHeight end
+    local ext = wfn.clickExt or 0
+    if not cfg.clickMatchBar then return cfg.clickWidth, cfg.clickHeight + ext end
     local width = view and view.chromeWidth or max(cfg.widthEnemy, cfg.widthFriend)
     local height = view and view.chromeHeight or max(cfg.heightEnemy, cfg.heightFriend)
     local scale = view and view.drawScale or 1
-    return width * scale, height * scale
+    return width * scale, height * scale + ext
 end
 
 -- Out of combat the box follows the drawn bar as it scales; in combat the plates are protected and keep
@@ -748,6 +855,7 @@ local function ApplyClickSize()
         return
     end
     clickPending = nil
+    wfn.clickExt = cfg.clickExtendDown
     if resizer then
         if cfg.clickFollowsPlate then
             local width, height = ClickSize()
@@ -790,14 +898,27 @@ local function PlacePlate(view, plate)
     local width, height = plate:GetWidth(), plate:GetHeight()
     local left, bottom = NativeRect(plate, width, height)
     if not left then return end
+    -- With the area below the bar the frame is taller: its bottom goes that far under the spot where the
+    -- client would put a bar-only frame, whatever point the client anchors it by.
+    local ext = wfn.PlateExt(plate)
+    local _, barBottom = NativeRect(plate, width, height - ext)
     local plateScale = plate:GetEffectiveScale()
     local screenScale = world:GetEffectiveScale() / plateScale
     local screenRight, screenTop = (world:GetRight() or 0) * screenScale, (world:GetTop() or 0) * screenScale
     local dx = cfg.plateOffsetX
-    local dy = cfg.plateOffsetY + (view.stackRaise or 0) / plateScale
+    local dy = cfg.plateOffsetY + (view.stackRaise or 0) / plateScale + (barBottom - ext - bottom)
     local insetLeft, insetRight, insetTop, insetBottom = BIG, -BIG, -BIG, BIG
     if dx > 0 then insetLeft = -(left + dx) elseif dx < 0 then insetRight = screenRight - (left + width + dx) end
     if dy > 0 then insetBottom = -(bottom + dy) elseif dy < 0 then insetTop = screenTop - (bottom + height + dy) end
+    -- Top edge (2026-12-01): a tall mob's plate must not leave the screen upwards; the client hides it as soon as
+    -- the bar reaches the edge (/wfn edge). The clamp rect reaches above the frame by what is drawn over it (the
+    -- name and the aura rows, measured on the plate as it is now), so all of it stays 2 px under the edge.
+    local frameTop, viewScale = plate:GetTop(), view:GetEffectiveScale()
+    local drawnTop = (view.name:IsShown() and view.name:GetTop() or view:GetTop())
+    if frameTop and drawnTop and viewScale > 0 then
+        local above = (drawnTop + (view.auraAbove or 0)) * viewScale / plateScale - frameTop
+        insetTop = max(insetTop, max(0, above) + 2)
+    end
     if view.plateClamped0 == nil then view.plateClamped0 = plate:IsClampedToScreen() and true or false end
     if not view.clampSet then
         view.clampSet = true
@@ -980,24 +1101,6 @@ local function AddPlate(plate)
     local auraRow = CreateFrame("Frame", nil, top)
     view.auraRow = auraRow
 
-    for i = 1, AURA_COUNT do
-        local slot = CreateFrame("Frame", nil, auraRow)
-        slot:Hide()
-        slot.icon = slot:CreateTexture(nil, "BACKGROUND")
-        slot.icon:SetPoint("TOPLEFT", slot, "TOPLEFT", 1, -1)
-        slot.icon:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", -1, 1)
-        slot.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-        Chrome(slot, 56, 40, 32, 32):SetAllPoints(slot)
-        -- Keep both numbers above the cooldown sweep.
-        local text = CreateFrame("Frame", nil, slot)
-        text:SetAllPoints(slot)
-        text:SetFrameLevel(slot:GetFrameLevel() + 5)
-        slot.time = MakeText(text, 11)
-        slot.time:SetPoint("CENTER", text, "CENTER")
-        slot.count = MakeText(text, 8)
-        slot.count:SetPoint("BOTTOMRIGHT", text, "BOTTOMRIGHT", -1, 1)
-        view[i] = slot
-    end
     LayoutAuras(view)
 
     known[plate] = view
@@ -1545,14 +1648,16 @@ end
 
 -- Screen-edge fade, as in WoW: Forever: plates near the centre stay solid and fade out towards the
 -- periphery. Radii are percentages of half the screen height, measured from the screen centre.
+-- Horizontal only (2026-11-29, at the user's request): how far left or right of the screen centre the plate is,
+-- i.e. how far it is turned away from the camera's direction. Its height on screen never fades it. The radii
+-- stay in percent of half the screen height, so the horizontal fade is the same as before.
 local function EdgeFade(view)
-    local x, y = view.nativeHealth:GetCenter()
-    local centreX, centreY = world:GetCenter()
+    local x = view.nativeHealth:GetCenter()
+    local centreX = world:GetCenter()
     local height = world:GetHeight()
     if not x or not centreX or not height or height <= 0 then return 1 end
     local scale, worldScale = view.nativeHealth:GetEffectiveScale(), world:GetEffectiveScale()
-    local dx, dy = x * scale - centreX * worldScale, y * scale - centreY * worldScale
-    local radius = sqrt(dx * dx + dy * dy) / (height * worldScale / 2) * 100
+    local radius = abs(x * scale - centreX * worldScale) / (height * worldScale / 2) * 100
     local inner = cfg.edgeFadeInner
     local outer = max(cfg.edgeFadeOuter, inner + 1)
     if radius <= inner then return 1 end
@@ -1561,14 +1666,19 @@ local function EdgeFade(view)
     return 1 - t * t * (3 - 2 * t)
 end
 
--- Draw order: the target on top, then the plate under the cursor, then the rest.
-local PRIORITY_STRATA = { target = "MEDIUM", hover = "LOW" }
+-- Draw order: the plate under the cursor on top; the rest, the target included, lower plates over higher ones
+-- where they overlap (wfn.tabs below).
+local PRIORITY_STRATA = { hover = "LOW" }
 
 local function UpdatePerspective(view, plate, target, engaged, blend, combatFade, hovered)
     local depth = view:GetEffectiveDepth()
     local t = depth and depth > 0 and min(1, max(0, (depth - cfg.nearDepth) / (cfg.farDepth - cfg.nearDepth))) or 0
     t = t * t * (3 - 2 * t)
-    local scale = target and cfg.targetScale or 1 + (cfg.nonTargetScale - 1) * t
+    local base = 1 + (cfg.nonTargetScale - 1) * t
+    -- In the plate list the target and the hovered plate are not enlarged (they would cover the neighbours,
+    -- and the click areas cannot follow in combat); the halo marks them. `baseScale` feeds the list geometry.
+    view.baseScale = base
+    local scale = target and not view.inList and cfg.targetScale or base
     local alpha = target and cfg.targetAlpha or (cfg.fadeDistance and 1 + (cfg.nonTargetAlpha - 1) * t or 1)
     if not target and not engaged then alpha = min(alpha, cfg.outOfCombatAlpha) end
     if combatFade and not target then alpha = alpha * combatFade end
@@ -1579,7 +1689,7 @@ local function UpdatePerspective(view, plate, target, engaged, blend, combatFade
     -- and slightly larger than its distance scale. Both ease in and out with the blend below.
     if hovered then
         alpha = cfg.hoverAlpha
-        scale = scale * cfg.hoverScale
+        if not view.inList then scale = scale * cfg.hoverScale end
     end
     if not target and view.drawScale then
         scale = view.drawScale + (scale - view.drawScale) * blend
@@ -1622,9 +1732,11 @@ local function PlaceDragon(view)
     local box = view.boxes["wfn-level"]
     local anchor = box and box:IsShown() and box or nil
     local height = anchor and anchor:GetHeight() or view.chromeHeight or HEIGHT
-    if view.dragonAnchor == anchor and view.dragonBase == height then return end
-    view.dragonAnchor, view.dragonBase = anchor, height
-    local k = height / DRAGON_BASE
+    local small = view.inList or nil
+    if view.dragonAnchor == anchor and view.dragonBase == height and view.dragonSmall == small then return end
+    view.dragonAnchor, view.dragonBase, view.dragonSmall = anchor, height, small
+    -- In the plate list the ring is cut down to about the bar height, so it stays off the neighbours.
+    local k = small and (height + 4) / DRAGON_HEIGHT or height / DRAGON_BASE
     local dragon = view.dragon
     dragon:SetSize(DRAGON_WIDTH * k, DRAGON_HEIGHT * k)
     dragon:ClearAllPoints()
@@ -1635,6 +1747,7 @@ local function PlaceDragon(view)
         dragon:SetPoint("CENTER", view, "RIGHT", (height * 0.65 + 1) + DRAGON_DX * k, DRAGON_DY * k)
     end
 end
+wfn.PlaceDragon = PlaceDragon -- for tests
 
 -- Name colours of non-hostile NPCs, as the stock client paints them by reaction.
 local REACTION_FRIENDLY, REACTION_NEUTRAL = { 0, 1, 0 }, { 1, 1, 0 }
@@ -1654,13 +1767,17 @@ local function NameReaction(unit, r, g, b)
     end
 end
 
-local function StyleName(view, friendly, castShown, class, reaction)
+-- `onBar`: name-only plates (allied players, friendly NPCs) put the name where the hidden bar would be, which is
+-- the plate's click area, so the name itself selects the plate.
+local function StyleName(view, friendly, castShown, class, reaction, onBar)
     local under = castShown and cfg.namePlace == "undercast"
+    local place = under and "under" or onBar and "bar" or "above"
+    view.nameUnder = under
     local size = friendly and cfg.nameSizeFriend or cfg.nameSizeEnemy
     local name = view.name
     if view.nameRevision ~= wfn.revision or view.nameSize ~= size then
         local outline = cfg.nameOutline
-        view.nameRevision, view.nameSize, view.nameUnder = wfn.revision, size, nil
+        view.nameRevision, view.nameSize, view.namePlaced = wfn.revision, size, nil
         view.nameFont = wfn.Font(cfg.nameFont)
         view.nameFlags = outline == "thick" and "THICKOUTLINE" or outline == "thin" and "OUTLINE" or ""
         name:SetFont(view.nameFont, size, view.nameFlags)
@@ -1671,8 +1788,8 @@ local function StyleName(view, friendly, castShown, class, reaction)
         view.fullName, view.nameR = nil, nil
     end
     -- A cast moving the name under the bar only re-anchors it; the text keeps its measured cut.
-    if view.nameUnder ~= under then
-        view.nameUnder = under
+    if view.namePlaced ~= place then
+        view.namePlaced = place
         name:ClearAllPoints()
         -- The spill past the bar goes to the side the text grows to: both sides when centred.
         local spill, align = view.nameSpill or 0, cfg.nameAlign
@@ -1681,9 +1798,15 @@ local function StyleName(view, friendly, castShown, class, reaction)
         if under then
             name:SetPoint("TOPLEFT", view, "BOTTOMLEFT", left, -cfg.castY - view.cast.height - cfg.nameLift)
             name:SetPoint("TOPRIGHT", view, "BOTTOMRIGHT", right, -cfg.castY - view.cast.height - cfg.nameLift)
+        elseif onBar then
+            name:SetPoint("LEFT", view, "LEFT", left, 0)
+            name:SetPoint("RIGHT", view, "RIGHT", right, 0)
         else
-            name:SetPoint("BOTTOMLEFT", view.health, "TOPLEFT", left, cfg.nameLift)
-            name:SetPoint("BOTTOMRIGHT", view.health, "TOPRIGHT", right, cfg.nameLift)
+            -- Standing on the bar's top edge (the plate's edge, INSET above the health bar; 2026-11-30): the
+            -- box is 2 px taller than the font on each side, so its bottom goes 2 px under the edge and the
+            -- letters start at the edge. `nameLift` lifts it from there.
+            name:SetPoint("BOTTOMLEFT", view.health, "TOPLEFT", left, INSET - 2 + cfg.nameLift)
+            name:SetPoint("BOTTOMRIGHT", view.health, "TOPRIGHT", right, INSET - 2 + cfg.nameLift)
         end
     end
     local color = class and RAID_CLASS_COLORS[class]
@@ -1810,9 +1933,20 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     -- Friendly NPCs green, neutral yellow; hostile names keep the configured colour.
     local reaction = cfg.nameReactionColour and kind ~= "player" and not team and not blue
         and NameReaction(unit, r, g, b) or nil
-    StyleName(view, friendly, castShown, nameClass, reaction)
+    StyleName(view, friendly, castShown, nameClass, reaction, nameOnly)
     if view.fullName ~= name then SetName(view, name) end
     DrawSubtitle(view, Subtitle(view, unit, kind, now), headline, castShown)
+    -- What hangs below the bar, for the plate list (StackPlates): the WoW Forever cast row with its text
+    -- (and the name, when it goes under the cast), or the subtitle.
+    local below = 0
+    if castShown then
+        below = cfg.castY + (view.cast.height or cfg.castHeightEnemy)
+            + (cfg.castTextPlace == "below" and cfg.castTextSize + 2 or 0)
+            + (cfg.namePlace == "undercast" and cfg.nameLift + (view.nameSize or 12) + 4 or 0)
+    elseif view.subtitle:IsShown() then
+        below = 2 + cfg.subtitleSize
+    end
+    view.castBelow = below
     if headline then
         UpdateBorderGlow(view)
         view:Show()
@@ -1833,6 +1967,9 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     end
     local classColour = class and cfg[friendly and "classColourFriend" or "classColourEnemy"] and RAID_CLASS_COLORS[class]
     if classColour then r, g, b = classColour.r, classColour.g, classColour.b end
+    -- Recomputed every scan, so the client's colour comes back as soon as the glow goes, recycled plates included.
+    local alarm = cfg.threatColour and threat and THREAT[threat]
+    if alarm then r, g, b = alarm[1], alarm[2], alarm[3] end
     if r ~= view.r or g ~= view.g or b ~= view.b then
         view.r, view.g, view.b = r, g, b
         if r == 1 and g == 0 and b == 0 then r, g, b = 0.82, 0.07, 0.05 end
@@ -1871,6 +2008,9 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         UpdateTimers(view, now)
     end
     view:Show()
+    -- A plate that just came back (not clamped yet) is placed in this same frame: otherwise it shows one frame
+    -- at the client's raw spot (over the top edge) and jumps (2026-12-01).
+    if cfg.clickFollowsPlate and not view.clampSet then PlacePlate(view, plate) end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1897,11 +2037,19 @@ local function StackPlates(blend)
         local nativeScale = native:GetEffectiveScale()
         local x, top = native:GetCenter(), native:GetTop()
         if clickbox then
-            local width = plate:GetWidth()
-            local left, bottom = NativeRect(plate, width, plate:GetHeight())
+            local width, height = plate:GetWidth(), plate:GetHeight() - wfn.PlateExt(plate)
+            -- Out of combat the frame follows the drawn bar (FitClickbox), target and hover enlargement
+            -- included, and the client anchors it by its centre: measured at that size the spot would drop
+            -- as the plate grows, push it into the list, shrink it and let it out again (blinking,
+            -- 2026-11-30). So the spot is taken at the distance scale.
+            if cfg.clickMatchBar and not view.clickOff and not InCombatLockdown() and view.baseScale then
+                width, height = (view.chromeWidth or WIDTH) * view.baseScale, (view.chromeHeight or HEIGHT) * view.baseScale
+            end
+            local left, bottom = NativeRect(plate, width, height)
             x, top = left and left + width / 2, bottom
         end
         local scale = view:GetEffectiveScale()
+        view.inList = nil
         if view.infoActive and view:IsShown() and x and top and scale > 0 then
             count = count + 1
             stackList[count] = view
@@ -1909,10 +2057,24 @@ local function StackPlates(blend)
             view.stackBase = (top + cfg.plateOffsetY) * nativeScale
             local depth = cfg.stackNearestFirst and view.GetEffectiveDepth and view:GetEffectiveDepth()
             view.stackDepth = depth and depth > 0 and depth or nil
-            view.stackWidth = (view.chromeWidth or WIDTH) * scale
-            -- The bar plus the name above it; a name-only plate keeps the same footprint.
-            view.stackHeight = ((view.chromeHeight or HEIGHT) + cfg.nameLift + (view.nameSize or 14) + 4)
-                * scale * cfg.verticalSpacing
+            -- Measured at the distance scale only: the target and hover enlargement is off in the list, so
+            -- measuring with it would flip a plate in and out of the list.
+            local geom = scale
+            if view.drawScale and view.baseScale and view.drawScale > 0 then geom = scale / view.drawScale * view.baseScale end
+            view.stackWidth = (view.chromeWidth or WIDTH) * geom
+            -- The plate list (2026-11-29, like stacked tabs): the bar plus the name standing on its top edge
+            -- (the name box less its 2 px under the edge) and the aura rows over the name (view.auraAbove,
+            -- target and mouseover only); below it the cast row or the subtitle (view.castBelow). Plates touch
+            -- without covering.
+            local above = view.fullBar ~= false
+                and (view.nameSize or 12) + 2 + cfg.nameLift + (view.auraAbove or 0) or 0
+            view.stackHeight = ((view.chromeHeight or HEIGHT) + above + 2) * geom * cfg.verticalSpacing
+            view.stackBelow = (view.castBelow or 0) * geom
+            -- Click areas never overlap: the client itself picks among overlapping plates (wfn.tabs). In combat
+            -- the frames keep their size, so their real height counts; out of combat they follow the bar.
+            local frame = clickbox and InCombatLockdown() and plate:GetHeight() * nativeScale
+                or (view.chromeHeight or HEIGHT) * geom
+            view.stackHeight = max(view.stackHeight, frame + 1)
         else
             view.stackOffset, view.stackY, view.stackRaise, view.stackBehind = nil, nil, nil, nil
         end
@@ -1925,20 +2087,50 @@ local function StackPlates(blend)
     for i = 1, count do
         local view = stackList[i]
         local y = view.stackBase
+        view.stackRoot = view
         for k = 1, placedCount do
             local other = placed[k]
             if abs(other.stackX - view.stackX) < (other.stackWidth + view.stackWidth) / 2
-                and y < other.stackY + other.stackHeight and y + view.stackHeight > other.stackY then
-                y = other.stackY + other.stackHeight
+                and y - view.stackBelow < other.stackY + other.stackHeight
+                and y + view.stackHeight > other.stackY - other.stackBelow then
+                y = other.stackY + other.stackHeight + view.stackBelow
+                view.inList, other.inList = true, true
+                -- One column: the plates that climbed over each other share a root (union by walking up).
+                local a, b = view.stackRoot, other.stackRoot
+                while a.stackRoot ~= a do a = a.stackRoot end
+                while b.stackRoot ~= b do b = b.stackRoot end
+                if a ~= b then a.stackRoot = b end
             end
         end
         view.stackY = y
+        -- Lifted over a nearer plate (drawn fainter); decided before the column may move down from the edge.
         view.stackBehind = y > view.stackBase + 0.5 or nil
         local k = placedCount
         while k > 0 and placed[k].stackY > y do placed[k + 1] = placed[k]; k = k - 1 end
         placed[k + 1], placedCount = view, placedCount + 1
-        -- In screen pixels; the real frame is lifted in clickbox mode, otherwise only the drawn plate.
-        local raise = view.stackRaise or 0
+    end
+    -- Top edge (2026-12-01): the client hides a plate as soon as it reaches the top of the screen, so a column
+    -- that would leave the screen hangs from the edge instead; the whole column moves down, its order and gaps stay.
+    local screenTop = (world:GetTop() or 0) * world:GetEffectiveScale()
+    for i = 1, count do
+        local root = stackList[i]
+        while root.stackRoot ~= root do root = root.stackRoot end
+        stackList[i].stackRoot = root
+        local top = stackList[i].stackY + stackList[i].stackHeight
+        if not root.stackTop or top > root.stackTop then root.stackTop = top end
+    end
+    for i = 1, count do
+        local view = stackList[i]
+        local over = view.stackRoot.stackTop - (screenTop - 2)
+        if screenTop > 0 and over > 0 then view.stackY = view.stackY - over end
+    end
+    for i = 1, count do stackList[i].stackTop = nil end
+    for i = 1, count do
+        local view = stackList[i]
+        local y = view.stackY
+        -- In screen pixels; the real frame is lifted in clickbox mode, otherwise only the drawn plate. A plate that
+        -- just appeared (or came back over the top edge) starts on its slot instead of sliding into it.
+        local raise = view.stackRaise or (y - view.stackBase)
         raise = raise + (y - view.stackBase - raise) * blend
         if abs(y - view.stackBase - raise) < 0.1 then raise = y - view.stackBase end
         view.stackRaise = raise
@@ -1951,7 +2143,9 @@ end
 local function ClearStack()
     if not stacked then return end
     stacked = false
-    for _, view in pairs(visible) do view.stackOffset, view.stackY, view.stackRaise, view.stackBehind = nil, nil, nil, nil end
+    for _, view in pairs(visible) do
+        view.stackOffset, view.stackY, view.stackRaise, view.stackBehind, view.inList = nil, nil, nil, nil, nil
+    end
 end
 
 local learnTokens = { "target", "mouseover", "focus", "targettarget", "focustarget", "mouseovertarget" }
@@ -2011,6 +2205,95 @@ function wfn.MatchWorldHover(name, guid, target)
     return found
 end
 
+---------------------------------------------------------------------------------------------------
+-- Draw order of overlapping plates (2026-11-29). Where plate frames overlap, the plate lower on screen is
+-- drawn on top, like the front tab of a stack.
+--  * Depth: plates sorted by the bottom of their real frame; each one is one deeper than the deepest
+--    lower plate it overlaps (capped at CAP). Front plates have depth 0.
+--  * View frame levels VIEW_BASE + (CAP - depth) * VIEW_STEP; the whole view subtree moves with it
+--    (SetViewLevel). In and out of combat (views are not protected).
+--  * The plate under the cursor is still drawn on top (strata LOW): the client gives it the click.
+-- Clicks are not ordered here: in 3.3.5 the engine picks the plate under the cursor itself. Plates take
+-- no Lua mouse events (no OnEnter, mouse focus stays WorldFrame) and the client resets their frame levels
+-- (seen in game with `/wfn tabs`, 2026-11-29). So click areas must not overlap at all: in the column an
+-- enemy with a bar keeps a slot of its bar plus the click area below it (StackPlates).
+-- On `wfn`, not locals: the main chunk is at the 200-local limit of Lua 5.1.
+---------------------------------------------------------------------------------------------------
+wfn.tabs = { CAP = 4, VIEW_BASE = 10, VIEW_STEP = 16, list = {}, walk = {} }
+
+-- Collects a frame's descendants with their level offsets (before anything moves).
+function wfn.tabs.Collect(frame, base, walk, n)
+    for i = 1, select("#", frame:GetChildren()) do
+        local child = select(i, frame:GetChildren())
+        n = n + 1
+        walk[n] = walk[n] or {}
+        walk[n][1], walk[n][2] = child, child:GetFrameLevel() - base
+        n = wfn.tabs.Collect(child, base, walk, n)
+    end
+    return n
+end
+
+-- Moves a view and its whole subtree, keeping every offset whatever the client does to children.
+function wfn.tabs.SetViewLevel(view, level)
+    local old = view:GetFrameLevel()
+    if old == level then return end
+    local walk = wfn.tabs.walk
+    local n = wfn.tabs.Collect(view, old, walk, 0)
+    view:SetFrameLevel(level)
+    for i = 1, n do walk[i][1]:SetFrameLevel(max(0, level + walk[i][2])) end
+    for i = 1, n do walk[i][1] = nil end
+end
+
+function wfn.tabs.Lower(a, b)
+    if a.b ~= b.b then return a.b < b.b end
+    return a.view.stackId < b.view.stackId
+end
+
+-- Every scan: depth from the real frames, then view levels.
+function wfn.tabs.Update()
+    local T = wfn.tabs
+    local list, n = T.list, 0
+    for plate, view in pairs(visible) do
+        if view.infoActive and plate:IsShown() then
+            local left, bottom, width, height = plate:GetRect()
+            if left then
+                n = n + 1
+                local e = list[n] or {}
+                list[n] = e
+                e.plate, e.view, e.l, e.b, e.r, e.t = plate, view, left, bottom, left + width, bottom + height
+            end
+        end
+    end
+    for i = #list, n + 1, -1 do list[i] = nil end
+    table.sort(list, T.Lower)
+    for i = 1, n do
+        local e, d = list[i], 0
+        for j = 1, i - 1 do
+            local o = list[j]
+            if e.l < o.r and o.l < e.r and e.b < o.t and o.b < e.t and o.depth + 1 > d then d = o.depth + 1 end
+        end
+        if d > T.CAP then d = T.CAP end
+        e.depth, e.view.tabDepth = d, d
+        T.SetViewLevel(e.view, T.VIEW_BASE + (T.CAP - d) * T.VIEW_STEP)
+    end
+end
+
+-- /wfn tabs: draw order, client frame levels, the client's highlight and the frame under the cursor.
+function wfn.tabs.Report()
+    local focus = GetMouseFocus and GetMouseFocus()
+    local focusName = focus and known[focus] and known[focus].nativeName:GetText()
+        or focus and focus.GetName and focus:GetName() or tostring(focus)
+    wfn.Print(("tabs: combat %s, mouse focus %s"):format(tostring(InCombatLockdown() and true or false), tostring(focusName)))
+    for i, e in ipairs(wfn.tabs.list) do
+        local plate, view = e.plate, e.view
+        wfn.Print(("  #%d %s%s: depth %d, slot %.0f, plate level %d, view level %d, bottom %.0f, mouse %s, highlight %s"):format(
+            i, tostring(view.nativeName:GetText()), view.priority and " [" .. view.priority .. "]" or "",
+            e.depth or -1, view.stackHeight or 0, plate:GetFrameLevel(), view:GetFrameLevel(), e.b,
+            tostring(plate.IsMouseEnabled and plate:IsMouseEnabled() and true or false),
+            tostring(view.nativeHover:IsShown() and true or false)))
+    end
+end
+
 local function ScanWorldFrame(_, delta)
     -- The client moves plates every frame, so the clamp that carries offsets runs every frame too.
     if clickRevision ~= wfn.revision and not clickPending then ApplyClickSize() end
@@ -2059,6 +2342,8 @@ local function ScanWorldFrame(_, delta)
     elseif hover and target == hover then
         target = nil
     end
+    -- For /wfn edge: the plate recognised as the target this scan and how many plates matched its name.
+    wfn.targetView, wfn.targetMatches = target, targetCount
 
     for _, token in ipairs(learnTokens) do LearnUnit(token) end
     local now, playerLevel, inCombat = GetTime(), UnitLevel("player"), UnitAffectingCombat("player")
@@ -2088,6 +2373,7 @@ local function ScanWorldFrame(_, delta)
         end
         if view.infoActive then styled = styled + 1 end
     end
+    wfn.tabs.Update()
     if profileStart then wfn.RecordPerf(profileStart, styled) end
 end
 

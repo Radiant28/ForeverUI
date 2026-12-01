@@ -641,6 +641,9 @@ end
 local auraCache = {}
 local auraDirty = {}
 local recordPool = {}
+-- Aura slots the 3.3.5 protocol can carry on one unit. A raid boss easily has more than 40 debuffs (every
+-- player's own DoTs), so the scan goes to the end of the list, not to a fixed 40.
+local AURA_SCAN_MAX = 255
 
 local function cacheFor(unit)
     local cache = auraCache[unit]
@@ -669,7 +672,7 @@ local function scanUnit(unit)
     for pass = 1, 2 do
         local filter = pass == 1 and "HELPFUL" or "HARMFUL"
         local index = pass == 1 and cache.help or cache.harm
-        for i = 1, 40 do
+        for i = 1, AURA_SCAN_MAX do
             local name, _, icon, count, debuffType, duration, expiration, caster, _, _, spellId = UnitAura(unit, i, filter)
             if not name then break end
             local record = table.remove(recordPool) or {}
@@ -707,6 +710,35 @@ local function findAura(unit, list, harmful, mine)
     end
 end
 CDM.FindAura = findAura
+
+-- Debuffs a target carries once for everybody: the last player to apply one owns it, so "mine only" would lose
+-- it although the effect is up. Base spell ids; every rank is matched by name (GetSpellInfo).
+local SHARED_DEBUFFS = {
+    7386, 6343, 1160, 12294,            -- Sunder Armor, Thunder Clap, Demoralizing Shout, Mortal Strike
+    8647,                               -- Expose Armor
+    770, 16857, 99, 33876, 33878,       -- Faerie Fire, Faerie Fire (Feral), Demoralizing Roar, Mangle (Cat / Bear)
+    1490, 702, 1714,                    -- Curse of the Elements, of Weakness, of Tongues
+    22959, 12579,                       -- Improved Scorch, Winter's Chill
+    1130, 3043,                         -- Hunter's Mark, Scorpid Sting
+    20185, 20186, 20184,                -- Judgement of Light, of Wisdom, of Justice
+}
+CDM.sharedDebuffs = SHARED_DEBUFFS
+local OTHERS_ALPHA = 0.6        -- a shared debuff that another player owns now
+local sharedNames = {}
+local function isShared(list)
+    if not next(sharedNames) then
+        for _, id in ipairs(SHARED_DEBUFFS) do
+            local name = GetSpellInfo(id)
+            if name then sharedNames[name] = true end
+        end
+    end
+    for _, spell in ipairs(list) do
+        local name = type(spell) == "number" and GetSpellInfo(spell) or spell
+        if name and sharedNames[name] then return true end
+    end
+    return false
+end
+CDM.IsSharedDebuff = isShared
 
 local function auraFromIds(unit, ids)
     for _, id in ipairs(ids) do
@@ -878,7 +910,7 @@ local needPoll = false     -- something on screen depends on the range to the ta
 local function evaluate(group, entry, r, now)
     r.show, r.icon, r.name, r.start, r.duration, r.count = false, nil, nil, nil, nil, nil
     r.desaturate, r.tint, r.glow, r.ready, r.expiration, r.inactive, r.warn = false, nil, false, false, nil, false, false
-    r.active, r.gcd = false, false
+    r.active, r.gcd, r.others = false, false, false
     local kind = entry.kind
     if conditionsBlock(entry) then return r end
     local list = spellList(entry.spell)
@@ -995,6 +1027,12 @@ local function evaluate(group, entry, r, now)
             return r
         end
         local record = findAura(unit, list, kind == "debuff", entry.mine)
+        -- A shared debuff another player re-applied is not "mine" any more, but the effect is up: show
+        -- theirs, faded (r.others), instead of an empty slot.
+        if not record and entry.mine and kind == "debuff" and isShared(list) then
+            record = findAura(unit, list, true, false)
+            r.others = record ~= nil
+        end
         if record then
             r.show, r.name, r.icon = true, record.name, record.icon
             if record.count and record.count > 1 then r.count = record.count end
@@ -1381,7 +1419,7 @@ local function drawIcon(group, el, r, now)
     else
         setBorder(el, group.borderColor[1], group.borderColor[2], group.borderColor[3], group.borderColor[4])
     end
-    el:SetAlpha(r.inactive and group.inactiveAlpha or 1)
+    el:SetAlpha(r.inactive and group.inactiveAlpha or (r.others and OTHERS_ALPHA or 1))
     if group.showSwipe then Suite.SetCooldown(el.cooldown, r.start, r.duration) end
     el.count:SetText(group.showCount and r.count and r.count > 0 and r.count or "")
     el.expiration = r.expiration
@@ -1411,7 +1449,7 @@ local function drawBar(group, el, r, entry, now)
     local color = entry.color or group.barColor
     if r.warn then color = { 1, 0.25, 0.2, 1 } end
     el.status:SetStatusBarColor(color[1], color[2], color[3], color[4] or 1)
-    el:SetAlpha(r.inactive and group.inactiveAlpha or 1)
+    el:SetAlpha(r.inactive and group.inactiveAlpha or (r.others and OTHERS_ALPHA or 1))
     el.expiration, el.total = r.expiration, r.duration
     if r.expiration and r.duration and r.duration > 0 then
         el.status:SetValue(max(0, min(1, (r.expiration - now) / r.duration)))
@@ -1498,6 +1536,7 @@ local function fakeState(group, entry, r, index, now)
     local cycleStart = now - shifted % period
     local t = now - cycleStart
     r.show, r.inactive, r.desaturate, r.tint, r.warn, r.active, r.glow = true, false, false, nil, false, false, false
+    r.others = false
     r.start, r.duration, r.expiration, r.ready = nil, nil, nil, true
     local kind = entry.kind
     if kind == "cooldown" or kind == "icd" then

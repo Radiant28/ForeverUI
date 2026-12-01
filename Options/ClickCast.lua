@@ -91,7 +91,13 @@ local function build(parent, width)
             ui.Print(L("Укажите заклинание, макрос или предмет.", "Enter a spell, macro or item."))
             return
         end
-        state.index = cc.Add(listKey(), d.key, d.mods, d.action, d.value)
+        -- A binding chosen in the list keeps its spell and gets the new key: the old key is replaced, not doubled.
+        local chosen = state.index and cc.List(listKey())[state.index]
+        if chosen and cc.Replace and chosen.action == d.action and (chosen.value or "") == (d.value or "") then
+            state.index = cc.Replace(listKey(), state.index, d.key, d.mods, d.action, d.value)
+        else
+            state.index = cc.Add(listKey(), d.key, d.mods, d.action, d.value)
+        end
         if InCombatLockdown() then
             ui.Print(L("Привязки применятся после выхода из боя.", "Bindings apply after combat."))
         end

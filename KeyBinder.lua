@@ -33,9 +33,16 @@ local function modifiers()
     return (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "")
 end
 
+-- Keys of a command by their English name; the Russian twin of a key (KeyLayout.lua) is not listed twice.
 local function keysText(command)
-    local keys = { GetBindingKey(command) }
-    for i, key in ipairs(keys) do keys[i] = GetBindingText and GetBindingText(key, "KEY_") or key end
+    local keys, seen = {}, {}
+    for _, key in ipairs({ GetBindingKey(command) }) do
+        local full = ui.KeyLayout and ui.KeyLayout.NormalizeFull(key) or key
+        if not seen[full] then
+            seen[full] = true
+            keys[#keys + 1] = GetBindingText and GetBindingText(full, "KEY_") or full
+        end
+    end
     return #keys > 0 and table.concat(keys, ", ") or L("не назначено", "not bound")
 end
 
@@ -119,6 +126,9 @@ function KB.Bind(button, key)
         for _, old in ipairs({ GetBindingKey(command) }) do SetBinding(old) end
         ui.Print((L("Снято: %s", "Cleared: %s")):format(_G["BINDING_NAME_" .. command] or command))
     else
+        -- Stored by the English name (a key pressed in the Russian layout reports "Й" for Q);
+        -- KeyLayout.Sync then puts the Russian twin on the same command.
+        if ui.KeyLayout then key = ui.KeyLayout.Normalize(key) end
         local full = modifiers() .. key
         -- The key leaves whatever it did before.
         SetBinding(full)
@@ -126,6 +136,7 @@ function KB.Bind(button, key)
         ui.Print((L("%s -> %s", "%s -> %s")):format(GetBindingText and GetBindingText(full, "KEY_") or full,
             _G["BINDING_NAME_" .. command] or command))
     end
+    if ui.KeyLayout then ui.KeyLayout.Sync() end
     changed = true
     save()
     tooltip(button)

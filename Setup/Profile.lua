@@ -348,9 +348,9 @@ local function placeMeter(spot)
     local meters = settings().combatMeters
     local EM = ui.EditMode
     if type(meters) ~= "table" or type(meters.order) ~= "table" then return end
-    local docks = type(meters.docks) == "table" and meters.docks or {}
+    local docked = ui.CombatMeter and ui.CombatMeter.Docked
     for _, key in ipairs(meters.order) do
-        if not docks[key] then
+        if not (docked and docked(key)) then
             EM.Place("ForeverStockUI" .. key .. "Meter", spot.point, spot.relativePoint, spot.x, spot.y)
             return
         end

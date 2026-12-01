@@ -226,55 +226,79 @@ function SU.List(parent, width, visible, rowHeight, onSelect)
 end
 
 -- Captures the next mouse button, wheel turn or key with modifiers. onCaptured(key, mods).
-function SU.CaptureButton(parent, width, onCaptured)
-    local button = W.Button(parent, L("Нажмите и задайте клавишу", "Click, then press a key"), width, nil, 26)
-    button:RegisterForClicks("AnyUp")
-    local hint = L("Нажмите кнопку мыши, колесо или клавишу (Esc — отмена)",
-        "Press a mouse button, turn the wheel or press a key (Esc cancels)")
-    local function stop(self)
-        self.capturing = nil
-        self:EnableKeyboard(false)
-        self:EnableMouseWheel(false)
-        self:SetText(L("Нажмите и задайте клавишу", "Click, then press a key"))
-        self:SetActive(false)
+-- While a button captures, one transparent catcher covers the whole screen above every window: a click with
+-- any mouse button anywhere (left and right included) is the binding, no second click on the button needed.
+local CAPTURE_MOUSE = { LeftButton = "BUTTON1", RightButton = "BUTTON2", MiddleButton = "BUTTON3",
+    Button4 = "BUTTON4", Button5 = "BUTTON5" }
+local function captureMods()
+    return ui.ClickCast and ui.ClickCast.NormalizeMods(IsAltKeyDown(), IsControlKeyDown(), IsShiftKeyDown())
+        or ((IsAltKeyDown() and "alt-" or "") .. (IsControlKeyDown() and "ctrl-" or "") .. (IsShiftKeyDown() and "shift-" or ""))
+end
+
+local catcher
+local function captureCatcher()
+    if catcher then return catcher end
+    catcher = CreateFrame("Button", nil, UIParent)
+    catcher:SetAllPoints(UIParent)
+    catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+    catcher:SetFrameLevel(100)
+    catcher:RegisterForClicks("AnyUp")
+    catcher:EnableMouseWheel(true)
+    catcher:EnableKeyboard(true)
+    local shade = catcher:CreateTexture(nil, "BACKGROUND")
+    shade:SetAllPoints(catcher)
+    shade:SetTexture(0, 0, 0, 0.25)
+    local text = W.Text(catcher, W.fonts.heading)
+    text:SetPoint("CENTER", 0, 120)
+    text:SetText(L("Нажмите кнопку мыши в любом месте, поверните колесо или нажмите клавишу (Esc — отмена)",
+        "Click any mouse button anywhere, turn the wheel or press a key (Esc cancels)"))
+    catcher:Hide()
+    local function finish(key)
+        local owner = catcher.owner
+        local held = captureMods()
+        if owner then owner:StopCapture() end
+        if owner and key then owner.onCaptured(key, held) end
     end
-    local function mods()
-        return ui.ClickCast and ui.ClickCast.NormalizeMods(IsAltKeyDown(), IsControlKeyDown(), IsShiftKeyDown())
-            or ((IsAltKeyDown() and "alt-" or "") .. (IsControlKeyDown() and "ctrl-" or "") .. (IsShiftKeyDown() and "shift-" or ""))
-    end
-    local buttons = { LeftButton = "BUTTON1", RightButton = "BUTTON2", MiddleButton = "BUTTON3",
-        Button4 = "BUTTON4", Button5 = "BUTTON5" }
-    button:SetScript("OnClick", function(self, mouse)
-        if self.capturing then
-            local key = buttons[mouse]
-            local held = mods()
-            stop(self)
-            if key then onCaptured(key, held) end
+    catcher:SetScript("OnClick", function(_, mouse) finish(CAPTURE_MOUSE[mouse]) end)
+    catcher:SetScript("OnMouseWheel", function(_, delta) finish(delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN") end)
+    catcher:SetScript("OnKeyDown", function(_, key)
+        if key == "ESCAPE" then
+            if catcher.owner then catcher.owner:StopCapture() end
             return
         end
-        if mouse ~= "LeftButton" then return end
+        if key:match("SHIFT$") or key:match("CTRL$") or key:match("ALT$") then return end
+        finish(key)
+    end)
+    return catcher
+end
+SU.CaptureCatcher = captureCatcher
+
+function SU.CaptureButton(parent, width, onCaptured)
+    local idle = L("Нажмите и задайте клавишу", "Click, then press a key")
+    local button = W.Button(parent, idle, width, nil, 26)
+    button.onCaptured = onCaptured
+    function button:StopCapture()
+        if not self.capturing then return end
+        self.capturing = nil
+        if catcher and catcher.owner == self then
+            catcher.owner = nil
+            catcher:Hide()
+        end
+        self:SetText(idle)
+        self:SetActive(false)
+    end
+    button:SetScript("OnClick", function(self)
+        if self.capturing then return end
+        local frame = captureCatcher()
+        if frame.owner and frame.owner ~= self then frame.owner:StopCapture() end
         self.capturing = true
-        self:EnableKeyboard(true)
-        self:EnableMouseWheel(true)
-        self:SetText(hint)
+        frame.owner = self
+        frame:Show()
+        self:SetText(L("Нажмите кнопку мыши, колесо или клавишу (Esc — отмена)",
+            "Press a mouse button, turn the wheel or press a key (Esc cancels)"))
         self:SetActive(true)
     end)
-    button:SetScript("OnKeyDown", function(self, key)
-        if not self.capturing then return end
-        if key == "ESCAPE" then stop(self) return end
-        if key:match("SHIFT$") or key:match("CTRL$") or key:match("ALT$") then return end
-        local held = mods()
-        stop(self)
-        onCaptured(key, held)
-    end)
-    button:SetScript("OnMouseWheel", function(self, delta)
-        if not self.capturing then return end
-        local held = mods()
-        stop(self)
-        onCaptured(delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN", held)
-    end)
-    button:SetScript("OnHide", stop)
-    button:EnableKeyboard(false)
+    button:SetScript("OnHide", function(self) self:StopCapture() end)
     return button
 end
 

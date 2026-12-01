@@ -1,3 +1,7 @@
+-- Options page of the floating combat text (CombatText.lua, NiceDamage port). List page (spec.layout = "list")
+-- like the raid frames: the parts of the text on the left, the settings of the chosen part on the right.
+-- Values live in ui.Settings().combatText (spec.db); labels and ranges come from the module's own
+-- switch and slider tables, so the page and the module never disagree.
 local _, ui = ...
 local L = ui.L
 local ct = ui.CombatText
@@ -7,25 +11,29 @@ local function apply() ui.CombatText.Apply() end
 local live = { enabled = true, replace3DFont = true, hideBlizzDamage = true, hideBlizzHealing = true,
     showOutgoingDamage = true, showOutgoingHeal = true }
 
--- Rows reuse the module's switch/slider tables: { key, russian, english [, min, max, step] }.
-local function rows(list, keys, kind)
-    local options = {}
-    for _, key in ipairs(keys) do
-        for _, row in ipairs(list) do
-            if row[1] == key then
-                local opt = { kind, key, L(row[2], row[3]), default = defaults[key], apply = live[key] and apply or nil }
-                if kind == "range" then opt.min, opt.max, opt.step = row[4], row[5], row[6] end
-                options[#options + 1] = opt
-            end
+-- One option from the module tables: { key, russian, english [, min, max, step] }. `extra` adds schema
+-- fields (tooltip, depends, suffix). Keys the module does not list are skipped.
+local function row(list, kind, key, extra)
+    for _, entry in ipairs(list) do
+        if entry[1] == key then
+            local opt = { kind, key, L(entry[2], entry[3]), default = defaults[key], apply = live[key] and apply or nil }
+            if kind == "range" then opt.min, opt.max, opt.step = entry[4], entry[5], entry[6] end
+            for field, value in pairs(extra or {}) do opt[field] = value end
+            return opt
         end
     end
-    return options
 end
+local function switch(key, extra) return row(ct.switches, "toggle", key, extra) end
+local function slider(key, extra) return row(ct.sliders, "range", key, extra) end
 
-local function section(title, list, keys, kind, extra)
-    local options = rows(list, keys, kind)
-    for _, opt in ipairs(extra or {}) do options[#options + 1] = opt end
-    return { title = title, options = options }
+-- Builds an options list and drops the nil rows of keys the module does not know.
+local function options(...)
+    local list = {}
+    for i = 1, select("#", ...) do
+        local opt = select(i, ...)
+        if opt then list[#list + 1] = opt end
+    end
+    return list
 end
 
 local schools = {
@@ -38,12 +46,15 @@ for _, school in ipairs(schools) do
         depends = "colorBySchool" }
 end
 
+local G_MAIN, G_TEXT, G_COLOUR = L("Основное", "General"), L("Текст и движение", "Text and motion"), L("Цвета", "Colours")
+
 ui.RegisterOptions("combattext", {
     title = L("Текст боя", "Combat text"),
     description = L("Всплывающие цифры урона и лечения (на основе NiceDamage). Тест: /nd test.",
         "Floating damage and healing numbers (based on NiceDamage). Test: /nd test."),
     icon = "Interface\\Icons\\Spell_Fire_FlameBolt",
     group = "combat", order = 20,
+    layout = "list",
     db = function() return ui.Settings().combatText end,
     enable = "enabled",
     unavailable = function()
@@ -53,52 +64,71 @@ ui.RegisterOptions("combattext", {
         if not ui.CombatText.active then return L("Модуль ещё не загружен.", "The module is not loaded yet.") end
     end,
     sections = {
-        section(L("Модуль", "Module"), ct.switches, { "enabled" }, "toggle", {
-            { "button", L("Показать пример", "Preview combat text"), func = function() ui.CombatText.Test() end },
-        }),
-        section(L("Что показывать", "What to show"), ct.switches,
-            { "showOutgoingDamage", "showOutgoingHeal", "showPetDamage", "showIncomingDamage", "showIncomingHeal", "showMana", "showMisses" },
-            "toggle"),
-        section(L("Шрифт", "Font"), ct.sliders, { "fontSize", "critScale" }, "range", {
+        { id = "overview", overview = true, title = L("Общий вид", "Overview"), group = G_MAIN,
+            description = L("Слева — части текста боя. Точка у пункта — в нём что-то отличается от значений по умолчанию. "
+                .. "«Показать пример» выпускает пробные цифры над целью; зоны текста без юнита двигаются в режиме "
+                .. "редактирования.", "On the left are the parts of the combat text. A dot marks an item with something "
+                .. "changed from the defaults. “Preview” throws sample numbers over the target; the zones of text "
+                .. "without a unit move in Edit Mode."),
+            options = options(
+                switch("enabled", { width = "full" }),
+                { "button", L("Показать пример", "Preview combat text"), func = function() ui.CombatText.Test() end },
+                { "button", L("Переместить зоны текста", "Move text zones"), func = function()
+                    if ui.EditMode then ui.EditMode.Open() end
+                end }
+            ) },
+        { id = "shown", title = L("Что показывать", "What to show"), group = G_MAIN,
+            hint = L("Урон, лечение, мана и промахи.", "Damage, healing, mana and misses."),
+            options = options(
+                switch("showOutgoingDamage"), switch("showOutgoingHeal"), switch("showPetDamage"),
+                switch("showIncomingDamage"), switch("showIncomingHeal"), switch("showMana"), switch("showMisses")
+            ) },
+        { id = "stock", title = L("Штатный текст боя", "Stock combat text"), group = G_MAIN,
+            description = L("Цифры, которые рисует сам клиент над головами.", "The numbers the client itself draws over heads."),
+            options = options(switch("replace3DFont"), switch("hideBlizzDamage"), switch("hideBlizzHealing")) },
+        { id = "font", title = L("Шрифт", "Font"), group = G_TEXT, options = options(
             { "media", "fontName", L("Шрифт текста боя", "Combat text font"), kind = "font", ignoreGlobal = true,
                 default = defaults.fontName, apply = apply },
             { "select", "fontOutline", L("Обводка", "Outline"), values = ui.OutlineValues, default = defaults.fontOutline,
                 apply = apply },
-            { "toggle", "fontShadow", L("Тень текста", "Text shadow"), default = defaults.fontShadow },
-            { "toggle", "shortNumbers", L("Сокращать числа", "Abbreviate amounts"), default = defaults.shortNumbers },
-        }),
-        section(L("Иконки", "Icons"), ct.sliders, { "iconSize" }, "range", {
-            { "toggle", "showIcons", L("Иконки заклинаний", "Spell icons"), default = defaults.showIcons },
-            { "toggle", "showSwingIcon", L("Иконки автоатак", "Auto-attack icons"), default = defaults.showSwingIcon,
-                depends = "showIcons" },
+            slider("fontSize"), slider("critScale"),
+            switch("fontShadow"), switch("shortNumbers")
+        ) },
+        { id = "icons", title = L("Иконки", "Icons"), group = G_TEXT, options = options(
+            switch("showIcons"),
+            switch("showSwingIcon", { depends = "showIcons" }),
             { "select", "iconPosition", L("Положение иконки", "Icon side"), default = defaults.iconPosition,
                 values = { { "LEFT", L("Слева", "Left") }, { "RIGHT", L("Справа", "Right") } }, depends = "showIcons" },
-        }),
-        section(L("Анимация и положение", "Animation and position"), ct.sliders,
-            { "duration", "floatHeight", "nameplateOffsetY", "fallbackOffsetX", "fallbackOffsetY" }, "range", {
+            slider("iconSize", { depends = "showIcons" })
+        ) },
+        { id = "animation", title = L("Анимация", "Animation"), group = G_TEXT, options = options(
             { "select", "animStyle", L("Анимация", "Animation"), default = defaults.animStyle, values = {
                 { "FOUNTAIN", L("Фонтан", "Fountain") }, { "VERTICAL", L("Вверх", "Vertical") },
                 { "DIAGONAL", L("По диагонали", "Diagonal") } } },
-            { "toggle", "anchorToNameplates", L("Текст над неймплейтами", "Anchor text to nameplates"),
-                default = defaults.anchorToNameplates },
-            { "toggle", "onlyOnUnits", L("Только на юнитах", "On units only"), default = defaults.onlyOnUnits,
-                tooltip = L("Текст без юнита (в верхней части экрана) не показывается. Входящие цифры не затрагиваются.",
-                    "Text without a unit (the upper screen area) is not shown. Incoming numbers are unaffected.") },
-            { "button", L("Переместить зоны текста", "Move text zones"), func = function()
-                if ui.EditMode then ui.EditMode.Open() end
-            end },
-        }),
-        { title = L("Цвета", "Colours"), options = {
+            slider("duration"), slider("floatHeight")
+        ) },
+        { id = "position", title = L("Положение", "Position"), group = G_TEXT,
+            description = L("Текст встаёт над неймплейтом юнита; без неймплейта — в зону на экране со смещением ниже.",
+                "Text stands over the unit's nameplate; without one it goes to a screen zone with the offset below."),
+            options = options(
+                switch("anchorToNameplates"),
+                slider("nameplateOffsetY", { depends = "anchorToNameplates" }),
+                switch("onlyOnUnits", { tooltip = L("Текст без юнита (в верхней части экрана) не показывается. "
+                    .. "Входящие цифры не затрагиваются.", "Text without a unit (the upper screen area) is not shown. "
+                    .. "Incoming numbers are unaffected.") }),
+                slider("fallbackOffsetX"), slider("fallbackOffsetY")
+            ) },
+        { id = "colours", title = L("Цвета урона и лечения", "Damage and healing colours"), group = G_COLOUR, options = {
             { "color", "colorNormal", L("Обычный урон", "Normal damage"), default = defaults.colorNormal },
             { "color", "colorCrit", L("Критический урон", "Critical damage"), default = defaults.colorCrit },
             { "color", "colorHeal", L("Лечение", "Healing"), default = defaults.colorHeal },
             { "color", "colorHealCrit", L("Критическое лечение", "Critical healing"), default = defaults.colorHealCrit },
             { "color", "colorMana", L("Мана", "Mana"), default = defaults.colorMana },
             { "color", "colorPet", L("Урон питомца", "Pet damage"), default = defaults.colorPet, depends = "!colorBySchool" },
-            { "toggle", "colorBySchool", L("Цвет по школе магии", "Colour by spell school"), default = defaults.colorBySchool },
         } },
-        { title = L("Школы магии", "Spell schools"), columns = 3, options = schoolOptions },
-        section(L("Штатный текст боя", "Stock combat text"), ct.switches,
-            { "replace3DFont", "hideBlizzDamage", "hideBlizzHealing" }, "toggle"),
+        { id = "schools", title = L("Школы магии", "Spell schools"), group = G_COLOUR,
+            hint = L("Свой цвет у каждой школы, если включено «Цвет по школе магии».",
+                "A colour per school while “Colour by spell school” is on."),
+            options = options(switch("colorBySchool", { width = "full" }), unpack(schoolOptions)) },
     },
 })

@@ -601,8 +601,29 @@ local function createInventory(panel, isBank)
         local hint = searchBox:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
         hint:SetPoint("LEFT", searchBox, "LEFT", 22, 0)
         hint:SetText(ru and "Поиск" or "Search")
-        searchBox:SetScript("OnEditFocusGained", function() hint:Hide() end)
+        -- Blur: the client keeps an EditBox focused after a click elsewhere, so while the
+        -- box has focus a watcher clears it on any new mouse press outside the box.
+        local wasDown
+        local function mouseDown()
+            return IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")
+                or IsMouseButtonDown("MiddleButton")
+        end
+        local function mouseOver(self)
+            if self.IsMouseOver then return self:IsMouseOver() end
+            return MouseIsOver and MouseIsOver(self)
+        end
+        local function watchBlur(self)
+            local down = mouseDown() and true or false
+            if down and not wasDown and not mouseOver(self) then self:ClearFocus() end
+            wasDown = down
+        end
+        searchBox:SetScript("OnEditFocusGained", function(self)
+            hint:Hide()
+            wasDown = mouseDown() and true or false
+            self:SetScript("OnUpdate", watchBlur)
+        end)
         searchBox:SetScript("OnEditFocusLost", function(self)
+            self:SetScript("OnUpdate", nil)
             if self:GetText() == "" then hint:Show() end
         end)
         searchBox:SetScript("OnTextChanged", function(self)
@@ -672,25 +693,13 @@ local function createInventory(panel, isBank)
             "Interface\\Icons\\INV_Misc_Note_01", function()
                 ui.ToggleItemLabelEditor(window, "bags", relayout, not isBank)
             end)
-        local search = toolbarButton(window, "Search", labels, ru and "Поиск по названию" or "Search by name",
-            "Interface\\Icons\\INV_Misc_Spyglass_03", function()
-                if searchBox:IsShown() then
-                    searchBox:GetScript("OnEscapePressed")(searchBox)
-                    searchBox:Hide()
-                    layout()
-                else
-                    searchBox:Show()
-                    layout()
-                    searchBox:SetFocus()
-                end
-            end)
-        local toggleBags = toolbarButton(window, "ToggleBags", search, ru and "Сумки" or "Bags",
+        local toggleBags = toolbarButton(window, "ToggleBags", labels, ru and "Сумки" or "Bags",
             backpackIcon, function()
                 if bagTray:IsShown() then bagTray:Hide() else bagTray:Show() end
                 layout()
                 refresh()
             end)
-        local leftmost = search
+        local leftmost = labels
         if ui.BagSort then leftmost = ui.BagSort.CreateButtons(window, leftmost, isBank, toolbarButton) end
         if keyring then
             leftmost = toolbarButton(window, "KeyRing", leftmost, ru and "Ключи" or "Keyring",
@@ -973,6 +982,20 @@ relayout = function()
     refresh()
 end
 
+-- The bag window sits in FULLSCREEN_DIALOG, above the client's stack split window (DIALOG), so the quantity
+-- picker opened by Shift+click on a stack was hidden under the bags. Lift it above them every time it opens.
+local function raiseStackSplit()
+    local split = StackSplitFrame
+    if not split or split.foreverRaised then return end
+    split.foreverRaised = true
+    local function lift(self)
+        self:SetFrameStrata("TOOLTIP")
+        self:Raise()
+    end
+    split:HookScript("OnShow", lift)
+    if split:IsShown() then lift(split) end
+end
+
 local sortEvents = { BAG_UPDATE = true, ITEM_LOCK_CHANGED = true, BAG_UPDATE_COOLDOWN = true,
     PLAYERBANKSLOTS_CHANGED = true }
 local events = CreateFrame("Frame")
@@ -993,6 +1016,7 @@ events:SetScript("OnEvent", function(self, event)
     inventory = createInventory(nil, false)
     connectBank(nil)
     ui.Bags.active = true
+    raiseStackSplit()
     connectButtons()
     for _, name in ipairs({ "DISPLAY_SIZE_CHANGED", "BAG_UPDATE", "UNIT_INVENTORY_CHANGED", "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "PLAYER_MONEY",
         "UPDATE_INVENTORY_DURABILITY", "QUEST_ACCEPTED", "UNIT_QUEST_LOG_CHANGED", "PLAYER_LEVEL_UP",

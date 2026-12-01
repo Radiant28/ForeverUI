@@ -1,6 +1,7 @@
--- Options page of the Personal Resource Display (PersonalResource.lua). Most values live in the per-spec
--- table PRD.DB() (ui.Settings().prdProfiles[talent group] or .shared); the master switch, the per-spec
--- switch and the position stay flat in ui.Settings() (opt.db = main).
+-- Options page of the Personal Resource Display (PersonalResource.lua). List page (spec.layout = "list") like
+-- the raid frames: the layers of the panel on the left, the settings of the chosen one on the right. Most
+-- values live in the per-spec table PRD.DB() (ui.Settings().prdProfiles[talent group] or .shared); the master
+-- switch, the per-spec switch and the position stay flat in ui.Settings() (opt.db = main).
 local _, ui = ...
 local L = ui.L
 
@@ -8,6 +9,7 @@ local function PRD() return ui.PersonalResource end
 local function apply() if PRD() then PRD().Apply() end end
 local function main() return ui.Settings() end
 local function specDB() return PRD() and PRD().DB() or main() end
+local function mode(key, value) return function(get) return get(key) == value end end
 
 local textModes = {
     { "none", L("Без текста", "None") },
@@ -17,6 +19,9 @@ local textModes = {
     { "full", L("Текущее / максимум", "Current / maximum") },
 }
 
+local G_MAIN, G_BARS, G_AURA = L("Основное", "General"), L("Полосы и ресурсы", "Bars and resources"),
+    L("Проки и поведение", "Procs and behaviour")
+
 ui.RegisterOptions("prd", {
     title = L("Панель ресурсов", "Personal resources"),
     description = L("Здоровье, ресурс, классовый ресурс (серия приёмов, руны, тотемы, стаки) и важные проки игрока "
@@ -25,11 +30,17 @@ ui.RegisterOptions("prd", {
         .. "under the character. Out of combat and at rest the panel fades out."),
     icon = "Interface\\Icons\\Spell_Holy_SealOfMight",
     group = "combat", order = 12,
+    layout = "list",
     enable = "prdEnabled",
     db = specDB,
     apply = apply,
     sections = {
-        { options = {
+        { id = "overview", overview = true, title = L("Общий вид", "Overview"), group = G_MAIN,
+            description = L("Слева — слои панели. Точка у пункта — в нём что-то отличается от значений по умолчанию. "
+                .. "Тестовый режим показывает все слои сразу; /fuiprd — диагностика.", "On the left are the layers of "
+                .. "the panel. A dot marks an item with something changed from the defaults. Test mode shows every "
+                .. "layer at once; /fuiprd prints diagnostics."),
+            options = {
             { "toggle", "prdEnabled", L("Включить панель ресурсов", "Enable the resource panel"), default = true,
                 db = main, width = "full" },
             { "toggle", "prdPerSpec", L("Отдельные настройки для каждой специализации", "Separate settings per specialization"),
@@ -43,31 +54,36 @@ ui.RegisterOptions("prd", {
             end, tooltip = L("Показывает все слои сразу: здоровье с входящим лечением и щитом, ресурс, классовые ячейки "
                 .. "и пробные проки. Выключается сам при входе в бой.", "Shows every layer at once: health with incoming "
                 .. "heals and a shield, power, class cells and sample procs. Turns off when combat starts.") },
-            { "button", L("Переместить (режим редактирования)", "Move (Edit Mode)"), func = function()
-                if ui.EditMode and ui.EditMode.Open then ui.EditMode.Open() end
-            end, tooltip = L("В режиме редактирования панель видна целиком: перетащите её и задайте масштаб. "
-                .. "Ползунки ниже показывают ту же позицию.", "In Edit Mode the whole panel is shown: drag it and set "
-                .. "its scale. The sliders below show the same position.") },
             { "button", L("Скопировать настройки другой специализации", "Copy the other specialization's settings"),
                 func = function()
                     local p = PRD()
                     if not p or not main().prdPerSpec then return end
                     p.CopyFrom(p.TalentGroup() == 1 and 2 or 1)
                 end, depends = function() return main().prdPerSpec and true or false end },
+        } },
+        { id = "position", title = L("Положение и масштаб", "Position and scale"), group = G_MAIN,
+            description = L("Позиция и масштаб общие для обеих специализаций.", "Position and scale are shared by both "
+                .. "specializations."), options = {
+            { "button", L("Переместить (режим редактирования)", "Move (Edit Mode)"), func = function()
+                if ui.EditMode and ui.EditMode.Open then ui.EditMode.Open() end
+            end, tooltip = L("В режиме редактирования панель видна целиком: перетащите её и задайте масштаб. "
+                .. "Ползунки ниже показывают ту же позицию.", "In Edit Mode the whole panel is shown: drag it and set "
+                .. "its scale. The sliders below show the same position.") },
+            { "range", "prdScale", L("Масштаб", "Scale"), min = 50, max = 200, step = 5, default = 100, db = main,
+                suffix = "%" },
             { "range", "prdX", L("Смещение по горизонтали", "Horizontal offset"), min = -800, max = 800, step = 1,
                 default = 0, db = main, suffix = " px" },
             { "range", "prdY", L("Смещение по вертикали", "Vertical offset"), min = -600, max = 600, step = 1,
                 default = -170, db = main, suffix = " px" },
-            { "range", "prdScale", L("Масштаб", "Scale"), min = 50, max = 200, step = 5, default = 100, db = main,
-                suffix = "%" },
         } },
-        { title = L("Слои", "Layers"), options = {
+        { id = "layers", title = L("Слои", "Layers"), group = G_MAIN,
+            hint = L("Какие слои панели показывать.", "Which layers of the panel to show."), options = {
             { "toggle", "prdShowAuras", L("Проки и баффы (над здоровьем)", "Procs and buffs (above health)"), default = true },
             { "toggle", "prdShowHealth", L("Полоса здоровья", "Health bar"), default = true },
             { "toggle", "prdShowPower", L("Полоса ресурса", "Power bar"), default = true },
             { "toggle", "prdShowClass", L("Классовый ресурс", "Class resource"), default = true },
         } },
-        { title = L("Размеры и текстура", "Size and texture"), columns = 2, options = {
+        { id = "size", title = L("Размеры и текстура", "Size and texture"), group = G_BARS, options = {
             { "range", "prdWidth", L("Ширина", "Width"), min = 80, max = 500, step = 1, default = 220, suffix = " px" },
             { "range", "prdHealthHeight", L("Высота здоровья", "Health height"), min = 4, max = 40, step = 1, default = 14,
                 suffix = " px" },
@@ -89,19 +105,21 @@ ui.RegisterOptions("prd", {
             { "media", "prdTexture", L("Текстура полос", "Bar texture"), kind = "statusbar", ignoreGlobal = true, default = 1 },
             { "toggle", "prdSmooth", L("Плавное изменение полос", "Smooth bars"), default = true },
         } },
-        { title = L("Текст", "Text"), columns = 2, options = {
+        { id = "text", title = L("Текст", "Text"), group = G_BARS, options = {
             { "media", "prdFont", L("Шрифт", "Font"), kind = "font", ignoreGlobal = true, default = 1 },
-            { "range", "prdFontSize", L("Размер шрифта", "Font size"), min = 7, max = 20, step = 1, default = 11 },
             { "select", "prdFontOutline", L("Обводка", "Outline"), values = ui.OutlineValues, default = "OUTLINE" },
+            { "range", "prdFontSize", L("Размер шрифта", "Font size"), min = 7, max = 20, step = 1, default = 11 },
             { "select", "prdHealthText", L("Текст здоровья", "Health text"), values = textModes, default = "both" },
             { "select", "prdPowerText", L("Текст ресурса", "Power text"), values = textModes, default = "current" },
         } },
-        { title = L("Здоровье", "Health"), columns = 2, depends = "prdShowHealth", options = {
+        { id = "health", title = L("Здоровье", "Health"), group = G_BARS, depends = "prdShowHealth",
+            hint = L("Цвет, входящее лечение, щиты и подсветка при низком здоровье.",
+                "Colour, incoming heals, shields and the low health glow."), options = {
             { "select", "prdHealthColorMode", L("Цвет полосы", "Bar colour"), default = "class", values = {
                 { "class", L("Цвет класса", "Class colour") }, { "gradient", L("Градиент по здоровью", "Health gradient") },
                 { "custom", L("Свой цвет", "Custom colour") } } },
             { "color", "prdHealthColor", L("Свой цвет", "Custom colour"), default = { 0.2, 0.8, 0.2 },
-                depends = function() return ui.GetOption("prd", "prdHealthColorMode") == "custom" end },
+                depends = mode("prdHealthColorMode", "custom") },
             { "toggle", "prdHealPrediction", L("Входящее лечение", "Incoming heals"), default = true,
                 tooltip = L("Нужен API клиента (UnitGetIncomingHeals) или библиотека LibHealComm-4.0 в другом аддоне. "
                     .. "Источник показывает /fuiprd.", "Needs the client API (UnitGetIncomingHeals) or LibHealComm-4.0 "
@@ -120,14 +138,14 @@ ui.RegisterOptions("prd", {
             { "color", "prdCriticalColor", L("Цвет подсветки", "Glow colour"), default = { 1, 0.1, 0.1 },
                 depends = "prdCriticalGlow" },
         } },
-        { title = L("Ресурс", "Power"), columns = 2, depends = "prdShowPower", options = {
+        { id = "power", title = L("Ресурс", "Power"), group = G_BARS, depends = "prdShowPower", options = {
             { "select", "prdPowerColorMode", L("Цвет полосы", "Bar colour"), default = "power", values = {
                 { "power", L("По типу ресурса", "By power type") }, { "custom", L("Свой цвет", "Custom colour") } },
                 tooltip = L("Мана — синий, ярость — красный, энергия — жёлтый, сила рун — голубой. Тип меняется сам при "
                     .. "смене облика друида.", "Mana blue, rage red, energy yellow, runic power cyan. The type follows "
                     .. "druid forms.") },
             { "color", "prdPowerColor", L("Свой цвет", "Custom colour"), default = { 0.2, 0.45, 1 },
-                depends = function() return ui.GetOption("prd", "prdPowerColorMode") == "custom" end },
+                depends = mode("prdPowerColorMode", "custom") },
             { "toggle", "prdDruidMana", L("Мана друида в облике", "Druid mana in forms"), default = true,
                 hidden = function() return PRD() ~= nil and PRD().class ~= "DRUID" end },
             { "toggle", "prdEnergyTick", L("Метка тика энергии", "Energy tick spark"), default = false,
@@ -137,7 +155,8 @@ ui.RegisterOptions("prd", {
                 tooltip = L("После траты маны искра идёт 5 секунд — до возобновления восполнения от духа.",
                     "After spending mana a spark runs for 5 seconds, until spirit regeneration resumes.") },
         } },
-        { title = L("Классовые ресурсы", "Class resources"), columns = 2, depends = "prdShowClass", options = {
+        { id = "class", title = L("Классовые ресурсы", "Class resources"), group = G_BARS, depends = "prdShowClass",
+            hint = L("Серия приёмов, руны, тотемы и стаки.", "Combo points, runes, totems and stacks."), options = {
             { "color", "prdComboColor", L("Цвет серии приёмов", "Combo point colour"), default = { 1, 0.85, 0.25 } },
             { "color", "prdComboMaxColor", L("Цвет максимума (5 / все стаки)", "Maximum colour (5 / all stacks)"),
                 default = { 1, 0.35, 0.15 } },
@@ -165,13 +184,13 @@ ui.RegisterOptions("prd", {
             { "toggle", "prdStackHideEmpty", L("Скрывать пустые стаки", "Hide empty stacks"), default = true,
                 depends = "prdStacks", tooltip = L("Без стаков ряд прозрачен; место остаётся, чтобы панель не прыгала.",
                     "Without stacks the row is transparent; its space stays so the panel does not jump.") },
-            { "text", "prdStackCustom", L("Своя аура для стаков (имя или ID)", "Own stack aura (name or ID)"), default = "", spellDrop = true,
-                depends = "prdStacks", tooltip = L("Заменяет набор класса. Например, ID или точное имя баффа.",
-                    "Replaces the class set. A spell ID or the exact buff name.") },
+            { "text", "prdStackCustom", L("Своя аура для стаков (имя или ID)", "Own stack aura (name or ID)"), default = "",
+                spellDrop = true, depends = "prdStacks", tooltip = L("Заменяет набор класса. Например, ID или точное имя "
+                    .. "баффа.", "Replaces the class set. A spell ID or the exact buff name.") },
             { "range", "prdStackCustomMax", L("Стаков максимум", "Maximum stacks"), min = 1, max = 10, step = 1, default = 5,
                 depends = "prdStacks" },
         } },
-        { title = L("Проки и баффы", "Procs and buffs"), columns = 2, depends = "prdShowAuras", options = {
+        { id = "auras", title = L("Проки и баффы", "Procs and buffs"), group = G_AURA, depends = "prdShowAuras", options = {
             { "select", "prdAuraFilter", L("Фильтр", "Filter"), default = "smart", values = {
                 { "smart", L("Умный: проки, защита и свои короткие", "Smart: procs, defensives, own short buffs") },
                 { "procs", L("Только проки и защита из списка", "Listed procs and defensives only") },
@@ -193,13 +212,21 @@ ui.RegisterOptions("prd", {
                 depends = "prdAuraProcGlow" },
             { "toggle", "prdAuraSwipe", L("Затемнение по кругу", "Cooldown swipe"), default = true },
             { "toggle", "prdAuraTimer", L("Таймер в цифрах", "Numeric timer"), default = true },
+        } },
+        { id = "auralists", title = L("Списки аур", "Aura lists"), group = G_AURA, depends = "prdShowAuras",
+            description = L("Имена или ID через запятую; заклинание можно перетащить из книги заклинаний. Белый список "
+                .. "показывается при любом фильтре, чёрный не показывается никогда.", "Names or IDs separated by commas; a "
+                .. "spell can be dragged from the spellbook. The whitelist shows with any filter, the blacklist never shows."),
+            options = {
             { "text", "prdAuraWhitelist", L("Белый список (имена или ID через запятую)", "Whitelist (names or IDs, comma separated)"),
                 default = "", spellDrop = { list = true }, width = "full" },
             { "text", "prdAuraBlacklist", L("Чёрный список (имена или ID через запятую)", "Blacklist (names or IDs, comma separated)"),
                 default = "", spellDrop = { list = true }, width = "full" },
         } },
-        { title = L("Видимость и мышь", "Visibility and mouse"), columns = 2, options = {
-            { "toggle", "prdFade", L("Затухать вне боя в покое", "Fade out of combat at rest"), default = true,
+        { id = "visibility", title = L("Видимость", "Visibility"), group = G_AURA,
+            hint = L("Затухание вне боя и прозрачность по состояниям.", "Fading out of combat and opacity by state."),
+            options = {
+            { "toggle", "prdFade", L("Затухать вне боя в покое", "Fade out of combat at rest"), default = true, width = "full",
                 tooltip = L("Просыпается в бою, при атакуемой цели, при здоровье ниже 100%, трате или накоплении ресурса, "
                     .. "серии приёмов, перезарядке рун, активных тотемах и при наведении мыши (если клики не сквозные).",
                     "Wakes in combat, with an attackable target, below full health, when power is spent or built, with "
@@ -214,6 +241,8 @@ ui.RegisterOptions("prd", {
                 step = 5, default = 80, suffix = "%", depends = "prdFade" },
             { "range", "prdAlphaIdle", L("Вне боя в покое", "Out of combat at rest"), min = 0, max = 100, step = 5,
                 default = 0, suffix = "%", depends = "prdFade" },
+        } },
+        { id = "mouse", title = L("Мышь и подсказки", "Mouse and tooltips"), group = G_AURA, options = {
             { "toggle", "prdClickThrough", L("Сквозной клик", "Click-through"), default = true,
                 tooltip = L("Панель не мешает камере и выбору целей под персонажем. В бою мышь пропускается всегда, "
                     .. "кроме зажатого модификатора.", "The panel does not block the camera or clicks on targets under the "

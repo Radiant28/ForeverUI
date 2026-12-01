@@ -164,6 +164,7 @@ for _, name in ipairs(ui.GryphonHolders) do new("Frame", name, UIParent) end
 assert(loadfile("EditLayouts.lua"))("ForeverUI", ui)
 -- The client's managed frame table (UIParent_ManageFramePositions) and an unprotected frame it moves itself.
 new("Frame", "WatchFrame", UIParent)
+new("Frame", "ReputationWatchBar", UIParent)
 UIPARENT_MANAGED_FRAME_POSITIONS = { PlayerFrame = { baseY = 0 }, PETACTIONBAR_YPOS = { baseY = 0 } }
 assert(loadfile("EditMode.lua"))("ForeverUI", ui)
 for frame in pairs(eventFrames) do
@@ -265,8 +266,18 @@ assert(select(2, MultiCastSlotButton1:GetPoint(1)) == MultiCastSummonSpellButton
 -- Retail layout: the Retail look is applied before the frames are measured (the micro menu shrinks).
 local lookAt
 ui.ActionBars = { Apply = function() lookAt = lookAt or settings.barLayout end }
+local repSpot = settings.editLayout.ReputationWatchBar
+assert(repSpot, "reputation bar registered")
+repSpot.position = { -700, -1000 }
 assert(ui.ApplyEditLayout("retail"), "Retail layout started")
 assert(settings.barLayout == "retail" and lookAt == "retail", "Retail look applied before measuring")
+-- The reputation bar has no Retail spot: it follows the XP bar (StockPanels.lua); Classic keeps a saved spot.
+assert(repSpot.position == nil, "Retail layout drops the reputation spot")
+repSpot.position = { -700, -1000 }
+ui.ApplyEditLayout("classic")
+assert(repSpot.position and repSpot.position[1] == -700, "Classic layout keeps the reputation spot")
+repSpot.position = nil
+ui.ApplyEditLayout("retail")
 
 -- Gryphons: own overlays, one saved spot per layout.
 assert(overlayFor("Левый грифон") and overlayFor("Правый грифон"), "each gryphon has its own overlay")

@@ -71,6 +71,10 @@ function methods:GetCenter() return self.centerX, self.centerY end
 function methods:GetLeft() return self.rect and self.rect[1] end
 function methods:GetRight() return self.rect and self.rect[2] end
 function methods:GetBottom() return self.rect and self.rect[4] end
+function methods:GetRect()
+    local r = self.rect
+    if r then return r[1], r[4], r[2] - r[1], r[3] - r[4] end
+end
 function methods:SetHitRectInsets(...) self.hitInsets = { ... } end
 -- Hidden scanning tooltip: links resolve through `tooltipLines`, units through `tooltipUnits`.
 local tooltipLines, tooltipUnits = {}, {}
@@ -122,6 +126,7 @@ end
 function methods:SetAttribute(key, value) self.attributes = self.attributes or {}; self.attributes[key] = value end
 function methods:GetAttribute(key) return self.attributes and self.attributes[key] end
 function methods:SetFrameRef(key, frame) self.refs = self.refs or {}; self.refs[key] = frame end
+function methods:GetFrameRef(key) return self.refs and self.refs[key] end
 function methods:IsProtected() return self.protected end
 UIPanelWindows = {}
 function ToggleFrame() end
@@ -295,7 +300,7 @@ end
 
 local forbidden = {"CreateMaskTexture", "AddMaskTexture", "SetColorTexture", "SetShown", "C_NamePlate",
     "C_Timer", "C_AddOns", "BackdropTemplate", "SetAtlas", "SetIgnoreParentScale", "SetSnapToPixelGrid"}
-for _, suffix in ipairs({"NameplateBoxes", "NameplateStyle", "NameplateOptions", "Nameplates"}) do
+for _, suffix in ipairs({"NameplateBoxes", "NameplateStyle", "NameplateOptions", "Nameplates", "NameplateEdge"}) do
     local filename = "ForeverUI_" .. suffix .. ".lua"
     local file = assert(io.open(filename, "r"))
     local source = file:read("*a")
@@ -307,8 +312,13 @@ assert(WoWForeverNameplates:RegisterBox("early", { update = function() end }))
 assert(WoWForeverNameplates:SetBoxEnabled("early", false))
 -- Level lines were once cached as NPC titles: the login drops them and keeps real titles.
 ForeverUI_NameplatesDB = { npcTitleCache = { ["Волк"] = "<Животное 80-го уровня (элита)>",
-    ["Страж"] = "<Нежить ??-го уровня (босс)>", ["Брам"] = "<Банкир>" } }
+    ["Страж"] = "<Нежить ??-го уровня (босс)>", ["Брам"] = "<Банкир>" },
+    edgeFadeInner = 100, edgeFadeOuter = 160, edgeFadeDefault100 = true }
 driver.scripts.OnEvent(driver, "PLAYER_LOGIN")
+assert(ForeverUI_NameplatesDB.edgeFadeInner == 150 and ForeverUI_NameplatesDB.edgeFadeOuter == 175
+    and ForeverUI_NameplatesDB.edgeFadeDefault150 and ForeverUI_NameplatesDB.edgeFadeDefault100 == nil
+    and ForeverUI_NameplatesDB.edgeFade and ForeverUI_NameplatesDB.fadeDistance,
+    "the old edge-fade default moves to 150/175 once")
 assert(ForeverUI_NameplatesDB.npcTitleCache["Волк"] == nil and ForeverUI_NameplatesDB.npcTitleCache["Страж"] == nil)
 assert(ForeverUI_NameplatesDB.npcTitleCache["Брам"] == "<Банкир>" and ForeverUI_NameplatesDB.nameSizeEnemy == 12)
 -- The layout checks below use the native anchoring; the clickbox mode is tested on its own further down.
@@ -321,7 +331,8 @@ assert(not WoWForeverNameplatesOptions)
 -- Forever stacking is on by default, so the native spreading stays off and plates move only once.
 assert(cvars.nameplateAllowOverlap == "1" and cvars.nameplateDistance == "41" and options.verticalSpacing.disabled)
 local cfg = ForeverUI_NameplatesDB
-assert(cfg.plateOffsetX == 0 and cfg.plateOffsetY == 8)
+assert(cfg.plateOffsetX == 0 and cfg.plateOffsetY == 0 and cfg.modelLowerSet and cfg.modelLower == nil
+    and cfg.modelGapCache == nil, "no lift by default; the removed learning left no data")
 local API = WoWForeverNameplates
 assert(WoWForeverNameplatesDB == cfg and API:IsBoxEnabled("wfn-level"))
 assert(not API:IsBoxEnabled("early") and cfg.boxOff.early)
@@ -337,7 +348,8 @@ tick()
 local view, second = a.children[3], b.children[3]
 assert(view:IsShown() and view.mouse == false and unrelated.children[3] == nil)
 assert(a.scale == nil and a.points == nil and a.width == nil)
-assert(view:GetFrameStrata() == "MEDIUM" and a:GetFrameStrata() == "UNKNOWN")
+-- The target keeps its place in the stacked tabs: no strata of its own.
+assert(view:GetFrameStrata() == "BACKGROUND" and view.priority == "target" and a:GetFrameStrata() == "UNKNOWN")
 assert(view.scale == 1.15 and view:GetEffectiveAlpha() == 1 and second:GetEffectiveAlpha() == 0.5)
 assert(a.children[1].alpha == 0 and a.children[2].alpha == 1 and a.regions[10].alpha == 0)
 -- The target halo, the threat glow and the dark foundation sit on a frame one level below the bar, so the bar
@@ -364,12 +376,17 @@ end
 
 local function assertAnchor(region, index, point, relative, relativePoint, x, y)
     local anchor = region.points[index]
-    assert(anchor[1] == point and anchor[2] == relative and anchor[3] == relativePoint
-        and anchor[4] == x and anchor[5] == y)
+    assert(anchor and anchor[1] == point and anchor[2] == relative and anchor[3] == relativePoint
+        and anchor[4] == x and anchor[5] == y, "anchor " .. tostring(anchor and anchor[1]) .. " "
+        .. tostring(anchor and anchor[3]) .. " " .. tostring(anchor and anchor[4]) .. " " .. tostring(anchor and anchor[5])
+        .. (anchor and anchor[2] == relative and " (same relative)" or " (other relative)"))
 end
--- Centred names run 30% of the bar width (36 px of 120) past the bar, half on each side.
-assertAnchor(view.name, 1, "BOTTOMLEFT", view.health, "TOPLEFT", 2 - 18, 6)
-assertAnchor(view.name, 2, "BOTTOMRIGHT", view.health, "TOPRIGHT", -2 + 18, 6)
+-- Centred names run 30% of the bar width (36 px of 120) past the bar, half on each side. The name sits on
+-- the plate's top edge (2 px above the health bar): the box bottom 2 px under it, the letters on it (2026-11-30).
+assert(cfg.nameLift == 0 and cfg.auraOffsetY == 4 and cfg.plateList and cfg.auraAboveSet, "name default moved once, auras 4 px above it")
+assertAnchor(view.name, 1, "BOTTOMLEFT", view.health, "TOPLEFT", 2 - 18, 0)
+assertAnchor(view.name, 2, "BOTTOMRIGHT", view.health, "TOPRIGHT", -2 + 18, 0)
+-- Auras above the name, from its left edge to the right.
 local auraRow = view[1].parent
 assertAnchor(auraRow, 1, "BOTTOMLEFT", view.name, "TOPLEFT", 0, 4)
 assertAnchor(view[2], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 18, 0)
@@ -394,7 +411,12 @@ local function assertChromePixels(pixel, overlay)
     assertPixel(overlay.height, pixel)
 end
 assertChromePixels(768 / 900)
-assertAnchor(levelBox, 1, "LEFT", view, "RIGHT", 768 / 900 / view:GetEffectiveScale(), 0)
+-- One screen pixel right of the bar (in the view's units at the scale the box was laid out with; the target
+-- in a plate list is not enlarged, and boxes refresh every 0.2 s).
+do
+    local p = levelBox.points[1]
+    assert(p[1] == "LEFT" and p[2] == view and p[3] == "RIGHT" and p[4] > 0 and p[4] <= 768 / 900 and p[5] == 0)
+end
 options.plateOffsetX.select(-12)
 options.plateOffsetY.select(21)
 tick()
@@ -407,6 +429,12 @@ assertChromePixels(768 / 1080)
 assert(view.health.value == 35 and view.health.color[1] == 0.82)
 assert(levelBox.text.text == "23" and levelBox.text.color[1] == 23 / 25 and view.dragon:IsShown())
 assert(view.name.text:match("%.%.%.$") and #view.name.text < #longName)
+-- Buffs are off by default: only the two debuffs show. The checks below are written with buffs on.
+assert(cfg.auraBuffs == false and view[1]:IsShown() and view[2]:IsShown() and not view[3]:IsShown(), "no buffs by default")
+cfg.auraBuffs = true
+ui.wfn.Changed()
+driver.scripts.OnEvent(driver, "UNIT_AURA", "target")
+tick()
 assert(view[1].time.text == "2" and view[1].count.text == "3" and view[3].time.text == "")
 assert(view[3].icon.texture == "ward" and not view[4]:IsShown() and not second[1]:IsShown())
 -- The WoW: Forever radial fill is the default: elapsed 28 of 30 s shows both halves and the edge ray.
@@ -424,7 +452,8 @@ options.auraGap.select(5)
 options.auraOffsetX.select(-9)
 options.auraOffsetY.select(12)
 tick()
-assert(auraRow.width == 111 and auraRow.height == 24 and view[1].width == 24)
+-- Four 24 px icons fit the 120 px bar; three auras stay in one row.
+assert(view.auraPerRow == 4 and auraRow.width == 4 * 29 - 5 and auraRow.height == 24 and view[1].width == 24)
 assertAnchor(auraRow, 1, "BOTTOMLEFT", view.name, "TOPLEFT", -9, 12)
 assertAnchor(view[2], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 29, 0)
 assert(view[1].regions[2].allPoints == view[1] and view[1].time.font[2] == 17 and view[1].count.font[2] == 12)
@@ -503,18 +532,90 @@ assert(shownAuras() == "", "everything hidden")
 cfg.auraDebuffs, cfg.auraBuffs = true, true
 assert(shownAuras() == "poison,curse,ward")
 
+-- Number of auras: debuffs first, buffs take the places left; slots are made on demand up to 12.
+local function allAuras()
+    driver.scripts.OnEvent(driver, "UNIT_AURA", "target")
+    tick()
+    local list, i = {}, 1
+    while view[i] do
+        if view[i]:IsShown() then list[#list + 1] = view[i].icon.texture end
+        i = i + 1
+    end
+    return table.concat(list, ","), i - 1
+end
+assert(cfg.auraCount == 8 and options.auraCount, "eight auras by default")
+local debuffs = units.target.debuffs
+for _, name in ipairs({ "fire", "frost", "shadow", "nature", "arcane", "holy" }) do debuffs[#debuffs + 1] = { name, 1, 140, "player" } end
+local shown, slots = allAuras()
+assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,holy" and slots == 8, "eight auras, the buff pushed out")
+-- Too many for one row: the first row climbs up, the later icons take the bottom row above the name.
+assert(auraRow.width == 4 * 29 - 5 and auraRow.height == 2 * 29 - 5, "two rows of four")
+assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 29)
+assertAnchor(view[4], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 3 * 29, 29)
+assertAnchor(view[5], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
+assertAnchor(view[8], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 3 * 29, 0)
+assert(view.auraAbove == cfg.auraOffsetY + 2 * 29 - 5, "the block's reach above the name, for the plate list")
+options.auraCount.select(2)
+shown, slots = allAuras()
+assert(shown == "poison,curse" and auraRow.width == 2 * 29 - 5 and auraRow.height == 24, "fewer slots shrink the row")
+assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
+options.auraCount.select(12)
+shown, slots = allAuras()
+assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,holy,ward" and slots == 12)
+assert(auraRow.width == 4 * 29 - 5 and auraRow.height == 3 * 29 - 5, "three rows")
+assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 58)
+assertAnchor(view[9], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
+assert(view[12].width == 24 and view[12].time.font[2] == 17, "new slots get the current layout")
+-- An aura gone: the block drops back to two rows.
+debuffs[#debuffs] = nil
+shown = allAuras()
+assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,ward" and auraRow.height == 2 * 29 - 5)
+assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 29)
+-- Smaller icons fit more per row: six 16 px icons with a 2 px gap in 120 px.
+options.auraSize.select(16)
+options.auraGap.select(2)
+tick()
+assert(view.auraPerRow == 6 and auraRow.width == 6 * 18 - 2 and auraRow.height == 2 * 18 - 2)
+assertAnchor(view[6], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 5 * 18, 18)
+assertAnchor(view[7], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
+options.auraSize.select(24)
+options.auraGap.select(5)
+-- Lowering the count with no new aura event still hides the extra icons at once.
+options.auraCount.select(3)
+tick()
+assert(view[3]:IsShown() and not view[4]:IsShown() and not view[9]:IsShown())
+assert(auraRow.height == 24, "one row again")
+assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
+cfg.auraCount = 99
+ui.wfn.NormalizeStyle()
+assert(cfg.auraCount == 12)
+cfg.auraCount = "x"
+ui.wfn.NormalizeStyle()
+assert(cfg.auraCount == 8)
+for i = #debuffs, 3, -1 do debuffs[i] = nil end
+ui.wfn.Changed()
+assert(allAuras() == "poison,curse,ward")
+
 -- Friendly players: class colours and the name-only mode.
 local target = units.target
 target.player, target.friendly, target.class = true, true, "MAGE"
 tick()
-assert(view.health:IsShown() and view.health.color[1] == 0.41, "friendly class colour")
-cfg.friendlyNameOnly = true
-tick()
+assert(cfg.friendlyNameOnly == true, "allied players show the name only by default")
 assert(not view.health:IsShown() and view.name:IsShown() and view.name.color[1] == 0.41, "name only in class colour")
+-- The name sits on the hidden bar, inside the click area, centred on it.
+local namePoints = view.name.points
+assert(#namePoints == 2 and namePoints[1][1] == "LEFT" and namePoints[1][2] == view and namePoints[1][3] == "LEFT"
+    and namePoints[1][5] == 0 and namePoints[2][1] == "RIGHT" and namePoints[2][3] == "RIGHT", "name on the bar spot")
 cfg.classColourFriend = false
 tick()
 assert(view.name.color[1] == 1, "plain name without class colours")
 cfg.friendlyNameOnly, cfg.classColourFriend = false, true
+tick()
+assert(view.health:IsShown() and view.health.color[1] == 0.41, "friendly class colour on the bar when switched off")
+namePoints = view.name.points
+assert(namePoints[1][1] == "BOTTOMLEFT" and namePoints[1][2] == view.health and namePoints[1][3] == "TOPLEFT",
+    "with the bar the name goes back onto its top edge")
+cfg.friendlyNameOnly = true
 target.player, target.friendly, target.class = nil, nil, nil
 tick()
 assert(view.health:IsShown() and view.health.color[1] == 0.82, "enemy NPC keeps the native colour")
@@ -548,10 +649,17 @@ for status = 1, 3 do
     tick()
     assert(glow:IsShown() and glow.vertex[2] == (status == 1 and 0.8 or 0.1))
     assert(base.vertex == steelTint)
+    -- Threat colour: orange at yellow threat, magenta once the mob is on me.
+    assert(view.health.color[1] == 1 and view.health.color[2] == (status == 1 and 0.5 or 0.15), "threat bar colour")
 end
+cfg.threatColour = false
+tick()
+assert(view.health.color[1] == 0.82, "threat colour off keeps the native colour")
+cfg.threatColour = true
 units.target.threat = 0
 tick()
 assert(not glow:IsShown())
+assert(view.health.color[1] == 0.82, "no threat brings the native colour back")
 units.target.threat = 3
 tick()
 
@@ -672,7 +780,7 @@ units.target = { guid = "0xF140000001000001", name = "Wolf", level = 20, control
 tick()
 assert(neutralView.health:IsShown() and not totemView:IsShown())
 assert(neutral.regions[10]:GetAlpha() == 0 and neutralView.raid:IsShown())
-assert(petView:IsShown() and petView.health:IsShown() and petView:GetFrameStrata() == "MEDIUM")
+assert(petView:IsShown() and petView.health:IsShown() and petView.priority == "target")
 assert(pet.regions[5]:GetAlpha() == 1)
 units.target = nil
 neutral.children[1]:SetValue(100)
@@ -818,7 +926,7 @@ assert((second.stackOffset or 0) == 0 and (view.stackOffset or 0) > 0, "nearest 
 assert(view.stackBehind and not second.stackBehind, "only the lifted plate is marked as behind")
 assert(cfg.stackNearestFirst == true and cfg.stackBehindAlpha == 0.7, "stack defaults")
 -- Hovering the plate behind (client highlight only, no mouseover unit) raises it and drops the behind fade.
-assert(view.strata == "MEDIUM" and view.priority == "target", "the target is drawn on top")
+assert(view.strata == "BACKGROUND" and view.priority == "target", "the target stays in the stack order")
 local savedTarget = units.target
 units.target = nil
 for _ = 1, 40 do tick() end
@@ -829,9 +937,11 @@ assert(cfg.hoverGlow and cfg.hoverGlowStrength == 0.45 and cfg.hoverAlpha == 1 a
 a.regions[6]:Show()
 for _ = 1, 40 do tick() end
 assert(view.strata == "LOW" and second.strata == "BACKGROUND", "highlight alone raises the plate")
--- Hovered: full opacity whatever the fades, slightly larger, a soft white halo.
+-- Hovered: full opacity whatever the fades and a soft white halo. In a plate list it is not enlarged (it would
+-- cover its neighbours); the halo marks it.
 assert(math.abs(view.drawAlpha - cfg.hoverAlpha) < 0.001, "hovered plate drawn at the hover opacity")
-assert(math.abs(view.drawScale - plainScale * cfg.hoverScale) < 0.001, "hovered plate enlarged")
+assert(view.inList and second.inList, "the two plates form a list")
+assert(math.abs(view.drawScale - plainScale) < 0.001, "not enlarged in the list")
 local halo = view.chrome.halo
 assert(halo:IsShown() and halo.vertex[1] == 1 and halo.vertex[3] == 1 and halo.vertex[4] == cfg.hoverGlowStrength, "hover halo")
 assert(not second.chrome.halo:IsShown(), "only the hovered plate glows")
@@ -903,9 +1013,12 @@ local plateWidth0, plateHeight0 = a:GetWidth(), a:GetHeight()
 WorldFrame.rect = { 0, 1600, 900, 0 }
 a.points = { { "BOTTOM", WorldFrame, "BOTTOMLEFT", 505, 300 } }
 cfg.clickFollowsPlate = true
+assert(cfg.clickExtendDown == 0 and cfg.clickExtendDefault60 == nil and cfg.clickExtendDefault30 == nil, "no area below the bar since the plate list")
+-- Without the area below the bar (tested on its own further down).
+cfg.clickExtendDown = 0
 ui.wfn.Changed()
-tick()
--- By default the click area is exactly the drawn bar of each plate, at that plate's own scale.
+tick(); tick()
+-- The click area is exactly the drawn bar of each plate, at that plate's own scale.
 assert(cfg.clickMatchBar == true and cfg.clickWidth == 100 and cfg.clickHeight == 20, "click area defaults")
 local function barSize(v) return v.chromeWidth * v.drawScale, v.chromeHeight * v.drawScale end
 local clickWidth, clickHeight = barSize(view)
@@ -949,6 +1062,167 @@ ui.wfn.Changed()
 tick()
 assert(math.abs(a.width - barSize(view)) <= 0.5, "back to the bar size")
 
+-- The area below the bar: the frame grows down toward the model, the bar stays where it was.
+local function viewLift()
+    local ratio = a:GetEffectiveScale() / view:GetEffectiveScale()
+    return view.points[1][5] / ratio
+end
+local function insetLift(plate, height, bottom)
+    local i = plate.clampInsets
+    if i[4] ~= 10000 then return -i[4] - bottom end
+    if i[3] ~= -10000 then return 900 - i[3] - bottom - height end
+    return 0
+end
+local barWidth, barHeight = barSize(view)
+local baseBefore = view.stackBase
+local liftBefore = insetLift(a, a.height, 300)
+cfg.clickExtendDown = 20
+ui.wfn.Changed()
+tick()
+assert(math.abs(a.width - barWidth) <= 0.5 and math.abs(a.height - (barHeight + 20)) <= 0.5, "frame 20 taller")
+assert(math.abs(viewLift() - 20) < 0.6, "drawn plate 20 above the frame bottom: " .. viewLift())
+assert(math.abs(insetLift(a, a.height, 300) - (liftBefore - 20)) < 0.001, "frame pushed 20 down, bar in place")
+assert(view.stackBase == baseBefore, "the column measures the bar, not the taller frame")
+-- The plate list (like stacked tabs, 2026-11-29): a slot is the bar plus the name standing on its top
+-- edge, never less than the click frame, so plates touch without covering and click areas never overlap.
+cfg.clickExtendDown = 0
+ui.wfn.Changed()
+for _ = 1, 40 do tick() end
+assert(view.inList and second.inList, "a list")
+assert((view.auraAbove or 0) == 0, "no auras on the target yet")
+local function listFootprint(v)
+    local geom = v:GetEffectiveScale() / v.drawScale * v.baseScale
+    local foot = (v.chromeHeight + v.nameSize + 2 + cfg.nameLift + (v.auraAbove or 0) + 2) * geom * cfg.verticalSpacing
+    return math.max(foot, v.chromeHeight * geom + 1)
+end
+assert(math.abs(view.stackHeight - listFootprint(view)) < 0.001, "list footprint: " .. view.stackHeight)
+assert(second.stackHeight < 26, "tight list without auras: " .. second.stackHeight)
+-- The target's auras sit above its name: the list makes room for their rows.
+local plainSlot, savedDebuffs = view.stackHeight, units.target.debuffs
+units.target.debuffs = { { "poison", 1, 0, "player" } }
+driver.scripts.OnEvent(driver, "UNIT_AURA", "target")
+for _ = 1, 40 do tick() end
+assert(view[1]:IsShown() and view.auraAbove == cfg.auraOffsetY + view.auraSize, "one aura row above the name")
+assert(math.abs(view.stackHeight - listFootprint(view)) < 0.001 and view.stackHeight > plainSlot, "room for the auras")
+units.target.debuffs = savedDebuffs
+driver.scripts.OnEvent(driver, "UNIT_AURA", "target")
+for _ = 1, 40 do tick() end
+assert(view.auraAbove == 0 and math.abs(view.stackHeight - plainSlot) < 0.001, "back without auras")
+local raised, belowBefore = second.stackRaise, second.stackBelow
+-- A cast on the plate above opens room for its WoW Forever cast row under its bar.
+local castWasOn = cfg.cast
+cfg.cast = true
+b.children[2]:Show()
+for _ = 1, 40 do tick() end
+local castRow = cfg.castY + second.cast.height + (cfg.castTextPlace == "below" and cfg.castTextSize + 2 or 0)
+    + (cfg.namePlace == "undercast" and cfg.nameLift + second.nameSize + 4 or 0)
+assert(second.cast:IsShown() and second.castBelow == castRow, "cast row under the bar (and the name under it): "
+    .. tostring(second.castBelow))
+assert(math.abs((second.stackRaise - raised) - (second.stackBelow - belowBefore)) < 0.5, "the plate rises by the cast row")
+b.children[2]:Hide()
+cfg.cast = castWasOn
+for _ = 1, 40 do tick() end
+assert(math.abs(second.stackRaise - raised) < 0.5, "and settles back after the cast")
+do
+    -- Top edge (2026-12-01, /wfn edge: the client hides a plate as soon as it reaches the top of the screen).
+    -- A column that would leave the screen hangs from the edge: it moves down whole, order and gaps kept.
+    local worldRect = WorldFrame.rect
+    WorldFrame.rect = { 0, 1600, 900, 0 }
+    a.points = { { "BOTTOM", WorldFrame, "BOTTOMLEFT", 505, 880 } }
+    b.points = { { "BOTTOM", WorldFrame, "BOTTOMLEFT", 505, 880 } }
+    for _ = 1, 60 do tick() end
+    assert(view.inList and second.inList and second.stackY > view.stackY, "still one column, same order")
+    assert(math.max(view.stackY + view.stackHeight, second.stackY + second.stackHeight) <= 898.01,
+        "the column stays under the top edge")
+    assert(view.stackRaise < 0 and second.stackBehind, "the whole column moved down; the upper plate stays faded")
+    a.points = { { "BOTTOM", WorldFrame, "BOTTOMLEFT", 505, 300 } }
+    b.points = { { "BOTTOM", WorldFrame, "BOTTOMLEFT", 505, 300 } }
+    for _ = 1, 60 do tick() end
+    assert(math.abs(second.stackRaise - raised) < 0.5 and math.abs(view.stackRaise or 0) < 0.5, "back in the middle")
+    -- The frame is clamped so that it and the name and auras drawn over it stay 2 px under the edge.
+    local edgeRectA, edgeRectName = a.rect, view.name.rect
+    a.rect, view.name.rect = { 480, 530, 310, 300 }, { 480, 530, 330, 318 }
+    tick()
+    local edgeRatio = view:GetEffectiveScale() / a:GetEffectiveScale()
+    assert(math.abs(a.clampInsets[3] - ((330 + (view.auraAbove or 0)) * edgeRatio - 310 + 2)) < 0.001,
+        "top inset reaches the name: " .. tostring(a.clampInsets[3]))
+    a.rect, view.name.rect, WorldFrame.rect = edgeRectA, edgeRectName, worldRect
+    for _ = 1, 40 do tick() end
+end
+-- Draw order: where frames overlap the lower plate is drawn on top, the whole view with it. The client's
+-- plate frames are left alone (it resets their levels and picks the clicked plate itself).
+local tabs = ui.wfn.tabs
+assert(tabs.header == nil and tabs.Wrap == nil and not a.wrap, "no secure order: plates get no OnEnter on this client")
+local rectA, rectB = a.rect, b.rect
+local plateLevelA, plateLevelB = a:GetFrameLevel(), b:GetFrameLevel()
+a.rect = { 440, 560, 330, 250 }  -- left, right, top, bottom: the front plate, lower on screen
+b.rect = { 440, 560, 362, 282 }
+tick()
+assert(view.tabDepth == 0 and second.tabDepth == 1, "lower plate in front")
+assert(view:GetFrameLevel() == tabs.VIEW_BASE + tabs.CAP * tabs.VIEW_STEP
+    and second:GetFrameLevel() == tabs.VIEW_BASE + (tabs.CAP - 1) * tabs.VIEW_STEP, "drawn in tab order")
+assert(view.health:GetFrameLevel() == view:GetFrameLevel() + 1 and second.health:GetFrameLevel() == second:GetFrameLevel() + 1,
+    "the whole view moves with it")
+assert(view[1]:GetFrameLevel() > second.health:GetFrameLevel(), "even the aura icons stay above the plate behind")
+assert(a:GetFrameLevel() == plateLevelA and b:GetFrameLevel() == plateLevelB, "client plate levels untouched")
+-- Side by side, not overlapping: both are front plates.
+b.rect = { 600, 720, 330, 250 }
+tick()
+assert(view.tabDepth == 0 and second.tabDepth == 0)
+-- In combat the views still follow.
+locked = true
+b.rect = { 440, 560, 300, 220 }
+tick()
+assert(second.tabDepth == 0 and view.tabDepth == 1 and view:GetFrameLevel() < second:GetFrameLevel(), "views reorder in combat")
+locked = false
+a.rect, b.rect = rectA, rectB
+cfg.clickExtendDown = 20
+ui.wfn.Changed()
+for _ = 1, 40 do tick() end
+-- A client that anchors plates by their centre: the taller frame already hangs half the extension lower.
+a.points = { { "CENTER", WorldFrame, "BOTTOMLEFT", 505, 300 } }
+tick()
+local centreBottom = 300 - a.height / 2
+assert(math.abs(insetLift(a, a.height, centreBottom) - (liftBefore - 10)) < 0.001, "centre anchor: 10 more down")
+-- The list spot is taken at the distance scale: the enlarged target frame (centre anchor) must not move it,
+-- or the target flips in and out of the list and blinks (2026-11-30).
+local pointsB = b.points
+b.points = { { "BOTTOM", WorldFrame, "BOTTOMLEFT", 1100, 300 } }
+tick(); tick()
+assert(view.infoTarget and not view.inList and view.drawScale > view.baseScale, "the enlarged target alone")
+local enlargedBase, savedTargetScale = view.stackBase, cfg.targetScale
+cfg.targetScale = view.baseScale
+tick(); tick()
+assert(view.drawScale == view.baseScale and math.abs(view.stackBase - enlargedBase) < 0.001,
+    "same list spot without the enlargement: " .. view.stackBase .. " vs " .. enlargedBase)
+cfg.targetScale = savedTargetScale
+b.points = pointsB
+tick(); tick()
+a.points = { { "BOTTOM", WorldFrame, "BOTTOMLEFT", 505, 300 } }
+tick()
+-- Fixed size mode adds the same area.
+cfg.clickMatchBar = false
+ui.wfn.Changed()
+tick()
+assert(a.width == 100 and a.height == 40)
+cfg.clickMatchBar = true
+ui.wfn.Changed()
+tick()
+-- Changed in combat: nothing moves until combat ends, then the frame and the drawn plate change together.
+locked = true
+cfg.clickExtendDown = 30
+ui.wfn.Changed()
+tick()
+assert(math.abs(a.height - (barHeight + 20)) <= 0.5 and math.abs(viewLift() - 20) < 0.6, "combat keeps the old area")
+locked = false
+driver.scripts.OnEvent(driver, "PLAYER_REGEN_ENABLED")
+tick()
+assert(math.abs(a.height - (barHeight + 30)) <= 0.5 and math.abs(viewLift() - 30) < 0.6, "applied after combat")
+cfg.clickExtendDown = 20
+ui.wfn.Changed()
+tick()
+assert(math.abs(a.height - (barHeight + 20)) <= 0.5)
+
 -- Allies lose their click area for the combat. Unprotected frames are never wrapped or shrunk.
 assert(cfg.friendlyClickOffInCombat == true)
 local barColour = { b.children[1]:GetStatusBarColor() }
@@ -971,7 +1245,8 @@ b.children[1]:SetStatusBarColor(1, 0, 0)
 b:Show()
 local header = b.wrap.header
 assert(header:GetAttribute("plateWidth") == math.max(cfg.widthEnemy, cfg.widthFriend)
-    and header:GetAttribute("plateHeight") == math.max(cfg.heightEnemy, cfg.heightFriend), "resizer holds the bar size")
+    and header:GetAttribute("plateHeight") == math.max(cfg.heightEnemy, cfg.heightFriend) + 20,
+    "resizer holds the bar size plus the area below it")
 assert(b.width == header:GetAttribute("plateWidth") and b.height == header:GetAttribute("plateHeight"), "reused frame clickable")
 for _ = 1, 5 do tick() end
 assert(b.width > 1, "nothing shrinks it again in combat")
@@ -996,19 +1271,36 @@ assert(a.width == plateWidth0 and a.height == plateHeight0 and a.clampInsets[4] 
 assert(view.points[1][2] == view.nativeHealth and view.points[1][3] == "TOP")
 a.points, b.points, WorldFrame.rect = nil, nil, nil
 
--- Screen-edge fade: the second plate sits 73% of half the screen height from the centre.
+-- Side fade (horizontal only): the second plate sits 296.75 px left of the centre, 66% of half the screen height.
 WorldFrame.centerX, WorldFrame.centerY = 800, 450
-cfg.edgeFadeInner, cfg.edgeFadeOuter = 60, 70
+cfg.edgeFadeInner, cfg.edgeFadeOuter = 50, 60
 for _ = 1, 30 do tick() end
-assert(second:GetEffectiveAlpha() < 0.001, "plate beyond the vanishing radius is hidden")
+assert(second:GetEffectiveAlpha() < 0.001, "plate beyond the vanishing border is hidden")
 assert(view:GetEffectiveAlpha() == 1, "the target never fades")
 cfg.edgeFadeOuter = 200
 for _ = 1, 30 do tick() end
-assert(second:GetEffectiveAlpha() > 0.3, "inside the gradient the plate shows again")
+local sideAlpha = second:GetEffectiveAlpha()
+assert(sideAlpha > 0.3 and sideAlpha < 1, "inside the gradient the plate shows again")
+-- Its height on screen changes nothing: far above or below the centre, the same fade.
+WorldFrame.centerY = 2000
+for _ = 1, 30 do tick() end
+assert(math.abs(second:GetEffectiveAlpha() - sideAlpha) < 0.001, "no vertical fade")
+-- Straight above or below the centre: fully visible however far.
+WorldFrame.centerX = 503.25
+cfg.edgeFadeInner, cfg.edgeFadeOuter = 10, 20
+for _ = 1, 30 do tick() end
+local centredAlpha = second:GetEffectiveAlpha()
+cfg.edgeFade = false
+for _ = 1, 30 do tick() end
+assert(math.abs(second:GetEffectiveAlpha() - centredAlpha) < 0.001, "centred horizontally: not faded")
+cfg.edgeFade = true
+WorldFrame.centerY = 450
 cfg.edgeFadeInner, cfg.edgeFadeOuter = 60, 120
 WorldFrame.centerX, WorldFrame.centerY = nil, nil
 
 -- A friendly player is class coloured without being targeted: the Nozdor client reports its class.
+-- These checks read the bar colour, so allied players get their bars back (name-only is the default).
+cfg.friendlyNameOnly = false
 local ally = plate("Ally")
 ally.children[1]:SetStatusBarColor(0, 0, 1)
 ally.children[1]:SetValue(100)
@@ -1054,6 +1346,7 @@ tick()
 assert(passerView.health.color[1] == 0.41, "class learnt from the combat log")
 driver.scripts.OnEvent(driver, "CHAT_MSG_SAY", "hi", "Talker-Realm", "", "", "", "", 0, 0, "", 0, 1, "0x0000000000000100")
 assert(cfg.classCache.Passer == "MAGE" and cfg.classCache.Talker == "WARRIOR", "classes saved by name")
+cfg.friendlyNameOnly = true
 
 NozdorActionNative = nativeQuery
 
@@ -1328,11 +1621,13 @@ wolfView.health.SetValue = nil
 wolf:Hide()
 tick()
 
--- Name text colour (players fall back to it when class colours are not used for names).
+-- Name text colour (players fall back to it when class colours are not used for names; name-only uses the class).
+cfg.friendlyNameOnly = false
 cfg.nameTextColour = { 1, 0.8, 0.2 }
 ui.wfn.Changed()
 tick()
 assert(strangerView.name.color[2] == 0.8 and strangerView.name.color[3] == 0.2, "custom name colour")
+cfg.friendlyNameOnly = true
 cfg.nameTextColour = { 1, 1, 1 }
 ui.wfn.Changed()
 tick()
@@ -1396,6 +1691,19 @@ local ring = beastView.dragon
 assert(ring.points[1][1] == "CENTER" and ring.points[1][2] == beastLevel and ring.points[1][3] == "CENTER")
 assert(math.abs(ring.width / ring.height - 46 / 34) < 0.001 and ring.uv[1] == 0 and ring.uv[2] == 0.578125,
     "the ring keeps the client's cell, not mirrored")
+-- In a plate list the ring is cut down to about the bar height (the level box + 4), same shape; out of a list
+-- it is the client's 46x34 at a 14 px box.
+local wasInList = beastView.inList
+beastView.inList = nil
+ui.wfn.PlaceDragon(beastView)
+local fullRing = ring.height
+assert(math.abs(fullRing - 34 * beastLevel:GetHeight() / 14) < 0.001, "full ring out of a list: " .. fullRing)
+beastView.inList = true
+ui.wfn.PlaceDragon(beastView)
+assert(math.abs(ring.height - (beastLevel:GetHeight() + 4)) < 0.001 and ring.height < fullRing
+    and math.abs(ring.width / ring.height - 46 / 34) < 0.001, "smaller ring in the list: " .. ring.height)
+beastView.inList = wasInList
+ui.wfn.PlaceDragon(beastView)
 assert(keeperView.subtitle.text == "<Страж Даларана>" and keeperView.dragon:IsShown())
 assert(keeperView.boxes["wfn-level"]:IsShown() and keeperView.boxes["wfn-level"].text.text == "23")
 local chickView = chick.children[3]
@@ -1435,18 +1743,324 @@ for _, section in ipairs(schema.spec.sections) do
         end
     end
 end
-assert(customs == 2 and keys.plateOffsetY.default == cfg.plateOffsetY and keys.auraTimerAnimation.values[2][1] == "forever")
+assert(customs == 1 and keys.plateOffsetY.default == cfg.plateOffsetY and keys.auraTimerAnimation.values[2][1] == "forever")
 for _, key in ipairs({ "auraDebuffs", "auraBuffs", "auraMine", "auraOthers", "auraOthersClass", "auraTimerText", "auraTimerFont",
     "auraTimerSize", "auraTimerOutline", "auraTimerColour", "classColourEnemy", "classColourFriend", "friendlyNameOnly", "friendlyNPCNameOnly", "crowdSaver", "crowdThreshold", "edgeFade", "edgeFadeInner", "edgeFadeOuter", "npcTitles", "playerGuilds", "subtitleSize",
     "nameMaxLetters", "nameTextColour", "nameReactionColour", "stackNearestFirst", "stackBehindAlpha",
-    "clickMatchBar", "clickWidth", "clickHeight", "clickShowZone", "friendlyClickOffInCombat",
+    "clickMatchBar", "clickWidth", "clickHeight", "clickShowZone", "auraCount", "friendlyClickOffInCombat",
     "hoverGlow", "hoverGlowStrength", "hoverGlowColour", "hoverAlpha", "hoverScale" }) do
     assert(keys[key], "schema option " .. key)
 end
+-- The harness passes cfg as the defaults table, so only the ranges are checked here.
+assert(keys.clickExtendDown == nil and keys.auraCount.max == 12, "no click area below the bar in the options")
 assert(keys.clickFollowsPlate == nil and keys.verticalSpacing.default == 0.9 and cfg.spacingDefault090)
 assert(#keys.auraTimerFont.values() >= 3 and keys.auraOthersClass.depends(function() return true end))
 assert(keys.castColourOpen[1] == "color" and keys.nameOutline.values[1][1] == "soft" and keys.targetGlow.default == true)
 ui.RegisterOptions = nil
+
+-- /wfn edge: the target plate drawn past the top edge, hidden by the client, then back.
+do
+    local wfn, edge = ui.wfn, ui.wfn.edge
+    local lines, print0 = {}, wfn.Print
+    wfn.Print = function(text) lines[#lines + 1] = text end
+    date = date or os.date
+    UnitIsDeadOrGhost = UnitIsDeadOrGhost or function() return false end
+    CheckInteractDistance = CheckInteractDistance or function() return true end
+    UnitReaction = UnitReaction or function() return 2 end
+    local savedTarget, savedRect, savedView = units.target, WorldFrame.rect, wfn.targetView
+    WorldFrame.rect = { 0, 1600, 900, 0 }
+    local function region(top) return { top = top, shown = true, GetTop = function(self) return self.top end,
+        GetEffectiveScale = function() return 1 end, IsShown = function(self) return self.shown end } end
+    local view = region(870)
+    -- As the real view: aura slots are view[1..auraSlots], a hidden slot does not count.
+    view.plate, view.name, view.auraSlots, view[1] = region(860), region(885), 1, region(2000)
+    view[1].shown = false
+    cfg.edgeLog = nil
+    edge.Toggle("")
+    assert(edge.on and lines[1]:find("nameplateOtherTopInset=", 1, true) and cfg.edgeLog[1]:find("client CVars", 1, true),
+        "the client CVars are printed and logged")
+    cfg.edgeLog = nil
+    units.target = { guid = "BOSS", name = "Boss", level = 83 }
+    wfn.targetView = view
+    edge.Step()
+    assert(cfg.edgeLog == nil, "inside the screen: nothing to log")
+    view.name.top = 895
+    view[1].top, view[1].shown = 910, true
+    edge.Step()
+    view.top = 920
+    edge.Step()
+    wfn.targetView, view.plate.shown = nil, false
+    edge.Step()
+    edge.Step()
+    view.plate.shown, view.top, view.name.top, view[1].shown = true, 800, 815, false
+    wfn.targetView = view
+    edge.Step()
+    local log = cfg.edgeLog
+    assert(#log == 4 and log[1]:find("name/auras past the top edge", 1, true)
+        and log[2]:find("SHOWN ABOVE", 1, true) and log[3]:find("HIDDEN by the client", 1, true)
+        and log[3]:find("at the top edge", 1, true) and log[4]:find("plate is back", 1, true),
+        "above, hidden once, back")
+    wfn.targetView = nil
+    units.target = { guid = "OTHER", name = "Other", level = 83, reaction = 2 }
+    edge.Step()
+    assert(#cfg.edgeLog == 5 and cfg.edgeLog[5]:find("no plate since it was targeted", 1, true)
+        and cfg.edgeLog[5]:find("reaction 2", 1, true) and cfg.edgeLog[5]:find("enemy plates", 1, true))
+    ui.Widgets = ui.Widgets or { Skin = function() end, CloseButton = function(parent) return CreateFrame("Button", nil, parent) end,
+        Text = function(parent) return parent:CreateFontString() end, fonts = {} }
+    ui.Style = ui.Style or {}
+    ui.SuiteUI = ui.SuiteUI or { TextBox = function(parent)
+        local box = CreateFrame("Frame", nil, parent)
+        box.edit = CreateFrame("EditBox", nil, box)
+        function box.edit:HighlightText() self.highlighted = true end
+        function box:SetText(text) self.copied = text end
+        return box
+    end }
+    UISpecialFrames = UISpecialFrames or {}
+    tinsert = tinsert or table.insert
+    -- The main chunk is at the Lua limit of 200 locals: no loop variables here.
+    methods.SetToplevel = methods.SetToplevel or function() end
+    methods.SetMovable = methods.SetMovable or function() end
+    methods.RegisterForDrag = methods.RegisterForDrag or function() end
+    methods.StartMoving = methods.StartMoving or function() end
+    methods.StopMovingOrSizing = methods.StopMovingOrSizing or function() end
+    methods.SetFocus = methods.SetFocus or function() end
+    methods.SetFrameStrata = methods.SetFrameStrata or function() end
+    edge.Toggle("")
+    assert(not edge.on and not edge.frame:IsShown())
+    assert(edge.window and edge.window.box.copied:find("HIDDEN by the client", 1, true)
+        and edge.window.box.copied:find(string.char(10), 1, true)
+        and edge.window:IsShown() and edge.window.box.edit.highlighted, "turning off opens the log selected for copying")
+    edge.Toggle("clear")
+    assert(cfg.edgeLog == nil)
+    wfn.Print, units.target, WorldFrame.rect, wfn.targetView = print0, savedTarget, savedRect, savedView
+end
+
+-- Top edge substitutes (2026-12-01): the client hides a plate once the head is over the top of the screen.
+do
+    local wfn, E = ui.wfn, ui.wfn.topEdge
+    assert(E and E.Tick, "the edge module is loaded")
+    UnitIsTapped = UnitIsTapped or function() return false end
+    UnitIsTappedByPlayer = UnitIsTappedByPlayer or function() return false end
+    UnitIsDeadOrGhost = UnitIsDeadOrGhost or function() return false end
+    SetRaidTargetIconTexture = SetRaidTargetIconTexture or function(texture, index) texture.raidIndex = index end
+    local facing = 1
+    GetPlayerFacing = function() return facing end
+    CheckInteractDistance = function() return true end
+    methods.SetReverse = methods.SetReverse or function(self, value) self.reverse = value end
+    methods.SetCooldown = methods.SetCooldown or function(self, start, duration) self.cooldownStart, self.cooldownDuration = start, duration end
+    local saved = { target = units.target, rect = WorldFrame.rect, view = wfn.targetView, plates = wfn.visiblePlates,
+        combat = inCombat, animation = cfg.auraTimerAnimation, targetScale = cfg.targetScale }
+    cfg.auraTimerAnimation, cfg.targetScale = "forever", 1
+    WorldFrame.rect = { 0, 1600, 900, 0 }
+    local function fake(top, x)
+        local v = { top = top, x = x, shown = true, auraAbove = 0, infoActive = true }
+        function v:GetTop() return self.top end
+        function v:GetCenter() return self.x, self.top - 7 end
+        function v:GetEffectiveScale() return self.effective or 1 end
+        function v:IsShown() return self.shown end
+        v.name = { IsShown = function() return true end, GetTop = function() return v.top + 14 end }
+        v.raid = { IsShown = function() return false end }
+        v.nativeHealth = { GetStatusBarColor = function() return 1, 0, 0 end }
+        return v
+    end
+    units.target = { guid = "TALL", name = "Ветроперка", health = 600, healthMax = 1000, reaction = 2, icon = 8 }
+    -- Seen at the top edge: remembered, nothing drawn.
+    local tall = fake(870, 420)
+    wfn.targetView = tall
+    E.Tick(now)
+    assert(E.last.guid == "TALL" and E.last.top == 884 and E.last.x == 420 and not (E.target and E.target:IsShown()))
+    -- The client hid it: ours comes up in the same frame, on the pixels the real bar stood on, filled from the target.
+    wfn.targetView = nil
+    tall.shown = false
+    E.Tick(now)
+    local frame = E.target
+    assert(frame and frame:IsShown() and math.abs(frame.points[1][5] + 30) <= 1,
+        "at once, bar top where the real bar was (870 under the screen top 900): " .. tostring(frame.points[1][5]))
+    tall.shown = true
+    assert(frame and frame:IsShown() and frame.health.value == 600 and frame.name.text == "Ветроперка",
+        "the target's own plate at the edge")
+    assert(frame.points[1][1] == "TOP" and frame.points[1][2] == WorldFrame and frame.points[1][3] == "TOPLEFT"
+        and math.abs(frame.points[1][4] - 420) <= 1 and frame.points[1][5] < 0, "pinned under the top edge, same x")
+    assert(frame.raid.raidIndex == 8 and frame.raid:IsShown(), "raid mark")
+    -- Health and cast follow every frame while it is up (the driver fills it between looks).
+    units.target.health = 300
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.health.value == 300, "health every frame")
+    -- Threat colours as on the plates: the client's red becomes the plates' red; in combat orange while about to
+    -- pull, magenta while the target is on you; off with "Bar colour on threat".
+    -- (no new locals here: the test's main chunk is at the Lua limit of 200)
+    assert(frame.health.color[1] == 0.82 and frame.health.color[2] == 0.07 and frame.health.color[3] == 0.05,
+        "the plates' red")
+    inCombat, units.target.threat = true, 1
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.health.color[1] == 1 and frame.health.color[2] == 0.5 and frame.health.color[3] == 0,
+        "orange: about to pull")
+    units.target.threat = 3
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.health.color[1] == 1 and frame.health.color[2] == 0.15 and frame.health.color[3] == 0.85,
+        "magenta: on you")
+    cfg.threatColour = false
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.health.color[1] == 0.82, "threat colour off")
+    cfg.threatColour, inCombat, units.target.threat = true, false, nil
+    -- Debuffs of the target under the bar, with the plate filter and timer; read again on UNIT_AURA.
+    units.target.debuffs = { { "poison", 2, now + 9.5, "player" } }
+    E.auraEvents.scripts.OnEvent(E.auraEvents, "UNIT_AURA", "target")
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    local debuff = frame.debuffs[1]
+    assert(debuff and debuff:IsShown() and debuff.icon.texture == "poison" and debuff.count.text == "2"
+        and debuff.time.text == "10", "a debuff under the plate: " .. tostring(debuff and debuff.time.text))
+    assert(debuff.cooldown:IsShown() and debuff.cooldown.start == now + 9.5 - 30
+        and debuff.cooldown.length == 30, "the cooldown sweep runs over the icon")
+    assert(frame.debuffRow.points[1][1] == "TOPLEFT" and frame.debuffRow.points[1][2] == frame
+        and frame.debuffRow.points[1][3] == "BOTTOMLEFT" and frame.debuffRow.points[1][5] < 0, "under the bar")
+    units.target.debuffs = nil
+    E.auraEvents.scripts.OnEvent(E.auraEvents, "UNIT_AURA", "target")
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(not debuff:IsShown(), "gone with the debuff")
+    -- The plate settings apply (2026-12-01): buffs after debuffs with "Show buffs", no sweep with "No animation",
+    -- the aura row's X offset, the name's letter limit, colour and place, the level box. No new locals here.
+    cfg.auraBuffs, cfg.auraTimerAnimation, cfg.auraOffsetX = true, "static", 7
+    units.target.buffs = { { "shield", 1, now + 20, "raid1" } }
+    E.auraEvents.scripts.OnEvent(E.auraEvents, "UNIT_AURA", "target")
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.debuffs[1]:IsShown() and frame.debuffs[1].icon.texture == "shield", "a buff with Show buffs")
+    assert(not frame.debuffs[1].cooldown:IsShown(), "no sweep with No animation")
+    assert(frame.debuffRow.points[1][4] == 7, "the aura row's X offset")
+    cfg.auraBuffs, cfg.auraTimerAnimation, cfg.auraOffsetX, units.target.buffs = false, "forever", 0, nil
+    cfg.nameMaxLetters, cfg.nameTextColour = 4, { 0.5, 0.6, 0.7 }
+    wfn.Changed()
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.name.text == "Ветр...", "the letter limit: " .. tostring(frame.name.text))
+    assert(frame.name.color[1] == 0.5 and frame.name.color[3] == 0.7, "the name text colour")
+    assert(frame.name.points[1][1] == "BOTTOMLEFT" and frame.name.points[1][2] == frame, "the name on the bar")
+    cfg.nameMaxLetters, cfg.nameTextColour = 16, { 1, 1, 1 }
+    units.target.level = 83
+    wfn.Changed()
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.boxes["wfn-level"] and frame.boxes["wfn-level"]:IsShown()
+        and frame.boxes["wfn-level"].text.text == "83", "the level box of the plates")
+    units.target.level = nil
+    -- Always target size: the real plate was small in a crowd's list (0.8, no target enlargement), ours takes the plate
+    -- frame's scale times "Target scale".
+    -- (the fake view's numbers are in its own units: 1105 x 0.8 puts it at the top edge again)
+    wfn.targetView, tall.shown, tall.effective, tall.drawScale, tall.top = tall, true, 0.8, 0.8, 1105
+    tall.plate = { GetEffectiveScale = function() return 1 end }
+    E.Tick(now)
+    wfn.targetView, tall.shown = nil, false
+    cfg.targetScale = 1.3
+    E.Tick(now)
+    assert(frame:IsShown() and math.abs(frame.scale - 1.3) < 0.001, "target size: " .. tostring(frame.scale))
+    cfg.targetScale, tall.effective, tall.drawScale, tall.shown, tall.top, tall.plate = 1, nil, nil, true, 870, nil
+    wfn.targetView = tall
+    E.Tick(now)
+    wfn.targetView, tall.shown = nil, false
+    E.Tick(now)
+    tall.shown = true
+    -- After a clear turn the old spot is wrong: the middle of the edge.
+    facing = 1 + 0.6
+    E.Tick(now)
+    assert(math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1, "middle of the edge after a turn")
+    facing = 1
+    -- The client shows the real plate again: ours stays LEAVE seconds (same spot), then goes.
+    wfn.targetView = tall
+    E.Tick(now)
+    assert(frame:IsShown(), "no gap while the real plate comes back")
+    now = now + E.LEAVE
+    E.Tick(now)
+    assert(not frame:IsShown(), "the real plate is back")
+    -- A plate that vanished away from the edge (behind the camera, out of range) gets no substitute.
+    tall.top = 400
+    E.Tick(now)
+    wfn.targetView = nil
+    E.Tick(now)
+    assert(not frame:IsShown(), "not at the edge: no substitute")
+    -- ...until the player turns away from the target: then ours stands in the middle of the top edge.
+    facing = 1 + 0.6
+    E.Tick(now)
+    assert(frame:IsShown() and math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1, "turned away: in the middle")
+    facing = 1
+    E.Tick(now)
+    assert(not frame:IsShown(), "facing it again, away from the edge: gone")
+    -- Picked while its plate was already over the edge: never seen, so ours stands in the middle of the edge,
+    -- at any distance, whichever way the player faces.
+    units.target = { guid = "UNSEEN", name = "Высокий", health = 5, healthMax = 10, reaction = 2 }
+    wfn.targetView = nil
+    E.Tick(now)
+    assert(not frame:IsShown(), "not in the moment before the scan finds the new target's plate")
+    wfn.visiblePlates = { namesake = { IsShown = function() return true end,
+        nativeName = { GetText = function() return "Высокий" end } } }
+    now = now + E.UNSEEN_WAIT + 0.01
+    E.Tick(now)
+    assert(not frame:IsShown(), "not while a plate with the target's name is on screen")
+    wfn.visiblePlates = {}
+    E.Tick(now)
+    assert(frame:IsShown() and math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1 and frame.name.text == "Высокий",
+        "a never-seen target gets ours in the middle of the edge")
+    facing = 1 + 0.6
+    wfn.visiblePlates = { namesake = { IsShown = function() return true end,
+        nativeName = { GetText = function() return "Высокий" end } } }
+    E.Tick(now)
+    assert(frame:IsShown() and math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1,
+        "turned away: still in the middle, a namesake on screen does not matter then")
+    wfn.visiblePlates = {}
+    facing = 1
+    -- A friendly target never gets ours (the user's choice, 2026-12-01).
+    units.target.friendly = true
+    E.Tick(now)
+    assert(not frame:IsShown(), "no plate of ours for a friendly target")
+    units.target.friendly = nil
+    E.pickedGUID = nil
+    E.Tick(now)
+    now = now + E.UNSEEN_WAIT + 0.01
+    E.Tick(now)
+    assert(frame:IsShown(), "hostile again: back")
+    -- Far away (no distance limit since 2026-12-01): a newly picked one still gets it after the wait.
+    CheckInteractDistance = function() return false end
+    E.pickedGUID = nil
+    E.Tick(now)
+    now = now + E.UNSEEN_WAIT + 0.01
+    E.Tick(now)
+    assert(frame:IsShown(), "no distance limit")
+    CheckInteractDistance = function() return true end
+    -- Another target: the old one is forgotten (and the new one waits).
+    units.target = { guid = "OTHER", name = "Other", health = 1, healthMax = 1, reaction = 2 }
+    E.Tick(now)
+    assert(E.last.guid == nil and not frame:IsShown())
+    -- The pack: in combat a hostile plate that vanished at the edge leaves a marker; it goes when the mob dies.
+    inCombat = true
+    units.target = nil
+    local mob = fake(876, 300)
+    mob.identityGUID, mob.identityName = "MOB1", "Мотылёк"
+    wfn.visiblePlates = { mobPlate = mob }
+    E.Tick(now)
+    assert(next(E.markers) == nil, "a shown plate needs no marker")
+    wfn.visiblePlates = {}
+    E.Tick(now)
+    local marker = E.markers.MOB1
+    assert(marker and marker:IsShown() and marker.text.text == "Мотылёк", "marker at the edge")
+    assert(E.listening, "deaths are watched while markers are up")
+    E.events.scripts.OnEvent(E.events, "COMBAT_LOG_EVENT_UNFILTERED", 0, "UNIT_DIED", nil, nil, 0, "MOB1", "Мотылёк")
+    assert(E.markers.MOB1 == nil and not marker:IsShown(), "a dead mob leaves no marker")
+    wfn.visiblePlates = { mobPlate = mob }
+    E.Tick(now)
+    wfn.visiblePlates = {}
+    E.Tick(now)
+    assert(E.markers.MOB1)
+    E.driver.scripts.OnEvent(E.driver, "PLAYER_REGEN_ENABLED")
+    assert(next(E.markers) == nil and not E.listening, "markers go after combat")
+    -- Turned off: nothing.
+    cfg.edgeMarkers = false
+    wfn.visiblePlates = { mobPlate = mob }
+    E.Tick(now)
+    wfn.visiblePlates = {}
+    E.Tick(now)
+    assert(next(E.markers) == nil, "markers off")
+    cfg.edgeMarkers = true
+    units.target, WorldFrame.rect, wfn.targetView, wfn.visiblePlates, inCombat =
+        saved.target, saved.rect, saved.view, saved.plates, saved.combat
+    cfg.auraTimerAnimation, cfg.targetScale = saved.animation, saved.targetScale
+end
 
 conflict, driver = true, nil
 assert(loadfile("ForeverUI_Nameplates.lua"))("ForeverUI", ui)

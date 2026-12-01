@@ -910,6 +910,9 @@ function ui.ApplyEditLayout(name)
     if name == "retail" then
         -- The Retail look first (smaller micro buttons with their own spacing, the big backpack), so the frames
         -- are measured as they will be shown; then measure once the layout has settled after the reset.
+        -- The reputation bar has no Retail spot of its own: it follows the XP bar (applyRepBar in StockPanels.lua).
+        local rep = byName.ReputationWatchBar
+        if rep and rep.config then resetPosition(rep) end
         setBarArt(false)
         local frames = 0
         layoutWait:SetScript("OnUpdate", function(self)

@@ -56,6 +56,8 @@ local demo = { demoDamage, {
     { name = demoDamage[3].name, class = "MAGE", total = 9870, percent = 54 },
 } }
 local headerHeight = 29
+-- Declared before rowGap: a later declaration made it read a global `settings` that never exists.
+local settings, options, dropdown
 local function rowGap() return settings and settings.meterRowGap or 1 end
 local rowInset, fillInset = 2, 1
 local rowPadding = rowInset * 2
@@ -63,15 +65,13 @@ local headerButtonLift = 2
 local minWidth, maxWidth, minRows, maxRows = 145, 600, 1, 15
 ui.CombatMeterLimits = { minWidth = minWidth, maxWidth = maxWidth, minRows = minRows, maxRows = maxRows }
 local minHeight = headerHeight + 18
-local snapDistance = 14
+-- Windows dock when brought edge to edge or dropped across each other; overlapMin is how much the sides
+-- must line up.
+local snapDistance = 3
+local overlapMin = 14
 local maxWindows = 10
-local dockPoints = {
-    LEFT = { "TOPRIGHT", "TOPLEFT" },
-    RIGHT = { "TOPLEFT", "TOPRIGHT" },
-    TOP = { "BOTTOMRIGHT", "TOPRIGHT" },
-    BOTTOM = { "TOPRIGHT", "BOTTOMRIGHT" },
-}
-local settings, options, dropdown
+-- Sides of the old pair docks (where the docked window sat next to its anchor), read once to migrate them.
+local dockPoints = { LEFT = true, RIGHT = true, TOP = true, BOTTOM = true }
 -- Active windows in creation order; removed ones wait in the pool so a new window can reuse the frame.
 local windows, pool, byKey = {}, {}, {}
 local editor = ForeverStockUIEditMode
@@ -428,47 +428,21 @@ local function bounded(value, low, high, fallback)
     return math.max(low, math.min(high, value))
 end
 
+-- Windows inside a group may stretch past the single-window limits to span their neighbours.
+local spanLimit = 1600
+
 local function expandedHeight(window)
-    return bounded(window.config.height, minHeight, heightForRows(maxRows), heightForRows(settings[window.rowsKey]))
+    return bounded(window.config.height, minHeight, spanLimit, heightForRows(settings[window.rowsKey]))
 end
 
----------------------------------------------------------------------------------------------------
--- Docking: any two free windows can snap together into a pair; the docked one follows its anchor.
----------------------------------------------------------------------------------------------------
-local function horizontalDock(pair)
-    return pair and (pair.side == "LEFT" or pair.side == "RIGHT")
+-- The size a window asks for, and the size it shows (a collapsed window is only its header).
+local function configSize(window)
+    return bounded(window.config.width, minWidth, spanLimit, settings.meterWidth), expandedHeight(window)
 end
 
-local function peerOf(window)
-    local pair = window.pair
-    if not pair then return end
-    return pair.docked == window and pair.anchor or pair.docked
-end
-
-local function updateDockClamp(pair)
-    if not pair then return end
-    local width, height = pair.docked:GetSize()
-    local side = pair.side
-    pair.anchor:SetClampRectInsets(side == "LEFT" and -width or 0, side == "RIGHT" and width or 0,
-        side == "TOP" and height or 0, side == "BOTTOM" and -height or 0)
-end
-
-local function layout(window)
-    local config = window.config
-    local width = bounded(config.width, minWidth, maxWidth, settings.meterWidth)
-    window:SetMaxResize(maxWidth, heightForRows(maxRows))
-    window:SetSize(width, config.collapsed and headerHeight or expandedHeight(window))
-    shown(window.content, not config.collapsed)
-    local collapse = config.collapsed and "expand" or "collapse"
-    sprite(window.collapse:GetNormalTexture(), collapse)
-    sprite(window.collapse:GetPushedTexture(), collapse .. "Pressed")
-    updateBackground(window.background)
-    updateHeader(window)
-    updateRows(window)
-    shown(window, settings.meterEnabled)
-    refresh(window)
-    updateDockClamp(window.pair)
-    if ui.RefreshEditLayout then ui.RefreshEditLayout() end
+local function shownSize(window)
+    local width, height = configSize(window)
+    return width, window.config.collapsed and headerHeight or height
 end
 
 local function ratioToParent(window)
@@ -497,41 +471,191 @@ local function preserveDefaultPosition(window)
     if entry and not entry.points then entry.points = { { window:GetPoint() } } end
 end
 
-local function undock(window)
-    local pair = window and window.pair
-    if not pair then return end
-    local docked, anchor = pair.docked, pair.anchor
-    docked.placement.position = windowPosition(docked) or docked.placement.position
-    anchor.placement.position = windowPosition(anchor) or anchor.placement.position
-    anchor:SetClampRectInsets(0, 0, 0, 0)
-    docked:SetClampedToScreen(true)
-    if docked.editEntry then docked.editEntry.docked = nil end
-    docked.pair, anchor.pair = nil, nil
-    placeWindow(anchor)
-    placeWindow(docked)
-    settings.combatMeters.docks[docked.key] = nil
+-- Top-left corner of a window in UIParent units.
+local function topLeft(window)
+    local left, top = window:GetLeft(), window:GetTop()
+    if not left or not top then return end
+    local ratio = ratioToParent(window)
+    return left * ratio, top * ratio
 end
 
-local function attach(window, anchor, side)
-    local pair = { docked = window, anchor = anchor, side = side }
-    window.pair, anchor.pair = pair, pair
-    settings.combatMeters.docks[window.key] = { anchor.key, side }
-    if horizontalDock(pair) then
-        local height = expandedHeight(anchor)
-        window.config.height, anchor.config.height = height, height
-    else
-        local width = bounded(anchor.config.width, minWidth, maxWidth, settings.meterWidth)
-        window.config.width, anchor.config.width = width, width
+-- The same corner read from the saved placement (frames may not be measured yet right after login).
+local function placedTopLeft(window)
+    local position = window.placement.position
+    if type(position) ~= "table" or type(position[1]) ~= "number" or type(position[2]) ~= "number" then
+        return topLeft(window)
     end
-    window.placement.scale = anchor:GetScale()
-    window:SetScale(window.placement.scale)
-    if window.editEntry then window.editEntry.docked = true end
-    window:SetClampedToScreen(false)
-    window:ClearAllPoints()
-    local points = dockPoints[side]
-    window:SetPoint(points[1], anchor, points[2], 0, 0)
-    layout(anchor)
-    layout(window)
+    local width = shownSize(window)
+    return position[1] + UIParent:GetRight() - width * ratioToParent(window), position[2] + UIParent:GetTop()
+end
+
+-- Saves a placement that puts the window's top-left corner at x, y (UIParent units).
+local function moveTo(window, x, y)
+    if not x or not y then return placeWindow(window) end
+    local width = shownSize(window)
+    window.placement.position = { x + width * ratioToParent(window) - UIParent:GetRight(), y - UIParent:GetTop() }
+    placeWindow(window)
+end
+
+---------------------------------------------------------------------------------------------------
+-- Docking: windows glue into groups of rows and columns (tree in CombatMeterGroups.lua). The first window of
+-- the tree (the top-left one) is the lead: it keeps the placement and every other member hangs off it.
+---------------------------------------------------------------------------------------------------
+local G = ui.CombatMeterGroups
+local groups = {}
+
+local function saveGroups()
+    local saved = {}
+    for i, group in ipairs(groups) do
+        saved[i] = G.Serialize(group.tree, function(window) return window.key end)
+    end
+    settings.combatMeters.groups = saved
+end
+
+local function freeWindow(window)
+    window.group = nil
+    if window.editEntry then window.editEntry.docked = nil end
+    window:SetClampRectInsets(0, 0, 0, 0)
+    window:SetClampedToScreen(true)
+end
+
+-- A free window goes back to the single-window limits.
+local function clampSingle(window)
+    local config = window.config
+    if type(config.width) == "number" then config.width = math.min(config.width, maxWidth) end
+    if type(config.height) == "number" then config.height = math.min(config.height, heightForRows(maxRows)) end
+end
+
+local function dropGroup(group)
+    for i, active in ipairs(groups) do
+        if active == group then table.remove(groups, i) break end
+    end
+    for _, window in ipairs(group.members) do window.group = nil end
+end
+
+-- Makes a group of a tree; a lone window is set free and nil returned.
+local function adopt(tree)
+    local members = G.Leaves(tree)
+    if #members < 2 then
+        if members[1] then freeWindow(members[1]) end
+        return
+    end
+    local group = { tree = tree, members = members, lead = members[1] }
+    groups[#groups + 1] = group
+    for i, window in ipairs(members) do
+        window.group = group
+        if window.editEntry then window.editEntry.docked = i > 1 or nil end
+    end
+    return group
+end
+
+-- Shares sizes along rows and columns; the subtree holding `pinned` keeps its size, the others follow.
+local function refit(group, pinned)
+    pinned = pinned or group.lead
+    local width, height = G.Natural(group.tree, configSize, pinned)
+    G.Fit(group.tree, width, height, configSize, pinned, function(window, w, h)
+        window.config.width = bounded(w, minWidth, spanLimit, w)
+        window.config.height = bounded(h, minHeight, spanLimit, h)
+    end)
+end
+
+-- Hangs every member off the lead; x, y (UIParent units) moves the group's top-left corner there.
+local function placeGroup(group, x, y)
+    local lead = group.lead
+    local spots, width, height = G.Offsets(group.tree, shownSize)
+    for _, window in ipairs(group.members) do
+        if window ~= lead then
+            local spot = spots[window]
+            window:SetClampRectInsets(0, 0, 0, 0)
+            window:SetClampedToScreen(false)
+            window:ClearAllPoints()
+            window:SetPoint("TOPLEFT", lead, "TOPLEFT", spot.x, -spot.y)
+        end
+    end
+    lead:SetClampRectInsets(0, width - spots[lead].w, 0, -(height - spots[lead].h))
+    lead:SetClampedToScreen(true)
+    if x and y then moveTo(lead, x, y) else placeWindow(lead) end
+end
+
+local function layout(window)
+    local config = window.config
+    local width, height = shownSize(window)
+    window:SetMaxResize(maxWidth, heightForRows(maxRows))
+    window:SetSize(width, height)
+    shown(window.content, not config.collapsed)
+    local collapse = config.collapsed and "expand" or "collapse"
+    sprite(window.collapse:GetNormalTexture(), collapse)
+    sprite(window.collapse:GetPushedTexture(), collapse .. "Pressed")
+    updateBackground(window.background)
+    updateHeader(window)
+    updateRows(window)
+    shown(window, settings.meterEnabled)
+    refresh(window)
+    local group = window.group
+    if group and not group.busy then placeGroup(group) end
+    if ui.RefreshEditLayout then ui.RefreshEditLayout() end
+end
+
+-- Lays out every member, then puts `keep` (a member) with its top-left at kx, ky.
+local function settle(group, keep, kx, ky)
+    group.busy = true
+    for _, window in ipairs(group.members) do layout(window) end
+    group.busy = nil
+    local x, y
+    if kx and ky then
+        local spots = G.Offsets(group.tree, shownSize)
+        local ratio = ratioToParent(group.lead)
+        x, y = kx - spots[keep].x * ratio, ky + spots[keep].y * ratio
+    end
+    placeGroup(group, x, y)
+end
+
+-- Takes a window out of its group. The rest stay where they are and regroup by what still touches.
+local function undock(window)
+    local group = window and window.group
+    if not group then return end
+    local spots = G.Offsets(group.tree, shownSize)
+    local lx, ly = topLeft(group.lead)
+    local ratio = ratioToParent(group.lead)
+    local wx, wy = topLeft(window)
+    dropGroup(group)
+    local items = {}
+    for _, member in ipairs(group.members) do
+        if member ~= window then
+            local spot = spots[member]
+            items[#items + 1] = { leaf = member, x = spot.x, y = spot.y, w = spot.w, h = spot.h }
+        end
+    end
+    local function free(member, x, y)
+        freeWindow(member)
+        clampSingle(member)
+        layout(member)
+        moveTo(member, x, y)
+    end
+    free(window, wx, wy)
+    for _, tree in ipairs(G.Split(items)) do
+        local first = G.Leaves(tree)[1]
+        local spot = spots[first]
+        local x, y = lx and lx + spot.x * ratio, ly and ly - spot.y * ratio
+        local rest = adopt(tree)
+        if rest then settle(rest, first, x, y) else free(first, x, y) end
+    end
+    saveGroups()
+end
+
+-- target: a free window or a group; side: where the window goes next to it. The window spans that whole side.
+local function attach(window, target, side, keep, kx, ky)
+    local group = target.members and target
+    keep = keep or (group and group.lead or target)
+    if not kx then kx, ky = topLeft(keep) end
+    if group then dropGroup(group) end
+    local scale = keep:GetScale()
+    window.placement.scale = scale
+    window:SetScale(scale)
+    local joined = adopt(G.Join(group and group.tree or target, window, side))
+    refit(joined, keep)
+    settle(joined, keep, kx, ky)
+    saveGroups()
 end
 
 local function edges(window)
@@ -541,27 +665,68 @@ local function edges(window)
     return left * ratio, right * ratio, top * ratio, bottom * ratio
 end
 
+-- Outer box of a free window or of a whole group.
+local function unitEdges(unit)
+    if not unit.members then return edges(unit) end
+    local left, right, top, bottom
+    for _, window in ipairs(unit.members) do
+        local l, r, t, b = edges(window)
+        if not l then return end
+        left, right = math.min(left or l, l), math.max(right or r, r)
+        top, bottom = math.max(top or t, t), math.min(bottom or b, b)
+    end
+    return left, right, top, bottom
+end
+
+local function unitReady(unit)
+    for _, window in ipairs(unit.members or { unit }) do
+        if not window:IsVisible() or window.interaction then return false end
+    end
+    return true
+end
+
 local function snapWindow(window)
-    if window.pair or not window:IsVisible() then return end
+    if window.group or not window:IsVisible() then return end
     local left, right, top, bottom = edges(window)
     if not left then return end
-    local side, target, nearest = nil, nil, snapDistance
+    local units = {}
+    for _, group in ipairs(groups) do units[#units + 1] = group end
     for _, peer in ipairs(windows) do
-        if peer ~= window and not peer.pair and peer:IsVisible() and not peer.interaction then
-            local peerLeft, peerRight, peerTop, peerBottom = edges(peer)
-            if peerLeft then
-                local function consider(candidate, distance)
-                    distance = math.abs(distance)
-                    if distance <= nearest then side, target, nearest = candidate, peer, distance end
+        if peer ~= window and not peer.group then units[#units + 1] = peer end
+    end
+    local side, target, nearest = nil, nil, snapDistance
+    for _, unit in ipairs(units) do
+        local peerLeft, peerRight, peerTop, peerBottom
+        if unitReady(unit) then peerLeft, peerRight, peerTop, peerBottom = unitEdges(unit) end
+        if peerLeft then
+            -- How far the window reaches into the peer from each side (negative = gap between them).
+            local depth = {
+                LEFT = right - peerLeft, RIGHT = peerRight - left,
+                TOP = peerTop - bottom, BOTTOM = top - peerBottom,
+            }
+            local function consider(candidate, distance)
+                if distance <= nearest then side, target, nearest = candidate, unit, distance end
+            end
+            if depth.LEFT > 0 and depth.RIGHT > 0 and depth.TOP > 0 and depth.BOTTOM > 0 then
+                -- Dropped across the peer: dock on the side it went in least.
+                local best
+                for _, candidate in ipairs({ "LEFT", "RIGHT", "TOP", "BOTTOM" }) do
+                    if not best or depth[candidate] < depth[best] then best = candidate end
                 end
-                local overlapY = math.min(snapDistance, (top - bottom) / 2, (peerTop - peerBottom) / 2)
+                consider(best, 0)
+            else
+                local overlapY = math.min(overlapMin, (top - bottom) / 2, (peerTop - peerBottom) / 2)
+                local function near(candidate)
+                    local gap = -depth[candidate]
+                    if gap >= 0 then consider(candidate, gap) end
+                end
                 if math.min(top, peerTop) - math.max(bottom, peerBottom) >= overlapY then
-                    consider("LEFT", right - peerLeft)
-                    consider("RIGHT", left - peerRight)
+                    near("LEFT")
+                    near("RIGHT")
                 end
-                if math.min(right, peerRight) - math.max(left, peerLeft) >= snapDistance then
-                    consider("TOP", bottom - peerTop)
-                    consider("BOTTOM", top - peerBottom)
+                if math.min(right, peerRight) - math.max(left, peerLeft) >= overlapMin then
+                    near("TOP")
+                    near("BOTTOM")
                 end
             end
         end
@@ -569,51 +734,51 @@ local function snapWindow(window)
     if side then attach(window, target, side) end
 end
 
+-- Grip drag of a docked window: its neighbours follow and the group's top-left corner stays put.
 local function resizeDock(window)
-    local drag, pair = window.dockResize, window.pair
-    if not pair then return end
-    local anchor, docked, dockSide = pair.anchor, pair.docked, pair.side
+    local drag, group = window.dockResize, window.group
+    if not group then return end
     local x, y = GetCursorPosition()
     local scale = window:GetEffectiveScale()
-    local width = bounded(drag.width + (x - drag.x) / scale, minWidth, maxWidth)
-    local height = bounded(drag.height - (y - drag.y) / scale, minHeight, heightForRows(maxRows))
+    local width = bounded(drag.width + (x - drag.x) / scale, minWidth, spanLimit)
+    local height = bounded(drag.height - (y - drag.y) / scale, minHeight, spanLimit)
     if math.abs(width - window:GetWidth()) < 0.01 and math.abs(height - window:GetHeight()) < 0.01 then return end
-    local horizontal = horizontalDock(pair)
-    local peer = peerOf(window)
     window.config.width, window.config.height = width, height
-    if horizontal then
-        peer.config.height = height
-        if not peer.config.collapsed then peer:SetHeight(height) end
-    else
-        peer.config.width = width
-        peer:SetWidth(width)
+    refit(group, window)
+    settle(group, group.lead, drag.left, drag.top)
+end
+
+local function groupBusy(window)
+    for _, member in ipairs(window.group and window.group.members or { window }) do
+        if member.interaction then return true end
     end
-    window:SetSize(width, height)
-    local ratio = ratioToParent(anchor)
-    local right, top = drag.position[1], drag.position[2]
-    -- Keep the top-left of the resized window fixed while its neighbor follows.
-    if not horizontal or window == anchor or dockSide == "LEFT" then
-        right = right + (width - drag.width) * ratio
-    end
-    if window == docked and dockSide == "TOP" then top = top - (height - drag.height) * ratio end
-    updateDockClamp(pair)
-    anchor.placement.position = { right, top }
-    placeWindow(anchor)
+    return false
 end
 
 local function startInteraction(window, sizing)
-    local peer = peerOf(window)
-    if window.interaction or (peer and peer.interaction) or (sizing and window.config.collapsed) then return end
-    local pair = window.pair
-    local position = sizing and pair and windowPosition(pair.anchor)
-    if sizing and pair and not position then return end
+    if groupBusy(window) or (sizing and window.config.collapsed) then return end
+    local group = window.group
+    local left, top
+    if sizing and group then
+        left, top = topLeft(group.lead)
+        if not left then return end
+    end
+    -- Shift + drag on any header carries the whole group: the lead moves and the others hang off it.
+    if not sizing and group and IsShiftKeyDown() then
+        local lead = group.lead
+        preserveDefaultPosition(lead)
+        if lead.editEntry then lead.editEntry.moving = true end
+        window.interaction, window.carried = "group", lead
+        lead:StartMoving()
+        return
+    end
     preserveDefaultPosition(window)
     if window.editEntry then window.editEntry.moving = true end
     window.interaction = sizing and "size" or "move"
-    if position then
+    if left then
         local x, y = GetCursorPosition()
         window.dockResize = { x = x, y = y, width = window:GetWidth(), height = window:GetHeight(),
-            position = position }
+            left = left, top = top }
         window:SetScript("OnUpdate", resizeDock)
     elseif sizing then
         window:StartSizing("BOTTOMRIGHT")
@@ -627,14 +792,22 @@ local function stopInteraction(window)
     local interaction = window.interaction
     if not interaction then return end
     local resizedDock = window.dockResize
-    if resizedDock then
+    if interaction == "group" then
+        local lead = window.carried
+        window.carried = nil
+        lead:StopMovingOrSizing()
+        lead:SetUserPlaced(false)
+        lead.placement.position = windowPosition(lead) or lead.placement.position
+        placeWindow(lead)
+        if lead.editEntry then lead.editEntry.moving = nil end
+    elseif resizedDock then
         if window:IsVisible() then resizeDock(window) end
         window:SetScript("OnUpdate", nil)
         window.dockResize = nil
-        local anchor = window.pair and window.pair.anchor
-        if anchor then
-            anchor.placement.position = windowPosition(anchor) or anchor.placement.position
-            placeWindow(anchor)
+        local lead = window.group and window.group.lead
+        if lead then
+            lead.placement.position = windowPosition(lead) or lead.placement.position
+            placeWindow(lead)
         end
     else
         window:StopMovingOrSizing()
@@ -651,18 +824,18 @@ local function stopInteraction(window)
     if ui.RefreshEditLayout then ui.RefreshEditLayout() end
 end
 
+-- A group shares one scale; the lead's top-right corner stays where it is.
 local function setWindowScale(window, value)
-    local pair = window.pair
-    window = pair and pair.anchor or window
-    preserveDefaultPosition(window)
-    window.placement.position = windowPosition(window) or window.placement.position
-    window.placement.scale = value
-    window:SetScale(value)
-    if pair then
-        pair.docked.placement.scale = value
-        pair.docked:SetScale(value)
+    local group = window.group
+    local lead = group and group.lead or window
+    preserveDefaultPosition(lead)
+    lead.placement.position = windowPosition(lead) or lead.placement.position
+    for _, member in ipairs(group and group.members or { window }) do
+        member.placement.scale = value
+        member:SetScale(value)
     end
-    placeWindow(window)
+    placeWindow(lead)
+    if group then placeGroup(group) end
     if ui.RefreshEditLayout then ui.RefreshEditLayout() end
 end
 
@@ -816,8 +989,8 @@ local function buildFrame(key)
         render(self)
     end)
     window:SetScript("OnSizeChanged", function(self)
-        local pair = self.pair
-        if self.interaction ~= "size" and not (pair and (pair.docked.dockResize or pair.anchor.dockResize)) then return end
+        -- Docked windows are resized through layout(), which redraws them itself.
+        if self.interaction ~= "size" or self.dockResize then return end
         updateHeader(self)
         updateRows(self)
         render(self)
@@ -872,7 +1045,7 @@ local function setupWindow(window, mode, fresh, slot)
             entry.onDragStop = function() snapWindow(window) end
             entry.beforeResetPosition = function() undock(window) end
             entry.changeScale = function(value)
-                if not window.pair then return end
+                if not window.group then return end
                 setWindowScale(window, value)
                 return true
             end
@@ -953,39 +1126,48 @@ local function confirmRemoveAll()
     StaticPopup_Show("FOREVERUI_METER_REMOVE_ALL")
 end
 
+-- Window list of the options page. Buttons two per row above the list (as the raid indicator editor), so it
+-- fits a narrow page; the block keeps room for every window it can hold, so the page never has to grow.
 local function buildWindowList(parent, width)
     local W, S = ui.Widgets, ui.Style
-    local lineHeight = 30
-    local addDamage = W.Button(parent, ru and "+ Окно урона" or "+ Damage window", 150, function() createMeter(1) end)
-    addDamage:SetPoint("TOPLEFT", 0, 0)
-    local addHealing = W.Button(parent, ru and "+ Окно лечения" or "+ Healing window", 150, function() createMeter(3) end)
-    addHealing:SetPoint("LEFT", addDamage, "RIGHT", 8, 0)
-    local addThreat = W.Button(parent, ru and "+ Окно угрозы" or "+ Threat window", 150, function() createMeter(5) end)
-    addThreat:SetPoint("LEFT", addHealing, "RIGHT", 8, 0)
-    local clear = W.Button(parent, ru and "Удалить все" or "Delete all", 120, confirmRemoveAll)
-    clear:SetPoint("TOPRIGHT", 0, 0)
+    local lineHeight, gap = 30, 8
+    local listWidth = math.min(width or 420, 420)
+    local buttonWidth = math.floor((listWidth - gap) / 2)
+    local count = 0
+    local function button(text, onClick)
+        local b = W.Button(parent, text, buttonWidth, onClick, 24)
+        b:SetPoint("TOPLEFT", (count % 2) * (buttonWidth + gap), -math.floor(count / 2) * 30)
+        count = count + 1
+        return b
+    end
+    local addDamage = button(ru and "+ Окно урона" or "+ Damage window", function() createMeter(1) end)
+    local addHealing = button(ru and "+ Окно лечения" or "+ Healing window", function() createMeter(3) end)
+    local addThreat = button(ru and "+ Окно угрозы" or "+ Threat window", function() createMeter(5) end)
+    local clear = button(ru and "Удалить все" or "Delete all", confirmRemoveAll)
     clear.text:SetTextColor(W.rgba(S.danger))
+    local top = -math.ceil(count / 2) * 30 - 4
     local empty = W.Text(parent, W.fonts.small)
-    empty:SetPoint("TOPLEFT", 0, -34)
+    empty:SetPoint("TOPLEFT", 0, top)
     empty:SetText(ru and "Окон нет. Добавьте новое кнопками выше." or "No windows. Add one with the buttons above.")
     local lines = {}
-    local height
 
     local function line(index)
         local row = lines[index]
         if row then return row end
         row = CreateFrame("Frame", nil, parent)
-        row:SetSize(width, lineHeight - 4)
-        row:SetPoint("TOPLEFT", 0, -34 - (index - 1) * lineHeight)
+        row:SetSize(listWidth, lineHeight - 4)
+        row:SetPoint("TOPLEFT", 0, top - (index - 1) * lineHeight)
         W.Skin(row, S.surface, S.border)
-        row.label = W.Text(row, W.fonts.label)
-        row.label:SetPoint("LEFT", 10, 0)
-        row.mode = W.Text(row, W.fonts.small)
-        row.mode:SetPoint("LEFT", row, "LEFT", 220, 0)
         row.delete = W.Button(row, ru and "Удалить" or "Delete", 90, function(self)
             if self.key then removeMeter(self.key) end
         end, 20)
         row.delete:SetPoint("RIGHT", -3, 0)
+        row.mode = W.Text(row, W.fonts.small)
+        row.mode:SetPoint("RIGHT", row.delete, "LEFT", -8, 0)
+        row.label = W.Text(row, W.fonts.label)
+        row.label:SetPoint("LEFT", 10, 0)
+        row.label:SetPoint("RIGHT", row.mode, "LEFT", -8, 0)
+        row.label:SetJustifyH("LEFT")
         lines[index] = row
         return row
     end
@@ -1006,20 +1188,10 @@ local function buildWindowList(parent, width)
             addDamage:Enable() addHealing:Enable() addThreat:Enable()
         end
         if #windows > 0 then clear:Enable() else clear:Disable() end
-        local newHeight = 34 + math.max(1, #windows) * lineHeight
-        if height and newHeight ~= height then
-            -- Grow the page with the list; the section sits last so nothing below has to move.
-            parent:SetHeight(newHeight)
-            local scroll = parent:GetParent() and parent:GetParent():GetParent()
-            if scroll and scroll.SetContentHeight and scroll.contentHeight then
-                scroll:SetContentHeight(scroll.contentHeight + newHeight - height)
-            end
-        end
-        height = newHeight
-        return newHeight
     end
     listeners[#listeners + 1] = update
-    return update()
+    update()
+    return -top + maxWindows * lineHeight
 end
 
 local driver = CreateFrame("Frame")
@@ -1041,15 +1213,16 @@ driver:SetScript("OnEvent", function(self)
     end
     local function resetDimension(field, key)
         return function()
+            local pins = {}
             for _, window in ipairs(windows) do
                 if not key or window.rowsKey == key then
                     window.config[field] = nil
-                    if field == "height" and horizontalDock(window.pair) then
-                        local height = expandedHeight(window)
-                        window.config.height, peerOf(window).config.height = height, height
-                    end
+                    -- In a group the first reset window sets the shared size.
+                    local group = window.group
+                    if group and not pins[group] then pins[group] = window end
                 end
             end
+            for _, group in ipairs(groups) do refit(group, pins[group]) end
             apply()
         end
     end
@@ -1068,7 +1241,7 @@ driver:SetScript("OnEvent", function(self)
         preview.background = preview:CreateTexture(nil, "BACKGROUND")
         preview.background:SetAllPoints(preview)
         apply()
-        return preview:GetHeight()
+        return preview:GetHeight(), preview
     end
     ui.CombatMeter = {
         Apply = apply,
@@ -1081,14 +1254,19 @@ driver:SetScript("OnEvent", function(self)
         Remove = removeMeter,
         RemoveAll = removeAll,
         Count = function() return #windows end,
+        -- True for a window that hangs off another one of its group (it has no position of its own).
+        Docked = function(key)
+            local window = byKey[key]
+            return window and window.group and window.group.lead ~= window or false
+        end,
     }
     if type(settings.combatMeters) ~= "table" then settings.combatMeters = {} end
     if type(settings.editLayout) ~= "table" then settings.editLayout = {} end
     local meters = settings.combatMeters
-    if type(meters.docks) ~= "table" then meters.docks = {} end
     -- Profiles from before windows could be added kept a single dock between the damage and healing meters.
-    if type(meters.dock) == "table" and dockPoints[meters.dock[2]] then
+    if type(meters.dock) == "table" and type(meters.dock[1]) == "string" and dockPoints[meters.dock[2]] then
         local key = meters.dock[1]
+        if type(meters.docks) ~= "table" then meters.docks = {} end
         meters.docks[key] = { key == "Damage" and "Healing" or "Damage", meters.dock[2] }
     end
     meters.dock = nil
@@ -1100,17 +1278,39 @@ driver:SetScript("OnEvent", function(self)
         end
     end
     saveOrder()
-    for key, record in pairs(meters.docks) do
-        local window = byKey[key]
-        local anchor = type(record) == "table" and byKey[record[1]]
-        if window and anchor and window ~= anchor and not window.pair and not anchor.pair
-            and dockPoints[record[2]] then
-            attach(window, anchor, record[2])
-        else
-            meters.docks[key] = nil
+    local used = {}
+    local function leafOf(key)
+        local window = type(key) == "string" and byKey[key]
+        if window and not used[window] then
+            used[window] = true
+            return window
         end
     end
+    for _, saved in ipairs(type(meters.groups) == "table" and meters.groups or {}) do
+        local group = adopt(G.Deserialize(saved, leafOf))
+        if group then refit(group) end
+    end
+    -- Pairs docked before groups existed (docks[docked] = { anchor, side }): the anchor kept the placement.
+    local migrated = {}
+    if type(meters.docks) == "table" then
+        for key, record in pairs(meters.docks) do
+            local window = byKey[key]
+            local anchor = type(record) == "table" and type(record[1]) == "string" and byKey[record[1]]
+            if window and anchor and window ~= anchor and not window.group and not anchor.group
+                and dockPoints[record[2]] then
+                local x, y = placedTopLeft(anchor)
+                window.placement.scale = anchor.placement.scale
+                window:SetScale(anchor:GetScale())
+                local group = adopt(G.Join(anchor, window, record[2]))
+                refit(group, anchor)
+                migrated[#migrated + 1] = { group, anchor, x, y }
+            end
+        end
+    end
+    meters.docks = nil
+    saveGroups()
     apply()
+    for _, move in ipairs(migrated) do settle(move[1], move[2], move[3], move[4]) end
 
     local function refreshWindows()
         for _, window in ipairs(windows) do refresh(window) end

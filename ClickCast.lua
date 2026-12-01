@@ -35,6 +35,14 @@ Suite.RegisterProfilePart("clicks", function(db)
     for group = 1, 2 do
         if type(db[group]) ~= "table" then db[group] = {} end
     end
+    -- Keys captured in the Russian layout ("Й") are kept by their English name ("Q").
+    if ui.KeyLayout then
+        for _, list in ipairs({ db.common, db[1], db[2] }) do
+            for _, binding in ipairs(list) do
+                if type(binding) == "table" then binding.key = ui.KeyLayout.Normalize(binding.key) end
+            end
+        end
+    end
     if type(db.hints) ~= "table" then db.hints = {} end
     Suite.Merge(db.hints, { enabled = true, show = "group", background = { 0.04, 0.04, 0.05, 0.55 },
         border = { 0.85, 0.72, 0.45, 0.5 }, scale = 1, fontSize = 11, iconSize = 16, keyColor = { 1, 0.82, 0.48 },
@@ -86,20 +94,43 @@ function CC.Describe(binding)
     return action
 end
 
+-- English key name in both layouts ("Й" -> "Q"); the Russian twin is bound by CC.Plan.
+local function normalize(key)
+    return ui.KeyLayout and ui.KeyLayout.Normalize(key) or key
+end
+
 -- Same key and modifiers already bound in the list? Returns the index.
 function CC.Find(list, key, mods)
+    key = normalize(key)
     for index, binding in ipairs(list) do
-        if binding.key == key and (binding.mods or "") == (mods or "") then return index end
+        if normalize(binding.key) == key and (binding.mods or "") == (mods or "") then return index end
     end
 end
 
 function CC.Add(listKey, key, mods, action, value)
+    key = normalize(key)
     local list = CC.List(listKey)
     local index = CC.Find(list, key, mods)
     local binding = { key = key, mods = mods or "", action = action or "spell", value = value or "" }
     if index then list[index] = binding else list[#list + 1] = binding end
     CC.Apply()
     return index or #list
+end
+
+-- Gives the binding at `index` a new key (and the action and value from the page). Another binding that already
+-- sits on that key is dropped: the key now belongs to this one. Returns the binding's index after that.
+function CC.Replace(listKey, index, key, mods, action, value)
+    local list = CC.List(listKey)
+    if not list[index] then return CC.Add(listKey, key, mods, action, value) end
+    key = normalize(key)
+    local other = CC.Find(list, key, mods)
+    list[index] = { key = key, mods = mods or "", action = action or "spell", value = value or "" }
+    if other and other ~= index then
+        table.remove(list, other)
+        if other < index then index = index - 1 end
+    end
+    CC.Apply()
+    return index
 end
 
 function CC.Remove(listKey, index)
@@ -133,10 +164,11 @@ local function setAction(attrs, typeKey, suffixKey, binding)
 end
 
 -- Pure: returns the attributes to set and the secure snippet that installs the override bindings.
+-- Keyboard keys are bound in both layouts: "Q" and "Й" click the same virtual button.
 function CC.Plan(list)
-    local attrs, lines, virtual = {}, { "self:ClearBindings()" }, 0
+    local attrs, lines, virtual, seen = {}, { "self:ClearBindings()" }, 0, {}
     for _, binding in ipairs(list or {}) do
-        local key, mods = binding.key, binding.mods or ""
+        local key, mods = normalize(binding.key), binding.mods or ""
         local valid = binding.action and (binding.value ~= "" or (binding.action ~= "spell" and binding.action ~= "macro"
             and binding.action ~= "macrotext" and binding.action ~= "item"))
         if key and valid then
@@ -147,9 +179,15 @@ function CC.Plan(list)
                 virtual = virtual + 1
                 local button = "fuicc" .. virtual
                 setAction(attrs, "type-" .. button, function(name) return name .. "-" .. button end, binding)
-                local bindKey = mods:upper() .. key
-                bindKey = bindKey:gsub("\\", "\\\\"):gsub("\"", "\\\"")
-                lines[#lines + 1] = ("self:SetBindingClick(true, \"%s\", self, \"%s\")"):format(bindKey, button)
+                local variants = ui.KeyLayout and ui.KeyLayout.Variants(key) or { key }
+                for _, name in ipairs(variants) do
+                    local bindKey = mods:upper() .. name
+                    if not seen[bindKey] then
+                        seen[bindKey] = true
+                        bindKey = bindKey:gsub("\\", "\\\\"):gsub("\"", "\\\"")
+                        lines[#lines + 1] = ("self:SetBindingClick(true, \"%s\", self, \"%s\")"):format(bindKey, button)
+                    end
+                end
             end
         end
     end
@@ -217,7 +255,7 @@ local CLICK_SNIPPET = [[
 CC.snippets = { enter = ENTER_SNIPPET, leave = LEAVE_SNIPPET, click = CLICK_SNIPPET }
 
 -- The click guard needs IsUnderMouse in the restricted environment; asked once, out of combat.
-local guardKnown, guardSupported
+local guardKnown, guardSupported = false, false
 local function clickGuardSupported()
     if guardKnown then return guardSupported end
     if InCombatLockdown() or not header.Execute then return false end
@@ -225,6 +263,12 @@ local function clickGuardSupported()
     pcall(header.Execute, header, [[ self:SetAttribute("fuicc-um", self.IsUnderMouse and 1 or 0) ]])
     guardSupported = header:GetAttribute("fuicc-um") == 1
     return guardSupported
+end
+
+-- For /fuikeys debug and the tests.
+function CC.Support()
+    clickGuardSupported()
+    return { probed = guardKnown, guard = guardSupported }
 end
 
 -- Insecure safety net, only out of combat (in combat the secure snippets above do the work): drops
@@ -511,6 +555,34 @@ function CC.ToggleHints(state)
         or L("Подсказки клавиш выключены.", "Key binding hints off."))
 end
 
+-- /fuikeys debug: what the client supports and which button owns the key bindings now. ASCII only
+-- (the chat of this client shows Cyrillic from addon prints as "?").
+function CC.PrintDebug()
+    local support = CC.Support()
+    local owner = "?"
+    if not InCombatLockdown() and header.Execute then
+        pcall(header.Execute, header, [[ self:SetAttribute("fuicc-hover", HOVER and (HOVER:GetName() or "unnamed") or "none") ]])
+        owner = tostring(header:GetAttribute("fuicc-hover"))
+    end
+    local count, guarded = 0, 0
+    for _, state in pairs(frames) do
+        count = count + 1
+        if state.guarded then guarded = guarded + 1 end
+    end
+    local keys = {}
+    for _, binding in ipairs(CC.List()) do
+        if binding.key and not mouseIndex[binding.key] then keys[#keys + 1] = (binding.mods or ""):upper() .. binding.key end
+    end
+    print(("FUI click-cast: guard=%s probed=%s frames=%d guarded=%d owner=%s"):format(
+        tostring(support.guard), tostring(support.probed), count, guarded, owner))
+    print("FUI click-cast keys: " .. (#keys > 0 and table.concat(keys, ", ") or "none"))
+    local KL = ui.KeyLayout
+    if KL then
+        print(("FUI both layouts: %s, twins=%d refused=%d kept=%d (player's own Russian keys)"):format(
+            KL.Enabled() and "on" or "off", KL.stats.made, KL.stats.refused, KL.stats.kept))
+    end
+end
+
 -- Key binding hook (Bindings.xml) and slash command.
 BINDING_HEADER_FOREVERUI = "Forever UI"
 BINDING_NAME_FOREVERUI_TOGGLE_KEYHINTS = L("Подсказки назначения клавиш: вкл/выкл", "Key binding hints: on/off")
@@ -522,6 +594,10 @@ SlashCmdList.FOREVERUIKEYS = function(input)
         CC.ToggleHints(true)
     elseif arg == "off" or arg == "выкл" then
         CC.ToggleHints(false)
+    elseif arg == "debug" then
+        CC.PrintDebug()
+    elseif arg == "test" and ui.KeyLayout then
+        ui.KeyLayout.StartTest()
     else
         CC.ToggleHints()
     end

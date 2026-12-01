@@ -13,13 +13,20 @@ local function new(name, parent, kind)
     if name then _G[name] = o end
     return o
 end
-function P:SetPoint(...) self.points[#self.points + 1] = { ... } end
+-- As in the client, a point of the same name replaces the earlier one.
+function P:SetPoint(point, ...)
+    for index, p in ipairs(self.points) do
+        if p[1] == point then self.points[index] = { point, ... } return end
+    end
+    self.points[#self.points + 1] = { point, ... }
+end
 function P:ClearAllPoints() self.points = {} end
 function P:GetPoint(i) local p = self.points[i or 1]; if p then return unpack(p, 1, 5) end end
 function P:GetNumPoints() return #self.points end
 function P:SetAllPoints(r) self.points = { { "TOPLEFT", r, "TOPLEFT", 0, 0 }, { "BOTTOMRIGHT", r, "BOTTOMRIGHT", 0, 0 } } end
 function P:SetSize(w, h) self.w, self.h = w, h end
 function P:SetHeight(h) self.h = h end
+function P:SetWidth(w) self.w = w end
 function P:GetWidth() return self.w end
 function P:GetHeight() return self.h end
 function P:Show() self.shown = true end
@@ -121,6 +128,46 @@ MainMenuBarMaxLevelBar.shown = false
 ReputationWatchBar = new("ReputationWatchBar", MainMenuBar)
 ReputationWatchBar.shown = false
 ReputationWatchStatusBar = new("ReputationWatchStatusBar", ReputationWatchBar)
+-- The client's reputation bar: 1024 px, its strips on an overlay frame, and ReputationWatchBar_Update that anchors
+-- it to MainMenuBar (above it below the level cap, over its top at the cap), as the 3.3.5 FrameXML does.
+ReputationWatchBar.w, ReputationWatchBar.h = 1024, 11
+ReputationWatchBar:SetPoint("BOTTOM", MainMenuBar, "TOP", 0, -3)
+ReputationWatchStatusBar.w, ReputationWatchStatusBar.h = 1024, 8
+ReputationWatchStatusBar:SetPoint("TOP", ReputationWatchBar, "TOP", 0, -3)
+ReputationWatchBarOverlayFrame = new("ReputationWatchBarOverlayFrame", ReputationWatchBar)
+ReputationWatchStatusBarText = new("ReputationWatchStatusBarText", ReputationWatchBarOverlayFrame, "FontString")
+ReputationWatchStatusBarText:SetPoint("CENTER", ReputationWatchBarOverlayFrame, "CENTER", 0, 3)
+for i = 0, 3 do
+    new("ReputationWatchBarTexture" .. i, ReputationWatchBarOverlayFrame, "Texture")
+    new("ReputationXPBarTexture" .. i, ReputationWatchBarOverlayFrame, "Texture")
+end
+local repLevel, repWatched = 80, false
+-- The XP bar fires its OnShow/OnHide hooks in the middle of the client update, before the update ends.
+local function xpShown(show)
+    if show then MainMenuExpBar:Show() else MainMenuExpBar:Hide() end
+    local hook = rawget(MainMenuExpBar, "hooks") and MainMenuExpBar.hooks[show and "OnShow" or "OnHide"]
+    if hook then hook(MainMenuExpBar) end
+end
+function ReputationWatchBar_Update()
+    if repWatched then
+        ReputationWatchBar:Show()
+        ReputationWatchBar:ClearAllPoints()
+        if repLevel < 80 then
+            ReputationWatchStatusBar:SetHeight(8)
+            ReputationWatchBar:SetPoint("BOTTOM", MainMenuBar, "TOP", 0, -3)
+            ReputationWatchStatusBarText:SetPoint("CENTER", ReputationWatchBarOverlayFrame, "CENTER", 0, 3)
+            xpShown(true)
+        else
+            ReputationWatchStatusBar:SetHeight(13)
+            ReputationWatchBar:SetPoint("TOP", MainMenuBar, "TOP", 0, 0)
+            ReputationWatchStatusBarText:SetPoint("CENTER", ReputationWatchBarOverlayFrame, "CENTER", 0, 1)
+            xpShown(false)
+        end
+    else
+        ReputationWatchBar:Hide()
+        xpShown(repLevel < 80)
+    end
+end
 ExhaustionLevelFillBar = new("ExhaustionLevelFillBar", MainMenuExpBar)
 ActionButton_Update = noop
 for i = 1, 12 do
@@ -345,6 +392,104 @@ assert(MainMenuBarLeftEndCap.alpha == 0 and sideArt[1].alpha == 0, "Retail bare:
 settings.barLayout, settings.barArtHidden = "classic", false
 AB.Apply()
 bareCheck(false, "Classic with art")
+
+-- Watched reputation in Retail: under the panel stack with the XP bar's width, never on the buttons.
+local function pointIs(frame, index, point, rel, relPoint, x, y)
+    local p1, r1, rp1, x1, y1 = frame:GetPoint(index)
+    return p1 == point and r1 == rel and rp1 == relPoint and x1 == x and y1 == y
+end
+local repStock = {}
+for _, prefix in ipairs({ "ReputationWatchBarTexture", "ReputationXPBarTexture" }) do
+    for i = 0, 3 do repStock[#repStock + 1] = _G[prefix .. i] end
+end
+local function retailSkins(frame, alpha)
+    local found = 0
+    for _, region in ipairs(frame.regions) do
+        if region.texture and region.texture:find("Retail%-XP") then
+            found = found + 1
+            assert(region.alpha == alpha, "Retail skin alpha on " .. tostring(frame.name))
+        end
+    end
+    return found
+end
+local savedXpRect, savedXpShown = MainMenuExpBar.rect, MainMenuExpBar.shown
+MainMenuExpBar.rect = { 711, 1209, 20, 30 }
+-- Classic: the client's anchor and look stay.
+settings.barLayout = "classic"
+AB.Apply()
+repLevel, repWatched = 80, true
+ReputationWatchBar_Update()
+assert(ReputationWatchBar:GetNumPoints() == 1 and pointIs(ReputationWatchBar, 1, "TOP", MainMenuBar, "TOP", 0, 0),
+    "Classic: client anchor kept")
+for _, texture in ipairs(repStock) do assert(texture.alpha == 1, "Classic: stock strips " .. texture.name) end
+-- Retail at the level cap: the XP bar is hidden, the reputation bar takes its place.
+settings.barLayout = "retail"
+AB.Apply()
+ReputationWatchBar_Update()
+assert(not MainMenuExpBar:IsShown(), "client hid the XP bar at the cap")
+assert(ReputationWatchBar:GetNumPoints() == 2
+    and pointIs(ReputationWatchBar, 1, "TOPLEFT", MainMenuExpBar, "TOPLEFT", 0, 0)
+    and pointIs(ReputationWatchBar, 2, "TOPRIGHT", MainMenuExpBar, "TOPRIGHT", 0, 0), "cap: in the XP bar's place")
+assert(ReputationWatchBar.h == 10, "Retail height of the XP bar")
+assert(pointIs(ReputationWatchStatusBar, 1, "TOPLEFT", ReputationWatchBar, "TOPLEFT", 0, 0)
+    and pointIs(ReputationWatchStatusBar, 2, "BOTTOMRIGHT", ReputationWatchBar, "BOTTOMRIGHT", 0, 0), "status bar fills it")
+for _, texture in ipairs(repStock) do assert(texture.alpha == 0, "Retail: stock strip hidden " .. texture.name) end
+assert(retailSkins(ReputationWatchStatusBar, 1) == 1 and retailSkins(ReputationWatchBarOverlayFrame, 1) == 1,
+    "Retail background and border")
+for _, region in ipairs(ReputationWatchBarOverlayFrame.regions) do
+    if region.texture and region.texture:find("Retail%-XP") then
+        assert(region.layer == "ARTWORK" and region.sublevel == 7, "Retail border over the strips")
+    end
+end
+assert(pointIs(ReputationWatchStatusBarText, 1, "CENTER", ReputationWatchBar, "CENTER", 0, 1), "text centred")
+-- Below the cap: the XP bar stays, the reputation bar goes right under it (the Retail layout keeps that row).
+repLevel = 70
+ReputationWatchBar_Update()
+assert(MainMenuExpBar:IsShown(), "XP bar shown below the cap")
+assert(pointIs(ReputationWatchBar, 1, "TOPLEFT", MainMenuExpBar, "BOTTOMLEFT", 0, -4)
+    and pointIs(ReputationWatchBar, 2, "TOPRIGHT", MainMenuExpBar, "BOTTOMRIGHT", 0, -4), "under the XP bar")
+-- No screen left under it (a layout saved before the reputation row): right above it instead.
+MainMenuExpBar.rect = { 711, 1209, 6, 16 }
+ReputationWatchBar_Update()
+assert(pointIs(ReputationWatchBar, 1, "BOTTOMLEFT", MainMenuExpBar, "TOPLEFT", 0, 4)
+    and pointIs(ReputationWatchBar, 2, "BOTTOMRIGHT", MainMenuExpBar, "TOPRIGHT", 0, 4), "above when no room under")
+MainMenuExpBar.rect = { 711, 1209, 20, 30 }
+-- A spot saved in Edit Mode wins: not re-anchored, only sized; Edit Mode is asked to put it back.
+local editRefresh = 0
+ui.RefreshEditLayout = function() editRefresh = editRefresh + 1 end
+ui.EditMode = { Entry = function(name)
+    if name == "ReputationWatchBar" then return { config = { position = { -700, -1000 } } } end
+end }
+ReputationWatchBar_Update()
+assert(ReputationWatchBar:GetNumPoints() == 1 and pointIs(ReputationWatchBar, 1, "BOTTOM", MainMenuBar, "TOP", 0, -3),
+    "saved Edit Mode spot: not anchored to the XP bar")
+assert(editRefresh > 0 and ReputationWatchBar.w == MainMenuExpBar.w, "Edit Mode refresh, XP bar width")
+ui.EditMode = nil
+-- In combat a protected bar waits.
+ReputationWatchBar.IsProtected = function() return true end
+local realCombat = InCombatLockdown
+InCombatLockdown = function() return true end
+AB.ApplyRepBar()
+assert(combatQueue["fui-repbar"], "protected bar queued in combat")
+InCombatLockdown = realCombat
+ReputationWatchBar.IsProtected = nil
+combatQueue["fui-repbar"] = nil
+-- Back to Classic: client anchor, size, status bar, text and strips come back.
+ReputationWatchBar_Update()
+settings.barLayout = "classic"
+AB.Apply()
+assert(ReputationWatchBar:GetNumPoints() == 1 and pointIs(ReputationWatchBar, 1, "BOTTOM", MainMenuBar, "TOP", 0, -3),
+    "Classic: client anchor back")
+assert(ReputationWatchBar.w == 1024 and ReputationWatchBar.h == 11, "Classic: stock size back")
+assert(ReputationWatchStatusBar:GetNumPoints() == 1
+    and pointIs(ReputationWatchStatusBar, 1, "TOP", ReputationWatchBar, "TOP", 0, -3), "Classic: status bar anchor back")
+assert(pointIs(ReputationWatchStatusBarText, 1, "CENTER", ReputationWatchBarOverlayFrame, "CENTER", 0, 3),
+    "Classic: text anchor back")
+for _, texture in ipairs(repStock) do assert(texture.alpha == 1, "Classic: strips back " .. texture.name) end
+retailSkins(ReputationWatchStatusBar, 0)
+retailSkins(ReputationWatchBarOverlayFrame, 0)
+repWatched, repLevel = false, 80
+MainMenuExpBar.rect, MainMenuExpBar.shown = savedXpRect, savedXpShown
 
 -- Pure function.
 local l, r, b, t = AB.WingOutsets({ l = 10, r = 46, b = 4, t = 40 }, {}, nil, 2, 1)

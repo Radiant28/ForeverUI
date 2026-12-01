@@ -16,9 +16,13 @@ local m = {
 }
 local out = ui.ComputeRetailLayout(m, 1920)
 
--- xp bar resized (not scaled) to the stack width and centred at the bottom
+-- xp bar resized (not scaled) to the stack width and centred; below the level cap (xp shown) a row is kept
+-- under it for the watched reputation bar
 assert(out.xp.resizeWidth == 498 and out.xp.scale == nil and out.xp.width == 498)
-assert(math.abs(out.xp.left + 498 / 2 - 960) < 1e-9 and out.xp.bottom == 6)
+assert(math.abs(out.xp.left + 498 / 2 - 960) < 1e-9 and out.xp.bottom == 6 + 10 + 4, "xp above the reputation row")
+assert(out.rep and out.rep.bottom == 6 and out.rep.height == 10 and out.rep.width == 498
+    and out.rep.left == out.xp.left, "reputation row under the xp bar, stack width")
+assert(out.xpMax.bottom == out.xp.bottom, "max-level bar in the xp slot")
 -- stacked bars, centred, each above the previous one
 local mainBottom = out.main.bottom + m.main.oy
 assert(mainBottom > out.xp.bottom + 10, "main above xp")
@@ -31,6 +35,14 @@ assert(math.abs(out.totem.left + 150 - 960) < 1e-9)
 -- corner
 assert(out.micro.left + 200 == 1910 and out.micro.bottom == 6)
 assert(out.bags.left + 160 == 1910 and out.bags.bottom == out.micro.bottom + 30 + 4, "bags right above the micro menu")
+
+-- level cap: no xp bar, the reputation bar takes its place, no extra row
+m.xp.shown = false
+local capped = ui.ComputeRetailLayout(m, 1920)
+assert(capped.rep == nil and capped.xp.bottom == 6, "one bar row at the cap")
+assert(capped.main.bottom + m.main.oy == 6 + 10 + 4, "stack right above the bar row")
+assert(out.main.bottom + m.main.oy == 6 + 10 + 4 + 10 + 4, "below the cap: stack above both rows")
+m.xp.shown = true
 
 -- a hidden bottom bar collapses the stack
 m.bl.shown = false

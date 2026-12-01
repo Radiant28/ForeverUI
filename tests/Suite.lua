@@ -236,7 +236,7 @@ local function load(path)
 end
 for _, path in ipairs({ "Core/Config.lua", "Core/Widgets.lua", "Core/OptionsFrame.lua", "Core/Compat.lua" }) do load(path) end
 ui.bundledMedia = { font = {}, statusbar = {}, background = {}, border = {} }
-for _, path in ipairs({ "Media.lua", "Suite.lua", "RaidFrames.lua", "ClickCast.lua", "CooldownManager.lua",
+for _, path in ipairs({ "Media.lua", "Suite.lua", "KeyLayout.lua", "RaidFrames.lua", "ClickCast.lua", "CooldownManager.lua",
     "Options/SuiteWidgets.lua", "Options/CooldownManager.lua", "Options/RaidFrames.lua", "Options/ClickCast.lua",
     "Options/Profiles.lua" }) do
     load(path)
@@ -313,6 +313,40 @@ auras.player.HELPFUL[2] = { name = "Inner Fire", icon = "y", caster = "player", 
 fire("UNIT_AURA", "player")
 CDM.Evaluate(group, group.items[4], r, now)
 assert(not r.show, "present Inner Fire hides the reminder")
+-- Debuffs on a raid boss: past the 40th slot, and shared debuffs another player re-applied.
+do
+    spells[589] = { "Shadow Word: Pain", "swp-icon" }
+    spells[7386] = { "Sunder Armor", "sunder-icon" }
+    local swp = { kind = "debuff", spell = 589, unit = "target", mine = true }
+    local sunder = { kind = "debuff", spell = 7386, unit = "target", mine = true }
+    local boss = auras.target.HARMFUL
+    for i = 1, 44 do
+        boss[i] = { name = "Shadow Word: Pain", icon = "swp", duration = 18, expiration = now + 10, caster = "raid1", id = 48125 }
+    end
+    boss[45] = { name = "Shadow Word: Pain", icon = "swp", duration = 18, expiration = now + 15, caster = "player", id = 48125 }
+    fire("UNIT_AURA", "target")
+    CDM.Evaluate(group, swp, r, now)
+    assert(r.show and r.expiration == now + 15 and not r.others, "my DoT past the 40th debuff is found")
+    swp.mine = false
+    CDM.Evaluate(group, swp, r, now)
+    assert(r.show and r.expiration == now + 10, "without mine-only anyone's copy counts")
+    boss[46] = { name = "Sunder Armor", icon = "sa", count = 5, duration = 30, expiration = now + 20, caster = "raid2", id = 47467 }
+    fire("UNIT_AURA", "target")
+    assert(CDM.IsSharedDebuff({ 7386 }) and not CDM.IsSharedDebuff({ 589 }))
+    CDM.Evaluate(group, sunder, r, now)
+    assert(r.show and r.others and r.count == 5 and r.expiration == now + 20, "a shared debuff another player owns shows faded")
+    boss[45].caster = "raid3"
+    swp.mine = true
+    fire("UNIT_AURA", "target")
+    CDM.Evaluate(group, swp, r, now)
+    assert(not r.show, "somebody else's own DoT is never shown as mine")
+    boss[46].caster = "player"
+    fire("UNIT_AURA", "target")
+    CDM.Evaluate(group, sunder, r, now)
+    assert(r.show and not r.others, "my own shared debuff is drawn as usual")
+    for i = #boss, 1, -1 do boss[i] = nil end
+    fire("UNIT_AURA", "target")
+end
 -- ICD from the combat log
 fire("PLAYER_LOGIN")
 CDM.Evaluate(group, group.items[5], r, now)
@@ -438,6 +472,23 @@ assert(attrs["type-fuicc2"] == "macro" and attrs["macrotext-fuicc2"]:find("mouse
 assert(attrs.type3 == nil, "incomplete bindings are skipped")
 assert(snippet:find('SetBindingClick%(true, "CTRL%-MOUSEWHEELUP", self, "fuicc1"%)'))
 assert(snippet:find('SetBindingClick%(true, "ALT%-F", self, "fuicc2"%)'))
+-- Both keyboard layouts: the Russian letter of the same key clicks the same virtual button, keys are
+-- kept by their English name, and the setting off binds the English key only.
+assert(snippet:find('SetBindingClick%(true, "ALT%-А", self, "fuicc2"%)'), "F is also bound as its Russian letter")
+assert(select(2, snippet:gsub("SetBindingClick", "")) == 3, "wheel: no twin")
+do
+    local _, russian = CC.Plan({ { key = "Й", mods = "shift-", action = "spell", value = "Renew" } })
+    assert(russian:find('"SHIFT%-Q"') and russian:find('"SHIFT%-Й"'), "a key captured in the Russian layout")
+    local _, twice = CC.Plan({ { key = "Q", mods = "", action = "spell", value = "Renew" },
+        { key = "Й", mods = "", action = "spell", value = "Heal" } })
+    assert(select(2, twice:gsub('"Q"', "")) == 1 and select(2, twice:gsub('"Й"', "")) == 1, "one key, one binding")
+    ui.Settings().keyBothLayouts = false
+    local _, english = CC.Plan({ { key = "Й", mods = "", action = "spell", value = "Renew" } })
+    assert(english:find('"Q"') and not english:find("Й"), "setting off: the English key only")
+    ui.Settings().keyBothLayouts = nil
+    assert(ui.KeyLayout.Normalize("й") == "Q" and ui.KeyLayout.Normalize("1") == "1"
+        and ui.KeyLayout.Normalize("BUTTON1") == "BUTTON1" and ui.KeyLayout.Normalize("ю") == ".")
+end
 
 local button = CreateFrame("Button", "CompactRaidFrame1", UIParent)
 button.healthBar = CreateFrame("StatusBar", nil, button)
@@ -457,6 +508,19 @@ assert(button.wraps.OnLeave:find("self:ClearBindings%(%)") and button.wraps.OnHi
     "leaving and hiding drop the bindings")
 assert(button.wraps.OnClick and button.wraps.OnClick:find("IsUnderMouse") and button.wraps.OnClick:find("return false"),
     "a binding fired off the button is cancelled")
+
+-- /fuikeys debug: guard support and the owner, ASCII only.
+do
+    local support = CC.Support()
+    assert(support.probed and support.guard and support.watch == nil, "the guard probe, no watcher")
+    local printed = {}
+    local savedPrint = print
+    print = function(text) printed[#printed + 1] = text end
+    CC.PrintDebug()
+    print = savedPrint
+    assert(printed[1] and printed[1]:find("guard=true", 1, true) and not printed[1]:find("watch"), "debug line")
+    for _, text in ipairs(printed) do assert(not text:find("[\128-\255]"), "debug output is ASCII") end
+end
 released = {}
 CC.ReleaseStale()
 assert(released[button], "bindings of a button the cursor left are dropped out of combat")
@@ -487,6 +551,23 @@ talentGroup = 1
 fire("ACTIVE_TALENT_GROUP_CHANGED")
 tick(0.1)
 assert(button.attributes["shift-type2"] == "spell")
+
+-- A chosen binding gets a new key: the old key goes, another binding on the new key is dropped.
+do
+    local list = CC.List(1)
+    local saved = ui.CopyTable(list)
+    for i = #list, 1, -1 do list[i] = nil end
+    CC.Add(1, "BUTTON1", "", "spell", "Renew")
+    CC.Add(1, "BUTTON2", "", "spell", "Penance")
+    assert(CC.Replace(1, 1, "BUTTON3", "", "spell", "Renew") == 1 and #list == 2 and list[1].key == "BUTTON3"
+        and list[1].value == "Renew" and not CC.Find(list, "BUTTON1", ""), "the old key of the spell is replaced")
+    assert(button.attributes.type1 == "target" and button.attributes.type3 == "spell", "and applied")
+    assert(CC.Replace(1, 1, "BUTTON2", "", "spell", "Renew") == 1 and #list == 1 and list[1].value == "Renew",
+        "the binding that had the new key is dropped")
+    for i = #list, 1, -1 do list[i] = nil end
+    for i, binding in ipairs(saved) do list[i] = binding end
+    CC.Apply()
+end
 
 -- Hint panel: key — icon — name of the active set
 local hints = CC.hints
@@ -1225,29 +1306,62 @@ for _, module in ipairs({ "cooldowns", "raidframes", "clickcast", "profiles" }) 
     ui.OpenOptions(module)
     assert(ForeverUIOptions:IsShown(), module)
 end
--- The Cooldown Manager page (one custom block) gets section tabs from the headers it marks.
+-- The Cooldown Manager page is a list of parts like the raid page; every group item edits the shared chosen group.
+ui.OpenOptions("cooldowns")
 do
     local cdmPage
     local function findPage(frame)
         for _, child in ipairs(frame.children or {}) do
-            if child.spec and child.spec.id == "cooldowns" and child.customTabs then return child end
+            if child.spec and child.spec.id == "cooldowns" and child.listItems then return child end
             local found = findPage(child)
             if found then return found end
         end
     end
     cdmPage = findPage(ForeverUIOptions)
-    assert(cdmPage and cdmPage.sectionTabs and #cdmPage.sectionTabs >= 8, "cooldown manager section tabs")
-    local titles, last = {}, -1
-    for i, tab in ipairs(cdmPage.sectionTabs) do
-        titles[tab.text:GetText()] = i
-        assert(tab.top >= last, "tabs in page order")
-        last = tab.top
+    assert(cdmPage and not cdmPage.sectionTabs, "the cooldown manager page lists its parts instead of tabs")
+    local cdmIds = {}
+    for i, item in ipairs(cdmPage.listItems) do cdmIds[item.section.id] = i end
+    for _, id in ipairs({ "overview", "adapt", "modes", "sounds", "groups", "look", "display", "states", "bars",
+        "groupSound", "load", "spells", "entry", "signals" }) do
+        assert(cdmIds[id], "cooldown manager item " .. id)
     end
-    assert(titles["Быстрый старт"] == 1 and titles["Звук для всех"] and titles["Группы"] and titles["Условия загрузки"]
-        and titles["Подсветка и звуки"] and not titles["Основное"], "cooldown manager tab titles")
-    local tab = cdmPage.sectionTabs[titles["Условия загрузки"]]
-    tab.scripts.OnClick(tab)
-    assert(cdmPage.activeTab == titles["Условия загрузки"], "a tab click selects it")
+    assert(cdmPage.listItems[1].section.overview and cdmPage.activeItem == 1, "the overview opens first")
+    cdmPage:SelectItem(cdmIds.load)
+    assert(cdmPage.activeItem == cdmIds.load and cdmPage.listItems[cdmIds.load].container.shown
+        and not cdmPage.listItems[1].container.shown, "a list click opens its item")
+    -- Module settings are schema options on the profile part: the item gets a dot and can be reset.
+    ui.SetOption("cooldowns", "modeButton", false)
+    assert(CDM.Data().modeButton == false, "the mode button switch writes into the profile")
+    assert(cdmPage.listItems[cdmIds.modes].button.dot.shown, "a dot on the changed item")
+    ui.ResetOption("cooldowns", "modeButton")
+    assert(CDM.Data().modeButton == true and ui.IsDefault("cooldowns", "role"))
+    -- Every block follows the chosen group.
+    local second = CDM.Groups()[2]
+    CDM.OpenGroup(second.id)
+    assert(CDM.selectedGroup == second.id)
+    local picker
+    local function findPicker(frame)
+        for _, child in ipairs(frame.children or {}) do
+            if child.opt and child.opt.label == "Группа" and child.access then picker = picker or child end
+            findPicker(child)
+        end
+    end
+    findPicker(cdmPage.listItems[cdmIds.look].container)
+    assert(picker and picker.access.get() == second.id, "the look item edits the group opened from Edit Mode")
+    local sizeRow
+    local function findSize(frame)
+        for _, child in ipairs(frame.children or {}) do
+            if child.opt and child.opt.label == "Размер иконки" and child.access then sizeRow = sizeRow or child end
+            findSize(child)
+        end
+    end
+    findSize(cdmPage.listItems[cdmIds.look].container)
+    local before = second.size
+    sizeRow.access.set(41)
+    assert(second.size == 41, "a group row writes into the chosen group")
+    second.size = before
+    for i = 1, #cdmPage.listItems do cdmPage:SelectItem(i) end
+    cdmPage:SelectItem(cdmIds.overview)
 end
 -- The raid page is a list of parts (Cell style); the preview panel beside the window shows the chosen part.
 local raidPage
@@ -1513,11 +1627,87 @@ ui.ResetOption("raidframes", "rfBuffSize")
 CDM.OpenGroup(CDM.Groups()[2].id)
 assert(CDM.selectedGroup == CDM.Groups()[2].id, "right click in Edit Mode selects the group")
 
+-- Binding capture: after one click on the capture button the next click anywhere (left and right included),
+-- wheel turn or key is the binding; Esc cancels.
+do
+    local shift = false
+    IsAltKeyDown = IsAltKeyDown or function() return false end
+    IsControlKeyDown = IsControlKeyDown or function() return false end
+    IsShiftKeyDown = function() return shift end
+    local got
+    local capture = ui.SuiteUI.CaptureButton(UIParent, 200, function(key, mods) got = { key, mods } end)
+    capture.scripts.OnClick(capture, "LeftButton")
+    local catcher = ui.SuiteUI.CaptureCatcher()
+    assert(capture.capturing and catcher.shown and catcher.owner == capture, "a click on the button starts the capture")
+    catcher.scripts.OnClick(catcher, "RightButton")
+    assert(got and got[1] == "BUTTON2" and not capture.capturing and not catcher.shown,
+        "a right click anywhere is captured without a second click on the button")
+    got = nil
+    capture.scripts.OnClick(capture, "LeftButton")
+    shift = true
+    catcher.scripts.OnClick(catcher, "LeftButton")
+    shift = false
+    assert(got and got[1] == "BUTTON1" and got[2]:find("shift"), "so is a left click, with the modifier held")
+    got = nil
+    capture.scripts.OnClick(capture, "LeftButton")
+    catcher.scripts.OnKeyDown(catcher, "LSHIFT")
+    assert(capture.capturing and not got, "a modifier alone waits for the key")
+    catcher.scripts.OnMouseWheel(catcher, -1)
+    assert(got and got[1] == "MOUSEWHEELDOWN")
+    got = nil
+    capture.scripts.OnClick(capture, "LeftButton")
+    catcher.scripts.OnKeyDown(catcher, "ESCAPE")
+    assert(not got and not capture.capturing and not catcher.shown, "Esc cancels")
+    capture.scripts.OnClick(capture, "LeftButton")
+    capture.scripts.OnHide(capture)
+    assert(not catcher.shown, "closing the page stops the capture")
+end
+
+-- Click-casting page: choose a binding in the list, capture another key, "Save binding" -> the key is replaced.
+do
+    local list = CC.List(CC.ListKey())
+    local saved = ui.CopyTable(list)
+    for i = #list, 1, -1 do list[i] = nil end
+    CC.Add(CC.ListKey(), "BUTTON1", "", "spell", "Renew")
+    ui.OpenOptions("clickcast")
+    local page
+    local function find(frame)
+        for _, child in ipairs(frame.children or {}) do
+            if child.spec and child.spec.id == "clickcast" and child.customs then page = child end
+            if not page then find(child) end
+        end
+    end
+    find(ForeverUIOptions)
+    local function walk(frame, test)
+        for _, child in ipairs(frame.children or {}) do
+            if test(child) then return child end
+            local found = walk(child, test)
+            if found then return found end
+        end
+    end
+    local holder = page.customs[1].frame
+    holder.refreshClicks()
+    local row = walk(holder, function(f) return f.index == 1 and f.scripts and f.scripts.OnClick and f.text end)
+    row.scripts.OnClick(row)
+    local capture = walk(holder, function(f) return rawget(f, "onCaptured") end)
+    capture.scripts.OnClick(capture, "LeftButton")
+    local catcher = ui.SuiteUI.CaptureCatcher()
+    catcher.scripts.OnClick(catcher, "Button4")
+    local save = walk(holder, function(f) return f.text and f.text.GetText and f.text:GetText() == "Сохранить привязку" end)
+    save.scripts.OnClick(save)
+    assert(#list == 1 and list[1].key == "BUTTON4" and list[1].value == "Renew",
+        "saving a chosen binding with a new key replaces its key")
+    for i = #list, 1, -1 do list[i] = nil end
+    for i, binding in ipairs(saved) do list[i] = binding end
+    CC.Apply()
+end
+
 ---------------------------------------------------------------------------------------------------
 -- Action bar key binding mode
 ---------------------------------------------------------------------------------------------------
 local bindings, saved = {}, {}
-function SetBinding(key, command) bindings[key] = command end
+function SetBinding(key, command) bindings[key] = command return 1 end
+function GetBindingAction(key) return bindings[key] or "" end
 function GetBindingKey(command)
     local keys = {}
     for key, bound in pairs(bindings) do if bound == command then keys[#keys + 1] = key end end
@@ -1552,6 +1742,7 @@ shift = true
 binder.scripts.OnKeyDown(binder, "F")
 shift = false
 assert(bindings["SHIFT-F"] == "ACTIONBUTTON3" and saved[#saved] == 1, "Shift+F is bound and saved")
+assert(bindings["SHIFT-А"] == "ACTIONBUTTON3", "and its Russian twin (the same key in the Russian layout)")
 binder.scripts.OnMouseWheel(binder, 1)
 assert(bindings.MOUSEWHEELUP == "ACTIONBUTTON3", "wheel binding")
 binder.scripts.OnClick(binder, "MiddleButton")
@@ -1562,6 +1753,11 @@ binder.scripts.OnLeave(binder)
 MultiBarBottomLeftButton2.scripts.OnEnter(MultiBarBottomLeftButton2)
 binder.scripts.OnKeyDown(binder, "F")
 assert(bindings.F == "MULTIACTIONBAR1BUTTON2", "bottom left bar command")
+binder.scripts.OnKeyDown(binder, "Й")
+assert(bindings.Q == "MULTIACTIONBAR1BUTTON2" and bindings["Й"] == "MULTIACTIONBAR1BUTTON2",
+    "a key pressed in the Russian layout is bound by its English name and its twin")
+binder.scripts.OnKeyDown(binder, "F")
+assert(bindings.F == "MULTIACTIONBAR1BUTTON2" and bindings["А"] == "MULTIACTIONBAR1BUTTON2")
 ActionButton3.scripts.OnEnter(ActionButton3)
 binder.scripts.OnKeyDown(binder, "BACKSPACE")
 assert(not GetBindingKey("ACTIONBUTTON3"), "Backspace clears the slot")
