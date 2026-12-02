@@ -21,6 +21,10 @@ local function build(parent, width)
     grid:Add({ "toggle", L("Включить назначение клавиш", "Enable click-casting") }, su.Access(data, "enabled", true, changed))
     grid:Add({ "toggle", L("Также на стандартных рамках", "Also on the stock unit frames") },
         su.Access(data, "stockFrames", false, changed))
+    grid:Add({ "toggle", L("Срабатывать при нажатии (не при отпускании)", "Act on press (not on release)"),
+        tooltip = L("Клик и клавиша срабатывают сразу при нажатии. При отпускании клик теряется, если курсор успел сойти на соседний фрейм.",
+            "Clicks and keys act as soon as they are pressed. On release a click is lost when the cursor has slid onto the next frame.") },
+        su.Access(data, "downClick", true, changed))
     grid:Add({ "toggle", L("Один набор для обоих наборов талантов", "One set for both talent specs") },
         su.Access(data, "useCommon", false, function() state.listKey = nil changed() end))
     grid:Add({ "select", L("Редактировать набор", "Edit the set"), values = function()

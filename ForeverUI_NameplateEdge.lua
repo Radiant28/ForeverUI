@@ -16,7 +16,10 @@ local E = {
     MARKER_STEP = 0.2,  -- seconds between two looks at the pack (markers); the target is looked at every frame
     APPEAR = 0,         -- ours comes up in the frame the real plate goes: it stands where the real one stood
     LEAVE = 0.15,       -- and goes only after the real one is back this long (the client may blink it at the edge)
-    UNSEEN_WAIT = 0.3,  -- a target without any plate this long after it was picked counts as over the edge
+    -- A target without any plate this long after it was picked counts as over the edge: two scans of the plates
+    -- (0.05 s each; the client may light the new target's plate a scan late). Was 0.3 s, a visible delay (2026-12-02).
+    UNSEEN_WAIT = 0.12,
+    SETTLE_WAIT = 0.4,  -- with namesake plates on screen: the scan's TARGET_SETTLE (0.3 s) and two scans more
     NEAR = 80,          -- a plate last seen this close (screen px) to the top edge went over it
     MARGIN = 2,         -- the pinned plate stays this far under the edge
     TURN = 0.35,        -- radians of turning after which the pinned plate moves to the middle of the edge
@@ -550,6 +553,11 @@ function E.TickTarget(now, top)
     -- Friendly targets (players and NPCs) get no plate of ours (the user's choice, 2026-12-01).
     if guid and UnitIsFriend("player", "target") then guid = nil end
     local view = wfn.targetView
+    -- The scan looks every 0.05 s, this every frame: right after a target change wfn.targetView is still the old
+    -- target's plate. Taken for the new target, its spot was remembered as the new one's, so a new target whose
+    -- plate was over the edge got ours only after the player turned (2026-12-02). Not until the scan looked for it.
+    local scanned = wfn.targetScanGUID
+    if view and scanned ~= nil and scanned ~= (UnitGUID("target") or false) then view = nil end
     local shown = E.target and E.target:IsShown()
     -- Where the player faced when this target was picked (for a target whose plate was never seen).
     if guid ~= E.pickedGUID then
@@ -586,23 +594,69 @@ function E.TickTarget(now, top)
         if not shown and now - last.goneSince < E.APPEAR then return end
         local x, barTop = last.x, last.barTop
         if turned then x, barTop = E.MiddleX(), nil end
-        if shown then E.PlaceTarget(x, E.TargetScale(), barTop) else E.DrawTarget(now, x, E.TargetScale(), barTop) end
+        if shown then
+            E.PlaceTarget(x, E.TargetScale(), barTop)
+        else
+            E.DrawTarget(now, x, E.TargetScale(), barTop)
+            E.NoteShown(now, turned and "turned away from it" or "its plate went over the top edge", last.goneSince)
+        end
         return
     end
     if guid ~= last.guid then last.guid, last.top, last.x, last.goneSince = nil, nil, nil, nil end
     -- Picked while its plate was already over the edge (a tall mob targeted with its head off screen) or never on
     -- screen at all: no spot to keep, ours stands in the middle of the top edge, at any distance and whichever way
     -- the player faces (the user's choices, 2026-12-01). Not before UNSEEN_WAIT (the scan finds a new target's
-    -- plate a moment later) and, while the player still faces the way the target was picked, not while a plate
-    -- with the target's name is on screen (a pack of namesakes, where the target plate may just not be told apart).
-    if guid and last.guid == nil and (shown or now - (E.pickedAt or now) >= E.UNSEEN_WAIT)
-        and not UnitIsDeadOrGhost("target")
-        and (E.TurnedSince(E.pickedFacing) or not E.NameOnScreen(UnitName("target"))) then
+    -- plate a moment later), and only after the scan has looked for this target.
+    -- Plates with the target's name on screen (a pack of namesakes): until 2026-12-02 ours waited for a turn, and
+    -- in a pack of wolves that was a long delay. The real target plate is the bright one (alpha 1), so the scan
+    -- counts it in wfn.targetMatches. Only a bright namesake stamped with another wolf's GUID can be the real plate
+    -- unrecognised: the scan does not take it for TARGET_SETTLE after the change; with one on screen ours waits
+    -- SETTLE_WAIT, with dim namesakes only (other wolves) just UNSEEN_WAIT.
+    if guid and last.guid == nil and not UnitIsDeadOrGhost("target") then
+        local waited = now - (E.pickedAt or now)
+        local ready = shown or (waited >= E.UNSEEN_WAIT and (scanned == nil or scanned == guid))
+        -- Bright plates with the target's name the scan could not tell apart (two or more: one is likely the real one).
+        local bright = (scanned == nil or scanned == guid) and (wfn.targetMatches or 0) or 0
+        local namesakes, suspects = 0, 0
+        if ready and not E.TurnedSince(E.pickedFacing) then
+            namesakes, suspects = E.NameOnScreen(UnitName("target"), guid)
+        end
+        if namesakes > 0 and ((not shown and suspects > 0 and waited < E.SETTLE_WAIT) or bright > 0) then
+            ready = false
+            if waited >= E.SETTLE_WAIT then E.NoteWithheld(namesakes) end
+        end
+        if not ready then
+            E.HideTarget()
+            return
+        end
         local scale = E.TargetScale()
-        if shown then E.PlaceTarget(E.MiddleX(), scale) else E.DrawTarget(now, E.MiddleX(), scale) end
+        if shown then
+            E.PlaceTarget(E.MiddleX(), scale)
+        else
+            E.DrawTarget(now, E.MiddleX(), scale)
+            E.NoteShown(now, "no plate since it was targeted")
+        end
         return
     end
     E.HideTarget()
+end
+
+-- For /wfn edge: ours held back because a namesake plate is bright (once per target).
+function E.NoteWithheld(namesakes)
+    local edge = wfn.edge
+    if not (edge and edge.on and edge.Log) or E.withheldGUID == E.pickedGUID then return end
+    E.withheldGUID = E.pickedGUID
+    edge.Log(("%s: own plate withheld, plates with this name on screen %d, bright (target-like) %d"):format(
+        UnitName("target") or "?", namesakes, wfn.targetMatches or 0))
+end
+
+-- For /wfn edge: how long ours took to come up, and why (2026-12-02, delay reports): from the moment the real
+-- plate went (`since`), or from the moment the target was picked.
+function E.NoteShown(now, why, since)
+    local edge = wfn.edge
+    if not (edge and edge.on and edge.Log and E.target and E.target:IsShown()) then return end
+    edge.Log(("%s: own plate shown %.2f s after %s (%s)"):format(UnitName("target") or "?",
+        now - (since or E.pickedAt or now), since and "the real plate went" or "it was targeted", why))
 end
 
 -- Our plate is always target size (the user's choice, 2026-12-01): the plate frame's scale times "Target scale",
@@ -618,13 +672,20 @@ function E.MiddleX()
     return ((WorldFrame:GetLeft() or 0) + WorldFrame:GetWidth() / 2 + offset) * WorldFrame:GetEffectiveScale()
 end
 
--- A shown plate carries this name (the target may be on screen after all).
-function E.NameOnScreen(name)
-    if not name then return false end
+-- How many shown plates carry this name (the target may be on screen after all), and how many of them are bright
+-- (alpha 1, as the target's) but stamped with another unit's GUID: those the scan does not take as the target for
+-- TARGET_SETTLE after the change, though one may be the real target plate.
+function E.NameOnScreen(name, guid)
+    local count, suspects = 0, 0
+    if not name then return count, suspects end
     for _, view in pairs(wfn.visiblePlates or {}) do
-        if view:IsShown() and view.nativeName and view.nativeName:GetText() == name then return true end
+        if view:IsShown() and view.nativeName and view.nativeName:GetText() == name then
+            count = count + 1
+            local plate, stamp = view.plate, view.identityGUID
+            if plate and stamp and stamp ~= guid and plate:GetAlpha() == 1 then suspects = suspects + 1 end
+        end
     end
-    return false
+    return count, suspects
 end
 
 -- True when the player turned more than TURN radians since `facing` (nil: unknown, not turned).

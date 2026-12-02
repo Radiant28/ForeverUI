@@ -112,9 +112,10 @@ local defaults = {
     auraTimerText = true, auraTimerFont = "", auraTimerSize = 0, auraTimerOutline = "thin", auraTimerColour = {1, 1, 1},
     classColourEnemy = true, classColourFriend = true, friendlyNameOnly = true, friendlyNPCNameOnly = true, clickFollowsPlate = true,
     npcTitles = true, playerGuilds = true, subtitleSize = 10, nameReactionColour = true,
-    clickMatchBar = true, clickWidth = 100, clickHeight = 20, clickShowZone = false, clickExtendDown = 0,
+    clickWidth = 160, clickHeight = 20, clickShowZone = false, clickExtendDown = 40,
     friendlyClickOffInCombat = true,
     hoverGlow = true, hoverGlowStrength = 0.45, hoverGlowColour = {1, 1, 1}, hoverAlpha = 1, hoverScale = 1.08,
+    groupNameGlow = true, groupNameGlowStrength = 0.8,
 }
 
 local function Clamp(value, low, high, fallback)
@@ -193,13 +194,27 @@ local function LoadConfig()
     end
     -- The clickbox that follows the drawn plate is built in.
     cfg.clickFollowsPlate = true
+    -- "Click area = health bar" was removed on 2026-12-02 at the user's request: the area is always the set
+    -- width x height (grown to the bar with its boxes and to the name). Profiles on the old default width 100
+    -- (unused while the bar mode was on, the default) move to the new default 160 once.
+    cfg.clickMatchBar = nil
+    if not cfg.clickWidthDefault160 then
+        if cfg.clickWidth == 100 then cfg.clickWidth = defaults.clickWidth end
+        cfg.clickWidthDefault160 = true
+    end
     cfg.clickWidth = Clamp(cfg.clickWidth, 20, 250, defaults.clickWidth)
     cfg.clickHeight = Clamp(cfg.clickHeight, 4, 80, defaults.clickHeight)
-    -- The click area below the bar (2026-11-29, up to 60 px) is gone with the plate list: plates in a list
-    -- would cover each other's bars with it. The mechanism stays (wfn.PlateExt) at 0.
-    cfg.clickExtendDown, cfg.clickExtendDefault30, cfg.clickExtendDefault60 = 0, nil, nil
-    if not InCombatLockdown() then wfn.clickExt = 0 end
+    -- The click area below the bar (wfn.PlateExt): removed with the plate list on 2026-11-29, back on 2026-12-02
+    -- at the user's request, off by default. The list stays compact: in a pack the area of an upper plate may
+    -- lie on the bar of the plate below it, and the client picks among overlapping plates itself.
+    -- 40 by default since 2026-12-02 (user's choice). Profiles still on the 0 forced from 2026-11-29 move once.
+    if cfg.clickExtendDown == 0 and not cfg.clickExtendDefault40 then cfg.clickExtendDown = 40 end
+    cfg.clickExtendDefault40 = true
+    cfg.clickExtendDown = Clamp(cfg.clickExtendDown, 0, 60, defaults.clickExtendDown)
+    cfg.clickExtendDefault30, cfg.clickExtendDefault60 = nil, nil
+    if not InCombatLockdown() then wfn.clickExt = cfg.clickExtendDown end
     cfg.hoverGlowStrength = Clamp(cfg.hoverGlowStrength, 0, 1, defaults.hoverGlowStrength)
+    cfg.groupNameGlowStrength = Clamp(cfg.groupNameGlowStrength, 0, 1, defaults.groupNameGlowStrength)
     cfg.hoverAlpha = Clamp(cfg.hoverAlpha, 0.1, 1, defaults.hoverAlpha)
     cfg.hoverScale = Clamp(cfg.hoverScale, 1, 1.5, defaults.hoverScale)
     cfg.maxDistance = Clamp(cfg.maxDistance, 30, 41, defaults.maxDistance)
@@ -324,9 +339,41 @@ end
 -- plate sits that much above its bottom, so the bar stays where it was. `wfn.clickExt` is the value the plates
 -- were last sized with (it changes only out of combat, when plates can be resized); an ally plate shrunk for
 -- combat (`allyClicks`) has no extension. On `wfn`, not a local: the main chunk is at the 200-local limit.
+-- Since 2026-12-02 the area scales with the plate (FitClickbox), so a plate sized by this file keeps its own value
+-- (`plate.fuiExt`) while its height is the one set here (`plate.fuiSetHeight`). A plate the secure code resized
+-- in combat has the plain area. Overlapping areas are not cut, as in RefinedBlizzPlates: cutting compared every
+-- pair of plates on every pass (removed the same day for its cost).
 function wfn.PlateExt(plate)
+    local own = plate.fuiExt
+    if own and plate.fuiSetHeight and abs(plate:GetHeight() - plate.fuiSetHeight) <= 0.5 then return own end
     local ext = wfn.clickExt or 0
     return ext > 0 and plate:GetHeight() > ext and ext or 0
+end
+
+-- Side boxes (the level box and the like, wfn.DrawBoxes): how far they reach past the bar's left and right ends,
+-- in view units; none while the bar is hidden (name only, headline).
+function wfn.BoxReach(view)
+    if not view or view.fullBar == false then return 0, 0 end
+    return view.boxReachLeft or 0, view.boxReachRight or 0
+end
+
+-- The plate is centred with its side boxes on the client's spot (2026-12-02): the bar moves by half the difference
+-- of the two reaches (view units, negative = left). The click area is centred on the same spot.
+function wfn.PlateShift(view)
+    local left, right = wfn.BoxReach(view)
+    return (left - right) / 2
+end
+
+-- The part of the click area above the bar spot that only covers the name (2026-12-02: the whole name must be
+-- clickable; a name standing above the bar stuck out of the area). Like PlateExt it is the plate's own value
+-- while its height is the one set here, otherwise the plain value the secure resizer uses (`wfn.clickTop`).
+-- It is left out wherever the bar spot is measured, so covering the name never moves the bar or the name.
+function wfn.PlateTop(plate)
+    if plate.fuiTop and plate.fuiSetHeight and abs(plate:GetHeight() - plate.fuiSetHeight) <= 0.5 then
+        return plate.fuiTop
+    end
+    local top = wfn.clickTop or 0
+    return top > 0 and plate:GetHeight() > top + wfn.PlateExt(plate) and top or 0
 end
 
 local function SnapChrome(view, friendly)
@@ -358,7 +405,7 @@ local function SnapChrome(view, friendly)
     if not clickbox then
         dx, dy = cfg.plateOffsetX * ratio, cfg.plateOffsetY * ratio + (view.stackOffset or 0)
     else
-        dy = wfn.PlateExt(clickbox) * ratio
+        dx, dy = wfn.PlateShift(view), wfn.PlateExt(clickbox) * ratio
     end
     local x, y = native:GetCenter(), clickbox and native:GetBottom() or native:GetTop()
     if x and y then
@@ -760,28 +807,62 @@ end
 -- Clickbox size. The drawn plate sits on the bottom of the frame, so the box starts at the bottom of the
 -- bar and grows up and to both sides from its centre. It used to cover the bar plus the name above it
 -- (36 px tall by default), which overlapped the plate above in a crowd.
---  * `clickMatchBar` (default): exactly the drawn bar of this plate, its size times the plate's own
---    scale (target and distance scaling). Without a view (the in-combat resizer) the unscaled bar.
---  * otherwise the fixed `clickWidth` x `clickHeight`.
--- Both add the area below the bar (`wfn.clickExt`, see PlateExt): the gap down to the model, the plate's own
+-- It is `clickWidth` x `clickHeight` (the "click area = health bar" mode was removed on 2026-12-02), never
+-- narrower than the bar with its side boxes. It adds the area below the bar (`wfn.clickExt`, see PlateExt): the gap down to the model, the plate's own
 -- cast bar and subtitle. It does not scale with the plate.
+-- Since 2026-12-02 everything, the area below the bar and the fixed size included, follows the plate's scale:
+-- a far plate has a smaller area. The third value is that area below the bar.
+-- The fourth value is the part above the bar spot that covers the name (wfn.NameReach, wfn.PlateTop); the width
+-- also grows to a name wider than the area, evenly on both sides, so the bar does not move.
 local function ClickSize(view)
     local ext = wfn.clickExt or 0
-    if not cfg.clickMatchBar then return cfg.clickWidth, cfg.clickHeight + ext end
-    local width = view and view.chromeWidth or max(cfg.widthEnemy, cfg.widthFriend)
-    local height = view and view.chromeHeight or max(cfg.heightEnemy, cfg.heightFriend)
     local scale = view and view.drawScale or 1
-    return width * scale, height * scale + ext
+    local width, height = cfg.clickWidth, cfg.clickHeight
+    local nameWidth, nameTop = wfn.NameReach(view)
+    local top = max(0, nameTop - height)
+    -- The bar with its side boxes, centred on the client's spot (wfn.PlateShift), so their whole width.
+    local boxLeft, boxRight = wfn.BoxReach(view)
+    if view then width = max(width, (view.chromeWidth or WIDTH) + boxLeft + boxRight) end
+    return max(width, nameWidth) * scale, (height + ext + top) * scale, ext * scale, top * scale
+end
+
+-- How wide the click area must be to cover the name text (centred on the plate) and how high the name box
+-- reaches above the bottom of the drawn plate, in view units, after the anchors StyleName gives the name:
+-- "above" stands on the bar's top edge, "bar" (name only) is centred on the bar spot, "under" hangs under the
+-- cast and is left out. Without a view (the secure resizer in combat) the name is taken as standing above.
+function wfn.NameReach(view)
+    if not view then
+        return 0, max(cfg.heightEnemy, cfg.heightFriend) + max(cfg.nameSizeEnemy, cfg.nameSizeFriend) + 2 + cfg.nameLift
+    end
+    local place, name = view.namePlaced, view.name
+    if not place or place == "under" or not name:IsShown() then return 0, 0 end
+    local height, size = view.chromeHeight or HEIGHT, view.nameSize or 12
+    local top = place == "bar" and (height + size + 4) / 2 or height + size + 2 + cfg.nameLift
+    local width, spill, align = view.chromeWidth or WIDTH, view.nameSpill or 0, cfg.nameAlign
+    local leftOut = align == "left" and 0 or align == "right" and spill or floor(spill / 2)
+    local boxLeft = NAME_INSET + cfg.nameX - leftOut
+    local boxRight = width - NAME_INSET + cfg.nameX + spill - leftOut
+    local text = min(name:GetStringWidth() or 0, boxRight - boxLeft)
+    local textLeft = align == "left" and boxLeft or align == "right" and boxRight - text
+        or (boxLeft + boxRight - text) / 2
+    -- Measured from the centre of the click area: the client's spot, which the bar sits off by wfn.PlateShift.
+    local centre = width / 2 - wfn.PlateShift(view)
+    local half = max(abs(textLeft - centre), abs(textLeft + text - centre)) + 2
+    return 2 * half, top
 end
 
 -- Out of combat the box follows the drawn bar as it scales; in combat the plates are protected and keep
 -- their last size.
 local function FitClickbox(view, plate)
-    if not cfg.clickFollowsPlate or not cfg.clickMatchBar or view.clickOff or InCombatLockdown() then return end
-    local width, height = ClickSize(view)
-    if abs(plate:GetWidth() - width) > 0.5 or abs(plate:GetHeight() - height) > 0.5 then
-        plate:SetSize(width, height)
-    end
+    if not cfg.clickFollowsPlate or view.clickOff or InCombatLockdown() then return end
+    view.clickHidden = nil
+    local width, height, ext, top = ClickSize(view)
+    local resized = abs(plate:GetWidth() - width) > 0.5 or abs(plate:GetHeight() - height) > 0.5
+    if resized then plate:SetSize(width, height) end
+    -- Within the 0.5 px tolerance the frame keeps its height: the area is what it really is.
+    local before = plate.fuiExt
+    plate.fuiExt, plate.fuiTop, plate.fuiSetHeight = max(0, ext + plate:GetHeight() - height), top, plate:GetHeight()
+    return resized or before ~= plate.fuiExt
 end
 
 -- Optional outline of the click area (`clickShowZone`), for tuning its size. It is a plain child of the
@@ -836,8 +917,10 @@ local function SizePlate(view, plate)
     view.plateWidth0 = view.plateWidth0 or plate:GetWidth()
     view.plateHeight0 = view.plateHeight0 or plate:GetHeight()
     local width, height = view.plateWidth0, view.plateHeight0
-    if cfg.clickFollowsPlate then width, height = ClickSize(view) end
+    local ext, top = 0, 0
+    if cfg.clickFollowsPlate then width, height, ext, top = ClickSize(view) end
     plate:SetSize(width, height)
+    plate.fuiExt, plate.fuiTop, plate.fuiSetHeight = ext, top, plate:GetHeight()
     if not cfg.clickFollowsPlate then
         plate:SetClampRectInsets(0, 0, 0, 0)
         if view.plateClamped0 ~= nil then plate:SetClampedToScreen(view.plateClamped0) end
@@ -858,7 +941,8 @@ local function ApplyClickSize()
     wfn.clickExt = cfg.clickExtendDown
     if resizer then
         if cfg.clickFollowsPlate then
-            local width, height = ClickSize()
+            local width, height, _, top = ClickSize()
+            wfn.clickTop = top
             resizer:SetAttribute("plateWidth", width)
             resizer:SetAttribute("plateHeight", height)
         else
@@ -901,7 +985,7 @@ local function PlacePlate(view, plate)
     -- With the area below the bar the frame is taller: its bottom goes that far under the spot where the
     -- client would put a bar-only frame, whatever point the client anchors it by.
     local ext = wfn.PlateExt(plate)
-    local _, barBottom = NativeRect(plate, width, height - ext)
+    local _, barBottom = NativeRect(plate, width, height - ext - wfn.PlateTop(plate))
     local plateScale = plate:GetEffectiveScale()
     local screenScale = world:GetEffectiveScale() / plateScale
     local screenRight, screenTop = (world:GetRight() or 0) * screenScale, (world:GetTop() or 0) * screenScale
@@ -937,7 +1021,7 @@ local function HidePlate(plate)
         view.threatStatus, view.threatUntil = 0, nil
         view.guid, view.auraUnit, view.revision = nil, nil, nil
         view.identityName, view.identityGUID, view.kind, view.classification = nil, nil, nil, nil
-        view.drawScale, view.drawAlpha = nil, nil
+        view.drawScale, view.drawAlpha, view.clickHidden = nil, nil, nil
         view.stackOffset, view.stackY, view.stackRaise = nil, nil, nil
         view.value = nil
         ResetHealth(view)
@@ -995,6 +1079,34 @@ function allyClicks.Drop()
             if view.showWrapped then
                 plate:SetSize(allyClicks.OFF, allyClicks.OFF)
                 view.clickOff = true
+            end
+        end
+    end
+end
+
+-- Plates hidden by a filter (2026-12-02, after RefinedBlizzPlates): out of combat their frame shrinks to OFF, so
+-- an invisible plate cannot take a click; FitClickbox gives the size back once the plate is drawn again.
+-- `view.clickHidden`: "fixed" for filters that stay for the unit (totems, pets, friendly NPCs in dungeons),
+-- "temp" for those that can end in combat (full health, far from me).
+function allyClicks.Hide(view, plate, fixed)
+    if not cfg.clickFollowsPlate or view.clickOff or InCombatLockdown() then return end
+    view.clickHidden = fixed and "fixed" or "temp"
+    if plate:GetWidth() > allyClicks.OFF + 0.01 or plate:GetHeight() > allyClicks.OFF + 0.01 then
+        plate:SetSize(allyClicks.OFF, allyClicks.OFF)
+    end
+end
+
+-- Combat entry, before the lockdown: in combat the size cannot change, so a plate that may show again during the
+-- fight gets its area back now. Only a "fixed" plate with the secure OnShow restore stays small: when the client
+-- reuses its frame for another unit, the wrap gives the frame its size.
+function allyClicks.Unhide()
+    if not cfg.clickFollowsPlate or InCombatLockdown() then return end
+    for plate, view in pairs(known) do
+        if view.clickHidden then
+            if view.clickHidden == "fixed" then allyClicks.Wrap(view, plate) end
+            if view.clickHidden ~= "fixed" or not view.showWrapped then
+                view.clickHidden = nil
+                SizePlate(view, plate)
             end
         end
     end
@@ -1176,6 +1288,7 @@ end
 local function RememberRoster()
     for i = 1, GetNumRaidMembers() do LearnUnit("raid" .. i) end
     for i = 1, GetNumPartyMembers() do LearnUnit("party" .. i) end
+    wfn.RefreshGroupRoster()
 end
 
 local function RememberGuild()
@@ -1607,9 +1720,21 @@ function wfn.DebugElite()
     end
 end
 
-local function UpdateIdentity(view, plate, name, unit, guid)
-    if view.identityName ~= name or (guid and guid ~= view.identityGUID) then
-        view.identityName, view.identityGUID = name, guid
+-- One GUID belongs to one plate (2026-12-02). A plate that wrongly took a unit's GUID (the target's alpha seen a
+-- frame late, a guessed model hover) kept it until it hid, and combat text for that unit went to it.
+function wfn.ClaimGUID(owner, guid)
+    for _, view in pairs(visible) do
+        if view ~= owner and view.identityGUID == guid then view.identityGUID = nil end
+    end
+end
+
+-- `guessed`: the unit was matched to this plate by a guess (model hover by level, health and cursor), so the plate
+-- shows it but does not take its GUID.
+local function UpdateIdentity(view, plate, name, unit, guid, guessed)
+    local stamp = not guessed and guid or nil
+    if view.identityName ~= name or (stamp and stamp ~= view.identityGUID) then
+        if stamp then wfn.ClaimGUID(view, stamp) end
+        view.identityName, view.identityGUID = name, stamp
         view.titleRetry = nil
         view.kind, view.classification, view.playerClass = nil, nil, nil
         view.boxAt = nil
@@ -1632,6 +1757,7 @@ local function UpdateIdentity(view, plate, name, unit, guid)
         view.classification = UnitClassification(unit)
     elseif not view.kind then
         local id = NativePlateGUID(plate)
+        if id then wfn.ClaimGUID(view, id) end
         view.identityGUID = id
         -- shortcut: off-target totems use enUS/ruRU names when no unit token is available.
         if name:find("%f[%a]Totem%f[%A]") or name:find("Тотем ", 1, true) or name:find(" тотем", 1, true) then
@@ -1666,19 +1792,25 @@ local function EdgeFade(view)
     return 1 - t * t * (3 - 2 * t)
 end
 
--- Draw order: the plate under the cursor on top; the rest, the target included, lower plates over higher ones
+-- Draw order: the target on top, then the plate under the cursor; the rest lower plates over higher ones
 -- where they overlap (wfn.tabs below).
-local PRIORITY_STRATA = { hover = "LOW" }
+-- Since 2026-12-02 (the user's choice) the target is drawn over every other plate: a nearer plate's name no
+-- longer lies on its bar. It shares the LOW strata with the hovered plate and stands above it too (wfn.tabs).
+-- Only the drawing changes: the client still picks the plate under the cursor itself.
+local PRIORITY_STRATA = { target = "LOW", hover = "LOW" }
 
 local function UpdatePerspective(view, plate, target, engaged, blend, combatFade, hovered)
     local depth = view:GetEffectiveDepth()
     local t = depth and depth > 0 and min(1, max(0, (depth - cfg.nearDepth) / (cfg.farDepth - cfg.nearDepth))) or 0
     t = t * t * (3 - 2 * t)
     local base = 1 + (cfg.nonTargetScale - 1) * t
-    -- In the plate list the target and the hovered plate are not enlarged (they would cover the neighbours,
-    -- and the click areas cannot follow in combat); the halo marks them. `baseScale` feeds the list geometry.
+    -- The target and the hovered plate are enlarged in the plate list too (2026-12-02, the user's request): their
+    -- list slot is measured at that size (`listScale`, StackPlates), so the neighbours make room instead of being
+    -- covered. A hovered plate keeps its own spot (it depends only on the plates below it); the plates above move
+    -- away from the cursor, so the hover does not jump. `baseScale` is the distance scale alone (the list spot).
     view.baseScale = base
-    local scale = target and not view.inList and cfg.targetScale or base
+    view.listScale = (target and cfg.targetScale or base) * (hovered and cfg.hoverScale or 1)
+    local scale = target and cfg.targetScale or base
     local alpha = target and cfg.targetAlpha or (cfg.fadeDistance and 1 + (cfg.nonTargetAlpha - 1) * t or 1)
     if not target and not engaged then alpha = min(alpha, cfg.outOfCombatAlpha) end
     if combatFade and not target then alpha = alpha * combatFade end
@@ -1689,7 +1821,7 @@ local function UpdatePerspective(view, plate, target, engaged, blend, combatFade
     -- and slightly larger than its distance scale. Both ease in and out with the blend below.
     if hovered then
         alpha = cfg.hoverAlpha
-        if not view.inList then scale = scale * cfg.hoverScale end
+        scale = scale * cfg.hoverScale
     end
     if not target and view.drawScale then
         scale = view.drawScale + (scale - view.drawScale) * blend
@@ -1855,7 +1987,7 @@ function wfn.FindCombatTextAnchor(guid, name)
     return match or nil
 end
 
-local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDungeon, now, blend)
+local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDungeon, now, blend, guessed)
     SuppressNative(view)
     local name = view.nativeName:GetText()
     if not name or name == "" then view.infoActive = nil; view:Hide(); return end
@@ -1864,7 +1996,7 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     local value = native:GetValue()
     local r, g, b = native:GetStatusBarColor()
     local target = unit == "target"
-    UpdateIdentity(view, plate, name, unit, guid)
+    UpdateIdentity(view, plate, name, unit, guid, guessed)
     local threat = ReadThreat(view, unit, inCombat, now)
     local engaged = threat ~= nil or (unit and UnitAffectingCombat(unit)) or (view.nativeCast and view.nativeCast:IsShown())
     local idle = not engaged and value >= high
@@ -1912,6 +2044,9 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         MuteNativeDetails(view, true)
         view.infoActive, view.boxAt = nil, nil
         view:Hide()
+        -- A plate nobody sees takes no clicks either, as in RefinedBlizzPlates (out of combat only).
+        allyClicks.Hide(view, plate, (cfg.hideTotems and kind == "totem") or (cfg.hideMinions and kind == "minion")
+            or (cfg.hideFriendlyInDungeons and inDungeon and friendlyNPC))
         return
     end
 
@@ -1920,7 +2055,6 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     local hovered = not target and (unit == "mouseover" or not not view.nativeHover:IsShown())
     UpdatePerspective(view, plate, target, engaged, blend, combatFade, hovered)
     SnapChrome(view, friendly)
-    FitClickbox(view, plate)
     view.infoActive, view.infoUnit, view.infoFriendly, view.infoTarget = true, unit, friendly, target
     -- Friendly players can show the name alone, coloured by class when class colours are on.
     local nameOnly = (cfg.friendlyNameOnly and team or cfg.friendlyNPCNameOnly and friendlyNPC) and not preview
@@ -1935,6 +2069,14 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         and NameReaction(unit, r, g, b) or nil
     StyleName(view, friendly, castShown, nameClass, reaction, nameOnly)
     if view.fullName ~= name then SetName(view, name) end
+    -- The click area follows the bar and the name, so it is fitted once the name is placed. A resize moves the
+    -- frame: place it and the drawn plate again in this same scan, or the plate shows one scan off its spot.
+    if FitClickbox(view, plate) then
+        PlacePlate(view, plate)
+        SnapChrome(view, friendly)
+    end
+    -- Party and raid members' names glow (ForeverUI_NameplateGroup.lua); totems, pets and NPCs never do.
+    wfn.DrawGroupGlow(view, name, kind == "player" or blue or kind == "unknown")
     DrawSubtitle(view, Subtitle(view, unit, kind, now), headline, castShown)
     -- What hangs below the bar, for the plate list (StackPlates): the WoW Forever cast row with its text
     -- (and the name, when it goes under the cast), or the subtitle.
@@ -1991,6 +2133,13 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         wfn.StyleRim(view.chrome, target, team, hovered)
     end
     wfn.DrawBoxes(view, plate, unit, target, team, now)
+    -- A box came or went: centre the plate with its boxes and fit the click area in this same scan.
+    if view.boxReachChanged then
+        view.boxReachChanged = nil
+        FitClickbox(view, plate)
+        PlacePlate(view, plate)
+        SnapChrome(view, friendly)
+    end
     if dragon then PlaceDragon(view) end
     SetVisible(view.dragon, dragon)
     UpdateBorderGlow(view, threat)
@@ -2037,13 +2186,14 @@ local function StackPlates(blend)
         local nativeScale = native:GetEffectiveScale()
         local x, top = native:GetCenter(), native:GetTop()
         if clickbox then
-            local width, height = plate:GetWidth(), plate:GetHeight() - wfn.PlateExt(plate)
-            -- Out of combat the frame follows the drawn bar (FitClickbox), target and hover enlargement
-            -- included, and the client anchors it by its centre: measured at that size the spot would drop
-            -- as the plate grows, push it into the list, shrink it and let it out again (blinking,
-            -- 2026-11-30). So the spot is taken at the distance scale.
-            if cfg.clickMatchBar and not view.clickOff and not InCombatLockdown() and view.baseScale then
-                width, height = (view.chromeWidth or WIDTH) * view.baseScale, (view.chromeHeight or HEIGHT) * view.baseScale
+            local width, height = plate:GetWidth(), plate:GetHeight() - wfn.PlateExt(plate) - wfn.PlateTop(plate)
+            -- Out of combat the frame follows the plate's scale (FitClickbox), target and hover enlargement
+            -- included, and a client that anchors it by its centre would drop the spot as the plate grows
+            -- (blinking in and out of the list, 2026-11-30). So the spot is taken at the distance scale.
+            if not view.clickOff and not InCombatLockdown() and view.baseScale and view.drawScale
+                and view.drawScale > 0 then
+                local k = view.baseScale / view.drawScale
+                width, height = width * k, height * k
             end
             local left, bottom = NativeRect(plate, width, height)
             x, top = left and left + width / 2, bottom
@@ -2057,11 +2207,14 @@ local function StackPlates(blend)
             view.stackBase = (top + cfg.plateOffsetY) * nativeScale
             local depth = cfg.stackNearestFirst and view.GetEffectiveDepth and view:GetEffectiveDepth()
             view.stackDepth = depth and depth > 0 and depth or nil
-            -- Measured at the distance scale only: the target and hover enlargement is off in the list, so
-            -- measuring with it would flip a plate in and out of the list.
+            -- Measured at the list scale: the distance scale, for the target and the hovered plate their enlarged
+            -- size (enlarged whether in the list or not, so measuring with it cannot flip a plate in and out).
             local geom = scale
-            if view.drawScale and view.baseScale and view.drawScale > 0 then geom = scale / view.drawScale * view.baseScale end
-            view.stackWidth = (view.chromeWidth or WIDTH) * geom
+            local listScale = view.listScale or view.baseScale
+            if view.drawScale and listScale and view.drawScale > 0 then geom = scale / view.drawScale * listScale end
+            -- The bar with its side boxes, centred on the client's spot (wfn.PlateShift) like the plate itself.
+            local boxLeft, boxRight = wfn.BoxReach(view)
+            view.stackWidth = ((view.chromeWidth or WIDTH) + boxLeft + boxRight) * geom
             -- The plate list (2026-11-29, like stacked tabs): the bar plus the name standing on its top edge
             -- (the name box less its 2 px under the edge) and the aura rows over the name (view.auraAbove,
             -- target and mouseover only); below it the cast row or the subtitle (view.castBelow). Plates touch
@@ -2072,7 +2225,9 @@ local function StackPlates(blend)
             view.stackBelow = (view.castBelow or 0) * geom
             -- Click areas never overlap: the client itself picks among overlapping plates (wfn.tabs). In combat
             -- the frames keep their size, so their real height counts; out of combat they follow the bar.
-            local frame = clickbox and InCombatLockdown() and plate:GetHeight() * nativeScale
+            -- The area below the bar (wfn.PlateExt) is left out: the list stays compact with it.
+            local frame = clickbox and InCombatLockdown()
+                and (plate:GetHeight() - wfn.PlateExt(plate) - wfn.PlateTop(plate)) * nativeScale
                 or (view.chromeHeight or HEIGHT) * geom
             view.stackHeight = max(view.stackHeight, frame + 1)
         else
@@ -2157,6 +2312,17 @@ local learnTokens = { "target", "mouseover", "focus", "targettarget", "focustarg
 -- nearer than the next; otherwise no plate lights up. The target's own plate is never a candidate.
 -- On `wfn`, not a local: the main chunk is close to the 200-local limit of Lua 5.1.
 wfn.worldHoverList = {}
+
+-- After a target change the client may dim the old target's plate a scan late, so for a moment the old plate
+-- still looks like the target (alpha 1) and would take the new target's GUID (2026-12-02: damage on one mob of a
+-- same-named pack shown over another). Within TARGET_SETTLE seconds of the change a plate that already holds
+-- another unit's GUID is not taken as the target.
+wfn.TARGET_SETTLE = 0.3
+function wfn.TargetFits(view, guid, now)
+    local known = view.identityGUID
+    return not known or known == guid or now >= (wfn.targetSince or 0) + wfn.TARGET_SETTLE
+end
+
 function wfn.MatchWorldHover(name, guid, target)
     if not GetMouseFocus or GetMouseFocus() ~= world then return end
     local list, count = wfn.worldHoverList, 0
@@ -2169,7 +2335,12 @@ function wfn.MatchWorldHover(name, guid, target)
             local nativeGUID = NativePlateGUID(plate)
             if nativeGUID then
                 if nativeGUID == guid then return view end
-            else
+            elseif view.identityGUID == guid then
+                -- Known from an earlier target or plate highlight: not a guess (2026-12-02).
+                for i = 1, count do list[i] = nil end
+                return view
+            elseif not view.identityGUID then
+                -- A plate already known as another unit is not this one.
                 local fits = (not view.nativeRaid or not not icon == not not view.nativeRaid:IsShown())
                 local plateLevel = tonumber(view.nativeLevel:GetText())
                 if fits and plateLevel and level and level > 0 and plateLevel ~= level then fits = false end
@@ -2202,7 +2373,8 @@ function wfn.MatchWorldHover(name, guid, target)
         if best and (not nextGap or nextGap > bestGap * 1.5 + 10) then found = best end
     end
     for i = 1, count do list[i] = nil end
-    return found
+    -- Second value: matched by level, health and cursor, so the plate must not take the unit's GUID.
+    return found, found and true or nil
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -2274,7 +2446,10 @@ function wfn.tabs.Update()
         end
         if d > T.CAP then d = T.CAP end
         e.depth, e.view.tabDepth = d, d
-        T.SetViewLevel(e.view, T.VIEW_BASE + (T.CAP - d) * T.VIEW_STEP)
+        -- The target over all: one step above the highest level of the order (also over the hovered plate).
+        local level = e.view.priority == "target" and T.VIEW_BASE + (T.CAP + 1) * T.VIEW_STEP
+            or T.VIEW_BASE + (T.CAP - d) * T.VIEW_STEP
+        T.SetViewLevel(e.view, level)
     end
 end
 
@@ -2316,6 +2491,8 @@ local function ScanWorldFrame(_, delta)
     local targetName = targetGUID and UnitName("target")
     local hoverName = hoverGUID and UnitName("mouseover")
     local target, hover, targetCount, hoverCount, shown = nil, nil, 0, 0, 0
+    local scanTime = GetTime()
+    if targetGUID ~= wfn.lastTargetGUID then wfn.lastTargetGUID, wfn.targetSince = targetGUID, scanTime end
     for plate, view in pairs(visible) do
         if view.infoActive then shown = shown + 1 end
         local name = view.nativeName:GetText()
@@ -2323,7 +2500,8 @@ local function ScanWorldFrame(_, delta)
         local targetCandidate = targetName and name == targetName
         local hoverCandidate = hoverName and name == hoverName and view.nativeHover:IsShown()
         local nativeGUID = (targetCandidate or hoverCandidate) and NativePlateGUID(plate)
-        if targetCandidate and (nativeGUID == targetGUID or (not nativeGUID and plate:GetAlpha() == 1)) then
+        if targetCandidate and (nativeGUID == targetGUID
+            or (not nativeGUID and plate:GetAlpha() == 1 and wfn.TargetFits(view, targetGUID, scanTime))) then
             target, targetCount = view, targetCount + 1
         end
         if hoverCandidate and (not nativeGUID or nativeGUID == hoverGUID) then
@@ -2332,8 +2510,9 @@ local function ScanWorldFrame(_, delta)
     end
     if targetCount ~= 1 then target = nil end
     -- No highlighted plate: the cursor may be on the unit's model in the world.
+    wfn.hoverGuessed = nil
     if hoverCount == 0 and hoverName and hoverGUID ~= targetGUID then
-        hover = wfn.MatchWorldHover(hoverName, hoverGUID, target)
+        hover, wfn.hoverGuessed = wfn.MatchWorldHover(hoverName, hoverGUID, target)
         if hover then hoverCount = 1 end
     end
     if hoverCount ~= 1 then hover = nil end
@@ -2343,7 +2522,9 @@ local function ScanWorldFrame(_, delta)
         target = nil
     end
     -- For /wfn edge: the plate recognised as the target this scan and how many plates matched its name.
-    wfn.targetView, wfn.targetMatches = target, targetCount
+    -- targetScanGUID: the target this scan looked for, so the edge module (every frame) does not take the old
+    -- target's plate for the new one in the frames before the next scan (2026-12-02).
+    wfn.targetView, wfn.targetMatches, wfn.targetScanGUID = target, targetCount, targetGUID or false
 
     for _, token in ipairs(learnTokens) do LearnUnit(token) end
     local now, playerLevel, inCombat = GetTime(), UnitLevel("player"), UnitAffectingCombat("player")
@@ -2369,7 +2550,8 @@ local function ScanWorldFrame(_, delta)
             view.syncedAt = now
             view.nextSync = crowded and now + CROWD_INTERVAL * (0.75 + random() * 0.5) or nil
             local viewBlend = last and now - last > INTERVAL * 1.5 and 1 - exp(-12 * (now - last)) or blend
-            SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDungeon, now, viewBlend)
+            SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDungeon, now, viewBlend,
+                unit == "mouseover" and wfn.hoverGuessed)
         end
         if view.infoActive then styled = styled + 1 end
     end
@@ -2433,6 +2615,7 @@ driver:SetScript("OnEvent", function(self, event, unit, ...)
         if clickPending then ApplyClickSize() end
         allyClicks.Restore()
     elseif event == "PLAYER_REGEN_DISABLED" then
+        allyClicks.Unhide()
         allyClicks.Drop()
     elseif event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE" then
         wfn.ResetInterrupt()

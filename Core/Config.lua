@@ -69,6 +69,7 @@ local queueFrame = CreateFrame("Frame")
 
 function ui.RunOutOfCombat(token, fn)
     if not InCombatLockdown() then
+        queue[token] = nil   -- still waiting in a queue spread over frames: this run replaces it
         safecall(fn)
         return true
     end
@@ -79,18 +80,46 @@ function ui.RunOutOfCombat(token, fn)
     return false
 end
 
-function ui.HasCombatQueue() return #queueOrder > 0 end
+function ui.HasCombatQueue()
+    for _, token in ipairs(queueOrder) do
+        if queue[token] then return true end
+    end
+    return false
+end
 
-queueFrame:SetScript("OnEvent", function(self)
-    self:UnregisterEvent("PLAYER_REGEN_ENABLED")
-    local tokens = queueOrder
-    queueOrder = {}
-    for _, token in ipairs(tokens) do
+-- The queue runs in order. Out of combat everything left after ui.QUEUE_BUDGET ms of work in one frame waits
+-- for the next frames, so the end of a fight (raid relayout, click-cast, key layout...) is not one long
+-- frame. If combat starts again meanwhile, the rest waits for its end.
+ui.QUEUE_BUDGET = 8
+local flushing = false
+local function flush()
+    local clock = debugprofilestop
+    local started = clock and clock()
+    while queueOrder[1] do
+        if InCombatLockdown() then
+            flushing = false
+            queueFrame:SetScript("OnUpdate", nil)
+            queueFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+            return
+        end
+        local token = table.remove(queueOrder, 1)
         local fn = queue[token]
         queue[token] = nil
         if fn then safecall(fn) end
+        if started and queueOrder[1] and clock() - started >= ui.QUEUE_BUDGET then
+            flushing = true
+            queueFrame:SetScript("OnUpdate", flush)
+            return
+        end
     end
+    flushing = false
+    queueFrame:SetScript("OnUpdate", nil)
     ui.Fire("CombatQueueFlushed")
+end
+
+queueFrame:SetScript("OnEvent", function(self)
+    self:UnregisterEvent("PLAYER_REGEN_ENABLED")
+    if not flushing then flush() end
 end)
 
 ---------------------------------------------------------------------------------------------------

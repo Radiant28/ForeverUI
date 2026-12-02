@@ -228,6 +228,43 @@ end
 
 local fountainDir = 1
 
+-- ============================================================================
+-- Same-named units (2026-12-02). A 3.3.5 plate has no GUID unless it was the target or under the cursor, so the
+-- text falls back to the only visible plate with the unit's name. In a pack of same-named mobs that plate may be
+-- another mob (the one hit is behind the camera or out of plate range), so the name is not used while the combat
+-- log has shown another unit with that name in the last NAMESAKE_WINDOW seconds.
+-- ============================================================================
+local NAMESAKE_WINDOW, NAMESAKE_SWEEP = 20, 60
+local namesakes, nextSweep = {}, 0
+local strbyte = string.byte
+
+local function NoteUnit(guid, name, now)
+    -- Players have unique names; creatures, pets and vehicles (0xF...) do not.
+    if type(guid) ~= "string" or type(name) ~= "string" or strbyte(guid, 3) ~= 70 then return end
+    local seen = namesakes[name]
+    if not seen then seen = {}; namesakes[name] = seen end
+    seen[guid] = now
+end
+
+local function Sweep(now)
+    nextSweep = now + NAMESAKE_SWEEP
+    for name, seen in pairs(namesakes) do
+        for guid, at in pairs(seen) do
+            if now - at > NAMESAKE_WINDOW then seen[guid] = nil end
+        end
+        if next(seen) == nil then namesakes[name] = nil end
+    end
+end
+
+local function HasNamesake(guid, name, now)
+    local seen = name and namesakes[name]
+    if not seen then return false end
+    for other, at in pairs(seen) do
+        if other ~= guid and now - at <= NAMESAKE_WINDOW then return true end
+    end
+    return false
+end
+
 local function SpawnCombatText(textStr, iconTex, r, g, b, isCrit, destGUID, destName, isIncomingOnPlayer)
     if not db or not db.enabled then return end
 
@@ -237,7 +274,9 @@ local function SpawnCombatText(textStr, iconTex, r, g, b, isCrit, destGUID, dest
     if isIncomingOnPlayer then
         anchorFrame = playerAnchor
     else
-        local plate = db.anchorToNameplates and ui.wfn.FindCombatTextAnchor(destGUID, destName)
+        local now = CombatText.logTime or 0
+        local byName = not (destGUID and HasNamesake(destGUID, destName, now)) and destName or nil
+        local plate = db.anchorToNameplates and ui.wfn.FindCombatTextAnchor(destGUID, byName)
         if plate then
             anchorFrame = plate
             baseOffsetY = db.nameplateOffsetY or 18
@@ -399,6 +438,12 @@ local bit_band = bit.band
 
 function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID, sourceName, sourceFlags, destGUID, destName, destFlags, ...)
     if not db or not db.enabled then return end
+
+    local now = type(timestamp) == "number" and timestamp or 0
+    self.logTime = now
+    NoteUnit(sourceGUID, sourceName, now)
+    NoteUnit(destGUID, destName, now)
+    if now >= nextSweep then Sweep(now) end
 
     local playerGUID = UnitGUID("player")
     local petGUID = UnitGUID("pet")

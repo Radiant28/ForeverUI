@@ -16,7 +16,10 @@ function UnitName(unit)
     if unit == "player" then return me end
     if unit == "target" then return _G.targetName end
 end
-function UnitGUID(unit) if unit == "target" then return _G.targetGUID end end
+function UnitGUID(unit)
+    if unit == "target" then return _G.targetGUID end
+    if unit == "player" then return _G.playerGUID end
+end
 STANDARD_TEXT_FONT = "Fonts\\FRIZQT__.TTF"
 ICON_TAG_LIST = { star = 1, rt1 = 1, ["звезда"] = 1 }
 ICON_LIST = { "|TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:" }
@@ -39,6 +42,7 @@ local function region(kind, parent)
     function r:Hide() self.shown = false end
     function r:IsShown() return self.shown end
     function r:SetAlpha(a) self.alpha = a end
+    function r:GetAlpha() return self.alpha end
     function r:SetFont(f, size, flags) self.font = { f, size, flags } end
     function r:GetFont() return self.font and self.font[1], self.font and self.font[2] end
     function r:SetJustifyH() end function r:SetJustifyV() end
@@ -47,9 +51,16 @@ local function region(kind, parent)
     function r:GetText() return self.text end
     function r:SetTextColor(r_, g, b) self.textColor = { r_, g, b } end
     function r:GetTextColor() local c = self.textColor or { 1, 1, 1 }; return c[1], c[2], c[3] end
-    -- 6 px per byte is enough for the width logic; wrapped height comes from the bubble's line estimate.
-    function r:GetStringWidth() return #(self.text or "") * 6 end
-    function r:GetStringHeight() return self.font and self.font[2] or 12 end
+    -- 6 px per byte is enough for the width logic; explicit "\n" lines: widest line, font size per line.
+    function r:GetStringWidth()
+        local widest = 0
+        for line in ((self.text or "") .. "\n"):gmatch("(.-)\n") do widest = math.max(widest, #line * 6) end
+        return widest
+    end
+    function r:GetStringHeight()
+        local _, breaks = (self.text or ""):gsub("\n", "")
+        return (breaks + 1) * (self.font and self.font[2] or 12)
+    end
     return r
 end
 
@@ -85,6 +96,8 @@ local function frame(kind, parent, name)
         return s
     end
     function f:GetAlpha() return self.alpha end
+    function f:GetCenter() return self.cx, self.cy end
+    function f:GetBottom() return self.by end
     function f:IsVisible()
         local p = self
         while p do
@@ -193,11 +206,15 @@ assert(c.frame[1].width == 18 and c.frame[1].coords[2] == look.u and c.frame[9].
 assert(c.frame[5].coords[1] == look.u and c.frame[5].coords[3] == look.v, "centre slice stretches")
 assert(c.crystal.color[1] == 1 and c.crystal.color[2] == 0.84 and c.bezel.color[2] == 1, "gem tinted, bezel not")
 assert(math.abs(c.glow[1].color[4] - 0.22) < 1e-6, "faint channel glow")
-assert(b.width == #"Привет" * 6 + 1 + 2 * (look.inset + 5) and b.height == 15 + 2 * (look.inset + 3),
+assert(b.width == #"Привет" * 6 + 2 * (look.inset + 5) and b.height == 15 + 2 * (look.inset + 3),
     "padded inside the border: " .. b.width .. "x" .. b.height)
 assert(b.strata == "LOW" and b.level == alice.level + 20, "regular layer above the plates")
 assert(b.alpha == 0 and b.points[1][5] < look.tail + 2, "starts invisible and lower")
-tick(0.25)
+tick(0.05)
+assert(b.scale < 0.85 and b.alpha > 0 and b.alpha < 1, "pop starts small and fades in: " .. b.scale)
+local peak = 0
+for _ = 1, 6 do tick(0.05); peak = math.max(peak, b.scale) end
+assert(peak > 1.01 and peak < 1.08, "small overshoot: " .. peak)
 assert(b.alpha == 1 and b.scale == 1 and b.rise == 0 and b.points[1][5] == look.tail + 2, "intro finished")
 assert(c.frame[5].color[4] == 0.92 and c.tail.color[4] == 0.92, "nearly opaque background")
 alice.scale = 0.8
@@ -211,8 +228,20 @@ assert(b.scale == 1, "scale back with the plate")
 fire("CHAT_MSG_SAY", "!", "Алиса", "0x0000000000000001")
 assert(bubbleOf("0x0000000000000001") == b and b.width == 2 * 18 + 14 and b.height == 37, "minimum box: "
     .. b.width .. "x" .. b.height)
+-- Word wrap by the bubble itself: 40 words of 60 px fit 3 per 220 px line → 14 lines (the old estimate
+-- natural / 220 gave 12, and the last lines sat on the bottom border).
 fire("CHAT_MSG_SAY", string.rep("слово ", 40), "Алиса", "0x0000000000000001")
-assert(b.width == 220 + 2 * (look.inset + 5) and b.height > 12 * 3, "long text wraps")
+local _, breaks = b.text.text:gsub("\n", "")
+assert(b.lines == 14 and breaks == 13, "wrapped by words: " .. tostring(b.lines))
+assert(b.width == 3 * 60 + 2 * 6 + 2 * (look.inset + 5), "box as wide as the widest line: " .. b.width)
+assert(b.height == math.ceil(14 * 12 * 1.2) + 2 * (look.inset + 3), "box holds every line: " .. b.height)
+assert(b.text.width >= 3 * 220, "font string never wraps by itself")
+-- A link keeps its spaces; a word wider than the bubble is cut by letters.
+local link = "|cff1eff00|Hitem:1:0|h[Очень большой меч]|h|r"
+local lines = CB.Wrap(b.text, "Продам " .. link .. " дёшево", 220)
+assert(#lines == 3 and lines[2] == link, "link kept whole on its own line (wider than the bubble in this mock)")
+local cut = CB.Wrap(b.text, string.rep("а", 30), 220)
+assert(#cut == 2 and #cut[1] == 36 and #cut[2] == 24, "long word cut by letters")
 
 -- 4. Auras: above the aura row, also when they appear after the intro.
 tick(0.3)
@@ -250,8 +279,12 @@ assert(CB.Duration("Привет") == 3.5, "short message keeps the minimum")
 assert(math.abs(CB.Duration(string.rep("а", 150)) - (1.5 + 10)) < 1e-6, "150 letters at 15/s")
 assert(CB.Duration(string.rep("а", 600)) == 14, "capped")
 fire("CHAT_MSG_SAY", "Пока", "Алиса", "0x0000000000000001")
-tick(3.2)
-assert(b.alpha > 0 and b.alpha < 1, "fading out near the end")
+tick(0.1)
+assert(b.scale > 1 and b.alpha == 1, "replacement bumps without a new fade-in: " .. b.scale)
+tick(0.2)
+assert(b.scale == 1, "bump settles")
+tick(2.9)
+assert(b.alpha > 0 and b.alpha < 1 and b.scale < 1 and b.rise < 0, "fades, shrinks and floats up near the end")
 tick(0.5)
 assert(not bubbleOf("0x0000000000000001") and not b.shown, "expired and released")
 
@@ -327,11 +360,11 @@ assert(alive == 6, "cap applied: " .. alive)
 assert(bubbleOf("0x000000000000016") and bubbleOf("0x000000000000011"), "newest kept, oldest of the batch kept")
 assert(not bubbleOf("0x0000000000000001"), "the oldest bubble left first")
 
--- 13. Client bubbles: bronze chrome, gem from the client's text colour, duplicates muted.
+-- 13. Client bubbles (a speaker without a plate): bronze chrome, gem from the client's text colour, duplicates muted.
 local native = frame("Frame", WorldFrame)
 local bg = native:CreateTexture(); bg:SetTexture("Interface\\Tooltips\\ChatBubble-Background")
 local text = native:CreateFontString(); text:SetText("Я тут"); text:SetTextColor(1, 0.25, 0.25)
-fire("CHAT_MSG_SAY", "Я тут", me, "0x0000000000000099")
+fire("CHAT_MSG_SAY", "Я тут", "Вася", "0x0000000000000009")
 tick(0.15)
 local n = CB.Natives()[native]
 assert(n and n.skinned and bg.texture == nil and n.chrome.shown, "client bubble in bronze")
@@ -341,9 +374,141 @@ text:SetText("Сообщение 6")
 tick(0.15)
 assert(native.alpha == 0 and n.muted, "duplicate muted")
 text:SetText("Другое")
-fire("CHAT_MSG_SAY", "Другое", me, "0x0000000000000099")
+fire("CHAT_MSG_SAY", "Другое", "Вася", "0x0000000000000009")
 tick(0.15)
 assert(native.alpha == 1 and not n.muted, "unmuted for a new message")
+
+-- 13b. Own character (no plate): the same ForeverUI bubble, hung on the client's bubble of the message, which is
+-- muted. A linked item keeps its quality colour even when the client's bubble shows it plain.
+local mine = "0x0000000000000099"
+local selfNative = frame("Frame", WorldFrame)
+selfNative.level = 3
+local selfBg = selfNative:CreateTexture(); selfBg:SetTexture("Interface\\Tooltips\\ChatBubble-Background")
+local selfText = selfNative:CreateFontString(); selfText:SetTextColor(1, 1, 1)
+local sword = "|cff1eff00|Hitem:2:0|h[Меч]|h|r"
+selfText:SetText("Ксандр продаёт [Меч]")
+fire("CHAT_MSG_SAY", "Ксандр продаёт " .. sword, me, mine)
+local s = bubbleOf(mine)
+local sn = CB.Natives()[selfNative]
+assert(s and s.self and s.native == selfNative and s.parent == WorldFrame, "own bubble on the client's bubble")
+assert(s.text.text:find("|cff1eff00[Меч]|r", 1, true) and not s.text.text:find("|H", 1, true),
+    "linked item keeps its colour, without the hyperlink wrapper: " .. tostring(s.text.text))
+assert(selfNative.alpha == 0 and sn.muted and sn.claim == "Ксандр продаёт [Меч]", "client's bubble muted")
+assert(s.chrome.frame[1].texture:find("Bubble%-Frame2$") and s.chrome.crystal.color[2] == 0.84
+    and s.text.textColor[1] == 0.97 and s.text.font[2] == 12, "same look and say style as other speakers")
+assert(not s.mention and math.abs(s.chrome.glow[1].color[4] - 0.22) < 1e-6, "your own name is not a mention")
+assert(s.points[1][1] == "BOTTOM" and s.points[1][2] == selfNative and s.points[1][3] == "BOTTOM"
+    and s.points[1][5] == -8, "box bottom on the client's bubble, starts lower")
+assert(s.strata == "MEDIUM" and s.level == 23 and s.alpha == 0, "top layer, starts invisible")
+assert(CB.Log()[1].self and CB.Log()[1].path == "client" and CB.Log()[1].bubble, "logged as own, client bubble")
+tick(0.05)
+assert(s.shown and s.scale < 0.85 and s.alpha > 0 and s.alpha < 1, "same pop as other speakers: " .. s.scale)
+local selfPeak = 0
+for _ = 1, 6 do tick(0.05); selfPeak = math.max(selfPeak, s.scale) end
+assert(selfPeak > 1.01 and selfPeak < 1.08 and s.alpha == 1 and s.scale == 1 and s.points[1][5] == 0, "intro done")
+assert(CB.BubbleFor(mine) == s, "BubbleFor gives the own bubble")
+tick(0.3)
+assert(selfNative.alpha == 0 and sn.muted, "client's bubble stays muted while ours shows")
+assert(selfText.alpha == 0 and sn.skinned and not sn.chrome.shown and selfBg.texture == nil,
+    "muted as regions too: text hidden, bronze chrome hidden, client art gone")
+-- The client puts its bubble's alpha back (the 2026-12-02 report: the message showed twice): quiet again next frame.
+selfNative.alpha, selfText.alpha = 1, 1
+tick(0.05)
+assert(selfNative.alpha == 0 and selfText.alpha == 0 and sn.resets == 1, "alpha held at 0, counted")
+
+-- The client draws the bubble of the next message a frame later (here: reuses the frame): pending, then a bump.
+fire("CHAT_MSG_YELL", "Сюда!", me, mine)
+assert(CB.Pending() and CB.Pending().text == "Сюда!" and s.raw ~= "Сюда!", "waits for the client's bubble")
+assert(CB.Log()[1].path == "waiting", "logged as waiting")
+selfText:SetText("Сюда!")
+tick(0.05)
+assert(not CB.Pending() and s.raw == "Сюда!" and s.kind == "yell" and s.text.font[2] == 14, "took the new text")
+assert(s.bumpAt and s.flashAt and selfNative.alpha == 0 and sn.claim == "Сюда!", "bump, yell flash, still muted")
+assert(CB.Log()[1].path == "client", "log updated")
+-- Raid icons: {звезда} here, a texture in the client's bubble.
+selfText:SetText("Бей |TInterface\\TargetingFrame\\UI-RaidTargetingIcon_1:0|t!")
+fire("CHAT_MSG_SAY", "Бей {звезда}!", me, mine)
+assert(s.raw == "Бей {звезда}!" and not CB.Pending(), "matched despite the icon")
+
+-- The client hides its bubble before our reading time: ours leaves from a pin at the last spot.
+selfNative.cx, selfNative.cy, selfNative.by, selfNative.scale = 512, 400, 380, 2
+WorldFrame.scale = 0.5
+tick(1)
+selfNative:Hide()
+tick(0.05)
+assert(s.native == nil and s.host == s.pin and s.pin.shown, "pinned after the client's bubble left")
+local pinPoint = s.pin.points[1]
+assert(pinPoint[1] == "CENTER" and pinPoint[2] == WorldFrame and pinPoint[4] == 1024 and pinPoint[5] == 760,
+    "pin where the client's bubble was (in WorldFrame units)")
+assert(s.points[1][2] == s.pin and s.points[1][3] == "CENTER", "hangs on the pin")
+assert(s.expire - now <= 0.45 + 1e-6 and CB.PathOf(s):find("pinned after 1.", 1, true), "leaves with the outro")
+WorldFrame.scale, selfNative.scale = 1, 1
+tick(0.5)
+assert(not bubbleOf(mine) and not s.shown and not s.pin.shown, "released")
+assert(sn.claim == nil, "claim dropped with the client's bubble")
+
+-- The client keeps its bubble longer than our reading time: it stays muted, and wakes up for another message.
+selfNative:Show()
+selfText:SetText("Долго")
+fire("CHAT_MSG_SAY", "Долго", me, mine)
+s = bubbleOf(mine)
+assert(s and s.native == selfNative and selfNative.alpha == 0, "attached again")
+tick(4)
+assert(not bubbleOf(mine) and selfNative.alpha == 0 and sn.claim == "Долго", "ours left, the client's stays muted")
+selfText:SetText("Чужое")
+fire("CHAT_MSG_SAY", "Чужое", "Вася", "0x0000000000000009")
+tick(0.15)
+assert(selfNative.alpha == 1 and not sn.muted and not sn.claim, "client's bubble back for another speaker")
+
+-- Links: however the client writes the item in its bubble (plain, without brackets, codes escaped, cut short),
+-- the own bubble finds it and shows the item in its quality colour.
+local axe = "|cffa335ee|Hitem:3:0|h[Топор Тьмы]|h|r"
+for _, clientText in ipairs({ "Беру [Топор Тьмы] себе", "Беру Топор Тьмы себе", "Беру " .. axe .. " себе",
+    "Беру " .. axe:gsub("|", "||") .. " себе", "Беру [Топор Тьмы] се" }) do
+    selfText:SetText(clientText)
+    fire("CHAT_MSG_SAY", "Беру " .. axe .. " себе", me, mine)
+    local own = bubbleOf(mine)
+    assert(own and own.native == selfNative and not CB.Pending()
+        and own.text.text:find("|cffa335ee[Топор Тьмы]|r", 1, true), "matched: " .. clientText:gsub("|", "!"))
+end
+assert(CB.MatchKey("Бей {звезда}!") == CB.MatchKey("Бей |TInterface\\Icon:0|t !"), "icons and spacing ignored")
+-- Too short to be a cut: not the same message.
+selfText:SetText("Да")
+fire("CHAT_MSG_SAY", "Дальше", me, mine)
+assert(CB.Pending(), "a short prefix is not a match")
+tick(1.1)
+
+-- No client bubble for this chat (guild): nothing drawn, logged with what the client's bubbles said.
+fire("CHAT_MSG_GUILD", "Гильдии привет " .. sword, me, mine)
+tick(1.1)
+assert(not CB.Pending() and CB.Log()[1].path == "none", "no client bubble, no own bubble")
+local seenDa = false
+for _, seen in ipairs(CB.Log()[1].seen) do if seen == "Да" then seenDa = true end end
+assert(CB.Log()[1].want:find("||Hitem", 1, true) and seenDa, "log keeps both texts")
+tick(4)
+assert(not bubbleOf(mine), "own bubble gone")
+
+-- By GUID when known: a namesake from another realm is not you.
+_G.playerGUID = mine
+assert(CB.IsSelf(me, mine) and not CB.IsSelf(me, "0x00000000000000AA") and CB.IsSelf(me, nil), "self by GUID")
+_G.playerGUID = nil
+
+-- Off: the own bubble is released and the client's bubble comes back as it was.
+selfText:SetText("Выключение")
+fire("CHAT_MSG_SAY", "Выключение", me, mine)
+assert(bubbleOf(mine) and selfNative.alpha == 0, "own bubble before switching off")
+settings.bubblesEnabled = false
+CB.Apply()
+assert(not bubbleOf(mine) and not CB.Pending() and selfNative.alpha == 1 and not sn.claim
+    and selfBg.texture == "Interface\\Tooltips\\ChatBubble-Background", "client's own bubble back when off")
+fire("CHAT_MSG_SAY", "Выключение", me, mine)
+tick(0.15)
+assert(not bubbleOf(mine) and selfNative.alpha == 1, "nothing of ours while off")
+settings.bubblesEnabled = true
+CB.Apply()
+selfText:SetText("Снова")
+fire("CHAT_MSG_SAY", "Снова", me, mine)
+assert(bubbleOf(mine) and selfNative.alpha == 0, "own bubble again when on")
 
 -- 14. Off (checkbox on the Skins page): everything released, client look restored, nothing drawn.
 settings.bubblesEnabled = false
@@ -357,11 +522,17 @@ settings.bubblesEnabled = true
 CB.Apply()
 assert(n.skinned and n.chrome.shown, "client bubble in bronze again")
 
--- 15. Plates off: no own bubbles.
+-- 15. Plates off: no own bubbles (also not for your own character).
 ui.wfn.active = nil
 fire("CHAT_MSG_SAY", "Нет плашек", "Алиса", "0x0000000000000001")
 assert(not bubbleOf("0x0000000000000001") and CB.Log()[1].plates == false, "needs the ForeverUI plates")
+selfText:SetText("Нет плашек у меня")
+fire("CHAT_MSG_SAY", "Нет плашек у меня", me, mine)
+assert(not CB.Pending() and not bubbleOf(mine) and CB.Log()[1].path == "noplates", "own: needs plates")
 ui.wfn.active = true
+selfText:SetText("Снова")
+fire("CHAT_MSG_SAY", "Снова", me, mine)
+assert(bubbleOf(mine) and bubbleOf(mine).native == selfNative, "own bubble with the plates back")
 
 -- 16. Preview and /fuibubble.
 _G.targetName, _G.targetGUID = "Алиса", "0x0000000000000001"
@@ -371,6 +542,12 @@ _G.targetName, _G.targetGUID = nil, nil
 SlashCmdList.FOREVERUIBUBBLE("")
 local report = table.concat(printed, "\n")
 assert(report:find("native shown=true", 1, true) and report:find("event SAY", 1, true), "/fuibubble report")
+assert(report:find("path=client bubble", 1, true) and report:find("self=client", 1, true)
+    and report:find("self=true", 1, true) and report:find("path=plate", 1, true), "/fuibubble shows the own path")
+assert(report:find("own text: Гильдии привет ||cff1eff00", 1, true) and report:find("client bubble: Да", 1, true),
+    "/fuibubble shows the unmatched texts")
+assert(report:find("resets=", 1, true) and report:find("textAlpha=0", 1, true) and report:find("texts=1", 1, true),
+    "/fuibubble shows how the client's bubble is muted")
 
 -- 17. Driver sleeps when nothing is left.
 tick(40)

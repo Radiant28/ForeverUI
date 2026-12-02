@@ -26,6 +26,8 @@ local function setBadge(texture, key)
     texture:SetTexture(badgeArt)
     texture:SetTexCoord(cell[1] / 256, cell[2] / 256, cell[3] / 64, cell[4] / 64)
 end
+-- Share of the level badge's height by which its circle sits above the cell centre (rows 3-35 of 1-41).
+local LEVEL_RISE = 1.5 / 40
 -- Fits a badge into a box of `size` keeping its own proportions.
 local function badgeSize(key, size)
     local cell = badgeCells[key]
@@ -645,7 +647,21 @@ local function apply(frame, style, originX, originY, scale, flip)
         if rt then rt.placeBadge = placeBadge end
         placeBadge()
         level:SetParent(portraitLayer)
-        center(level, badge)
+        -- The circle sits 1.5 px (of the 40 px cell) above the cell's centre, so the digits go there.
+        -- The stock code re-anchors the level text on level updates (PlayerFrame_UpdateLevelTextAnchor,
+        -- TargetFrame_UpdateLevelTextAnchor): any SetPoint from outside is undone at once.
+        local pinning = false
+        local function pinLevel()
+            pinning = true
+            level:ClearAllPoints()
+            level:SetPoint("CENTER", badge, "CENTER", 0, badge:GetHeight() * LEVEL_RISE)
+            pinning = false
+        end
+        if level.SetJustifyH then level:SetJustifyH("CENTER") end
+        pinLevel()
+        hooksecurefunc(level, "SetPoint", function()
+            if not pinning then pinLevel() end
+        end)
         level:SetDrawLayer("OVERLAY")
         if frame.highLevelTexture then
             local skull = frame.highLevelTexture

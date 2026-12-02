@@ -48,6 +48,13 @@ local focus = {
         { "dps", { hover = true }, L("Под курсором", "Under the cursor") } } },
     drink = { mask = { drink = true }, frames = {
         { "healer", { drink = true }, L("Пьёт (42% маны)", "Drinking (42% mana)") } } },
+    leader = { mask = { leader = true }, frames = {
+        { "tank", nil, L("Лидер группы или рейда", "Party or raid leader") },
+        { "healer", nil, L("Помощник рейда", "Raid assistant") } } },
+    ready = { mask = { ready = true }, frames = {
+        { "healer", { ready = "waiting" }, L("Ждём ответа", "Waiting for the answer") },
+        { "tank", { ready = "ready" }, L("Готов", "Ready") },
+        { "dps", { ready = "notready" }, L("Не готов (или не ответил)", "Not ready (or no answer)") } } },
     buffs = { mask = { buffs = true }, frames = { { "healer", nil, L("Отслеживаемые баффы", "Tracked buffs") } } },
     tracked = { mask = { buffs = true }, frames = { { "healer", nil, L("Первые баффы из списка", "The first listed buffs") } } },
     debuffs = { mask = { debuffs = true }, frames = { { "healer", nil, L("Проклятие (вы его рассеиваете), яд и "
@@ -63,7 +70,7 @@ local focus = {
 -- Which part a setting belongs to, by key prefix.
 local keyParts = {
     { "rfHealth", "health" }, { "rfPower", "power" }, { "rfBackground", "frame" },
-    { "rfHover", "hover" }, { "rfDrink", "drink" },
+    { "rfHover", "hover" }, { "rfDrink", "drink" }, { "rfLeader", "leader" }, { "rfReady", "ready" },
     { "rfBuff", "buffs" }, { "rfAuraTimer", "buffs" }, { "rfDispelScale", "debuffs" }, { "rfDebuff", "debuffs" },
     { "rfIndicator", "indicators" },
 }
@@ -805,6 +812,36 @@ ui.RegisterOptions("raidframes", {
             { "range", "rfDrinkY", L("Смещение Y", "Offset Y"), min = -40, max = 40, step = 1, default = 2, depends = "rfDrink" },
             { "range", "rfDrinkScale", L("Масштаб", "Scale"), min = 0.5, max = 2.5, step = 0.05, default = 1,
                 depends = "rfDrink" },
+        } },
+        { id = "leader", title = L("Лидер", "Leader"), group = G_TEXT,
+            description = L("Корона у лидера группы или рейда, флажок у помощников рейда. Если клиент рисует свой "
+                .. "значок лидера, второй не появляется: настройки двигают и прячут значок клиента.", "A crown on the "
+                .. "party or raid leader, a flag on raid assistants. If the client draws its own leader icon, no second "
+                .. "one appears: the settings move and hide the client's icon."), options = {
+            { "toggle", "rfLeader", L("Значок лидера", "Leader icon"), default = true },
+            { "toggle", "rfLeaderAssist", L("Помощники рейда", "Raid assistants"), default = true, depends = "rfLeader" },
+            { "range", "rfLeaderSize", L("Размер", "Size"), min = 6, max = 32, step = 1, default = 12, depends = "rfLeader" },
+            { "select", "rfLeaderAnchor", L("Позиция", "Position"), values = anchors, default = "TOPLEFT",
+                depends = "rfLeader" },
+            { "range", "rfLeaderX", L("Смещение X", "Offset X"), min = -40, max = 40, step = 1, default = -2,
+                depends = "rfLeader" },
+            { "range", "rfLeaderY", L("Смещение Y", "Offset Y"), min = -40, max = 40, step = 1, default = 5,
+                depends = "rfLeader" },
+        } },
+        { id = "ready", title = L("Проверка готовности", "Ready check"), group = G_TEXT,
+            description = L("Ответ на проверку готовности: ждём, готов, не готов. После конца проверки значки держатся "
+                .. "несколько секунд и гаснут. Если клиент рисует свой значок, второй не появляется: настройки двигают "
+                .. "(вне боя) и прячут значок клиента.", "The answer to a ready check: waiting, ready, not ready. After "
+                .. "the check the icons stay a few seconds and fade. If the client draws its own icon, no second one "
+                .. "appears: the settings move (out of combat) and hide the client's icon."), options = {
+            { "toggle", "rfReady", L("Значок проверки готовности", "Ready check icon"), default = true },
+            { "range", "rfReadySize", L("Размер", "Size"), min = 8, max = 40, step = 1, default = 16, depends = "rfReady" },
+            { "select", "rfReadyAnchor", L("Позиция", "Position"), values = anchors, default = "CENTER",
+                depends = "rfReady" },
+            { "range", "rfReadyX", L("Смещение X", "Offset X"), min = -40, max = 40, step = 1, default = 0,
+                depends = "rfReady" },
+            { "range", "rfReadyY", L("Смещение Y", "Offset Y"), min = -40, max = 40, step = 1, default = 0,
+                depends = "rfReady" },
         } },
         { id = "buffs", title = L("Баффы", "Buffs"), group = G_AURA, options = {
             { "toggle", "rfBuffs", L("Показывать баффы", "Show buffs"), default = true },

@@ -32,12 +32,33 @@ local function updateTimer(bar)
     end
 end
 
+-- Bright tail that trails the spark back over the filled part. It is cut at the bar's start, keeping its brightest
+-- end at the fill edge, and follows the spark: the client hides the spark when the cast ends or fails.
+local function updateGlow(bar, state, progress)
+    local glow = state.glow
+    local length = settings.castGlowLength or 60
+    local edge = bar:GetWidth() * progress
+    local reach = math.min(length, edge)
+    if length <= 0 or reach < 1 or not (bar.casting or bar.channeling) or (state.spark and not state.spark:IsShown()) then
+        glow:Hide()
+        return
+    end
+    glow:ClearAllPoints()
+    glow:SetPoint("TOPRIGHT", bar, "TOPLEFT", edge, 0)
+    glow:SetPoint("BOTTOMRIGHT", bar, "BOTTOMLEFT", edge, 0)
+    glow:SetWidth(reach)
+    glow:SetTexCoord(1 - reach / length, 1, 0, 1)
+    glow:Show()
+end
+
 local function updateFillCoords(bar)
     local state = bars[bar]
     if not state.restore then return end
     local minimum, maximum = bar:GetMinMaxValues()
     local progress = maximum > minimum and (bar:GetValue() - minimum) / (maximum - minimum) or 0
-    bar:GetStatusBarTexture():SetTexCoord(0, math.max(0, math.min(1, progress)), 0, 1)
+    progress = math.max(0, math.min(1, progress))
+    bar:GetStatusBarTexture():SetTexCoord(0, progress, 0, 1)
+    updateGlow(bar, state, progress)
 end
 
 local function rememberNativeColor(bar, state)
@@ -55,6 +76,7 @@ local function updateColor(bar)
     rememberNativeColor(bar, state)
     if state.fillPath ~= fill then
         bar:SetStatusBarTexture(fill)
+        bar:GetStatusBarTexture():SetDrawLayer("ARTWORK", 0)
         state.fillPath = fill
     end
     updateFillCoords(bar)
@@ -67,6 +89,9 @@ local function updateColor(bar)
             bar:SetStatusBarColor(tint("castFillColor", { 1, 1, 1 }))
         end
         state.appliedColor = { bar:GetStatusBarColor() }
+        -- The spark's warm gold, shaded by the bar's tint so a grey uninterruptible cast gets a grey tail.
+        local r, g, b = bar:GetStatusBarColor()
+        state.glow:SetVertexColor(r, g * 0.93, b * 0.6, (settings.castGlowAlpha or 70) / 100)
     end
 end
 
@@ -85,10 +110,12 @@ local function rememberArt(texture)
     local file = texture:GetTexture()
     local coords = { texture:GetTexCoord() }
     local width, height = texture:GetWidth(), texture:GetHeight()
+    local layer = { texture:GetDrawLayer() }
     return function()
         texture:SetTexture(file)
         texture:SetTexCoord(unpack(coords))
         texture:SetSize(width, height)
+        if layer[1] then texture:SetDrawLayer(unpack(layer)) end
     end
 end
 
@@ -143,6 +170,7 @@ local function enableAlternative(bar, state)
             if iconShown then icon:Show() else icon:Hide() end
         end
         for _, region in ipairs(state.regions) do region:Hide() end
+        state.glow:Hide()
     end
 
     if state.border then state.border:SetAlpha(0) end
@@ -204,6 +232,8 @@ local function layout(bar, state)
         state.spark:SetTexture(midArt .. "uicastingbar-Edge")
         state.spark:SetTexCoord(0, 1, 0, 1)
         state.spark:SetSize(settings.castSparkWidth or 14, bar:GetHeight() + 5)
+        -- Above the fill (ARTWORK 0), the tail and the border: the client may keep its spark on a lower layer.
+        state.spark:SetDrawLayer("OVERLAY", 0)
     end
     if state.flash then
         state.flash:SetTexture(midArt .. "uicastingbarborder-atlas")
@@ -249,14 +279,23 @@ local function skin(bar)
     state.midTrack:SetTexture(midArt .. "uicastingbar-backgrounds")
     state.midTrack:SetTexCoord(0, 420 / 512, 59 / 128, 83 / 128)
     state.midTrack:SetAllPoints(bar)
-    state.progressBorder = bar:CreateTexture(nil, "ARTWORK")
+    state.progressBorder = bar:CreateTexture(nil, "ARTWORK", nil, 2)
     state.progressBorder:SetTexture(midArt .. "uicastingbarborder-atlas")
     state.progressBorder:SetTexCoord(0, 428 / 512, 0, 0.0625)
     state.progressBorder:SetAllPoints(bar)
+    -- Over the fill, under the bar's border; its right edge sits on the fill edge (under the spark).
+    state.glow = bar:CreateTexture(nil, "ARTWORK", nil, 1)
+    state.glowLoaded = state.glow:SetTexture(midArt .. "uicastingbar-Glow") and true or false
+    state.glow:SetBlendMode("ADD")
+    state.glow:Hide()
     state.timer = bar:CreateFontString(nil, "OVERLAY", nil, 2)
     state.regions = { state.header, state.midTrack, state.progressBorder, state.timer }
     for _, region in ipairs(state.regions) do region:Hide() end
 
+    if state.spark then
+        hooksecurefunc(state.spark, "Hide", function() state.glow:Hide() end)
+        hooksecurefunc(state.spark, "Show", function() updateFillCoords(bar) end)
+    end
     bar:HookScript("OnValueChanged", updateFillCoords)
     bar:HookScript("OnUpdate", updateTimer)
     bar:HookScript("OnShow", function(self)
@@ -311,4 +350,29 @@ events:SetScript("OnEvent", function(self, event, addon)
     end
 end)
 
-ui.CastBar = { stock = stock, Apply = function() if settings then apply() end end }
+-- /fuicast: spark and tail of the player's cast bar (layers, visibility, whether the tail texture loaded).
+local function describe(region)
+    if not region then return "none" end
+    local layer, sub = region:GetDrawLayer()
+    return (region:IsShown() and "shown" or "hidden") .. " " .. tostring(layer) .. " " .. tostring(sub)
+end
+
+local function report()
+    local bar = CastingBarFrame
+    local state = bars[bar]
+    if not state then
+        ui.Print("cast bar: not skinned")
+        return
+    end
+    ui.Print(("cast bar: skin %s, casting %s, channeling %s"):format(tostring(state.restore ~= nil),
+        tostring(bar.casting), tostring(bar.channeling)))
+    ui.Print("spark: " .. describe(state.spark) .. ", texture " .. tostring(state.spark and state.spark:GetTexture()))
+    ui.Print("fill: " .. describe(bar:GetStatusBarTexture()))
+    ui.Print(("tail: %s, texture loaded %s, length %s, alpha %s"):format(describe(state.glow),
+        tostring(state.glowLoaded), tostring(settings.castGlowLength), tostring(settings.castGlowAlpha)))
+end
+
+SLASH_FOREVERUICAST1 = "/fuicast"
+SlashCmdList.FOREVERUICAST = report
+
+ui.CastBar = { stock = stock, Apply = function() if settings then apply() end end, Report = report }

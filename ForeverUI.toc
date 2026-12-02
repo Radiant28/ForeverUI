@@ -2,7 +2,7 @@
 ## Title: Forever UI
 ## Notes: WoW: Forever styling and equipment labels for the stock interface.
 ## Notes-ruRU: Оформление штатного интерфейса в стиле WoW: Forever и подписи экипировки.
-## Version: 1.4.6
+## Version: 1.4.7
 ## SavedVariables: ForeverStockUIDB, ForeverUI_NameplatesDB
 
 Libs\LibStub\LibStub.lua
@@ -27,6 +27,7 @@ KeyLayout.lua
 ForeverUI.lua
 ForeverUI_NameplateBoxes.lua
 ForeverUI_NameplateStyle.lua
+ForeverUI_NameplateGroup.lua
 ForeverUI_NameplateOptions.lua
 ForeverUI_Nameplates.lua
 ForeverUI_NameplateEdge.lua

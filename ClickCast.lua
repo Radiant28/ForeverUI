@@ -31,6 +31,9 @@ Suite.RegisterProfilePart("clicks", function(db)
     if db.enabled == nil then db.enabled = true end
     if db.useCommon == nil then db.useCommon = false end
     if db.stockFrames == nil then db.stockFrames = false end
+    -- Clicks and keys act when pressed (2026-12-02). On release ("AnyUp") a click was lost whenever the cursor
+    -- slid onto the next frame between press and release, which happens all the time while healing.
+    if db.downClick == nil then db.downClick = true end
     if type(db.common) ~= "table" then db.common = {} end
     for group = 1, 2 do
         if type(db[group]) ~= "table" then db[group] = {} end
@@ -49,8 +52,44 @@ Suite.RegisterProfilePart("clicks", function(db)
         columns = 1, title = true, alpha = 1 })
 end)
 
-local function data() return Suite.Part("clicks") end
+-- Two ways to read the clicks part. Suite.Part runs the builders of every profile part (this one normalises
+-- every bound key through KeyLayout and merges the hint settings; cdm merges every group) on each call: about
+-- 0.23 ms in a raid. data() is that full read: edits, the options page and the public CC.RefreshHints keep
+-- it, so the builder still repairs what they changed. live() is for the hot paths (hovering a raid frame,
+-- roster and combat events, attaching frames): it returns the same table without the builders while that
+-- table is still the clicks part of the active profile. A profile switch, import or new SavedVariables give
+-- another table (full read again); CC.Apply and CC.RefreshHints forget it. Every full read refreshes it.
+local data, live
+do
+    local cached
+    data = function()
+        cached = Suite.Part("clicks")
+        return cached
+    end
+    live = function()
+        if cached then
+            local suite = ui.Settings().suite
+            local chars, profiles = type(suite) == "table" and suite.chars, type(suite) == "table" and suite.profiles
+            local char = type(chars) == "table" and chars[Suite.CharKey()]
+            local profile = type(char) == "table" and type(profiles) == "table" and profiles[char.profile]
+            if type(profile) == "table" and profile.clicks == cached and type(cached.hints) == "table" then
+                return cached
+            end
+        end
+        return data()
+    end
+    function CC.ForgetSettings() cached = nil end
+end
 CC.Data = data
+CC.Live = live
+
+-- Bindings in force, read through live() (CC.List repairs a missing list with a full read).
+local function liveList()
+    local db = live()
+    local list = db[db.useCommon and "common" or Suite.TalentGroup()]
+    if type(list) == "table" then return list end
+    return CC.List()
+end
 
 function CC.ListKey()
     return data().useCommon and "common" or Suite.TalentGroup()
@@ -273,8 +312,14 @@ end
 
 -- Insecure safety net, only out of combat (in combat the secure snippets above do the work): drops
 -- the override bindings of a button the cursor is not over.
-local function releaseBindings(frame)
+-- Each ClearOverrideBindings makes the client fire UPDATE_BINDINGS, and every action button redraws its key
+-- text on it (KeyLayout syncs too). So it is called only for a button the cursor entered since the last
+-- release (state.bound, set by the plain OnEnter hook, which runs with the secure OnEnter that binds).
+local function releaseBindings(frame, all)
     if InCombatLockdown() or not ClearOverrideBindings then return end
+    local state = frames[frame]
+    if state and not state.bound and not all then return end
+    if state then state.bound = nil end
     ClearOverrideBindings(frame)
 end
 
@@ -288,8 +333,22 @@ end
 -- before combat lockdown, after combat and on roster changes.
 function CC.ReleaseStale(all)
     if InCombatLockdown() or not ClearOverrideBindings then return end
-    for frame in pairs(frames) do
-        if all or not underCursor(frame) then ClearOverrideBindings(frame) end
+    for frame, state in pairs(frames) do
+        if (all or state.bound) and (all or not underCursor(frame)) then releaseBindings(frame, all) end
+    end
+end
+
+-- The client may register the clicks of its buttons again (its setup of a button): ours go back at once,
+-- or after combat (RegisterForClicks is protected then). No cost while nobody calls it.
+CC.stats = { reregistered = 0 }
+function CC.ReassertClicks()
+    if InCombatLockdown() then return end
+    for frame, state in pairs(frames) do
+        if state.clicks and frame.RegisterForClicks then
+            state.registering = true
+            frame:RegisterForClicks(state.clicks)
+            state.registering = nil
+        end
     end
 end
 
@@ -297,6 +356,20 @@ local function wrap(frame)
     local state = frames[frame]
     if state.wrapped then return end
     state.wrapped = true
+    if frame.RegisterForClicks then
+        hooksecurefunc(frame, "RegisterForClicks", function(self)
+            local own = frames[self]
+            if not own or own.registering or not own.clicks then return end
+            CC.stats.reregistered = CC.stats.reregistered + 1
+            if InCombatLockdown() then
+                ui.RunOutOfCombat("clickCastClicks", CC.ReassertClicks)
+            else
+                own.registering = true
+                self:RegisterForClicks(own.clicks)
+                own.registering = nil
+            end
+        end)
+    end
     header:WrapScript(frame, "OnEnter", ENTER_SNIPPET)
     header:WrapScript(frame, "OnLeave", LEAVE_SNIPPET)
     header:WrapScript(frame, "OnHide", LEAVE_SNIPPET)
@@ -306,7 +379,11 @@ local function wrap(frame)
     end
     -- Plain (insecure) hooks: the hint panel learns that a unit frame is under the cursor, and the
     -- bindings are dropped once more out of combat in case the secure OnLeave was lost.
-    frame:HookScript("OnEnter", function() if CC.SetHovered then CC.SetHovered(true) end end)
+    frame:HookScript("OnEnter", function(self)
+        local own = frames[self]
+        if own then own.bound = true end
+        if CC.SetHovered then CC.SetHovered(true) end
+    end)
     frame:HookScript("OnLeave", function(self)
         if CC.SetHovered then CC.SetHovered(false) end
         releaseBindings(self)
@@ -325,7 +402,7 @@ local function applyTo(frame, attrs, snippet)
         frame:SetAttribute(attr, original or nil)
         state.applied[attr] = nil
     end
-    local enabled = data().enabled
+    local enabled = live().enabled
     if enabled then
         for attr, value in pairs(attrs) do
             if state.original[attr] == nil then state.original[attr] = frame:GetAttribute(attr) or false end
@@ -333,7 +410,12 @@ local function applyTo(frame, attrs, snippet)
             state.applied[attr] = true
         end
         if not frame.menu then frame.menu = showUnitMenu end
-        frame:RegisterForClicks("AnyUp")
+        state.clicks = live().downClick == false and "AnyUp" or "AnyDown"
+        state.registering = true
+        frame:RegisterForClicks(state.clicks)
+        state.registering = nil
+    else
+        state.clicks = nil
     end
     frame:SetAttribute("fuicc-bind", enabled and snippet or "self:ClearBindings()")
     wrap(frame)
@@ -348,7 +430,7 @@ function CC.Attach(frame)
         ui.RunOutOfCombat("clickCastApply", CC.Apply)
         return
     end
-    local attrs, snippet = CC.Plan(CC.List())
+    local attrs, snippet = CC.Plan(liveList())
     applyTo(frame, attrs, snippet)
 end
 
@@ -357,12 +439,13 @@ function CC.Apply()
         ui.RunOutOfCombat("clickCastApply", CC.Apply)
         return
     end
+    CC.ForgetSettings()     -- the builder runs once for this pass (keys of new bindings, defaults)
     if ui.RaidFrames and ui.RaidFrames.EachFrame then
         ui.RaidFrames.EachFrame(function(frame)
             if not frames[frame] then frames[frame] = { original = {}, applied = {} } end
         end)
     end
-    local stock = data().stockFrames
+    local stock = live().stockFrames
     for _, name in ipairs(stockNames) do
         local frame = _G[name]
         if frame and (stock or frames[frame]) then
@@ -370,7 +453,7 @@ function CC.Apply()
             frames[frame].stock = true
         end
     end
-    local attrs, snippet = CC.Plan(CC.List())
+    local attrs, snippet = CC.Plan(liveList())
     local empty = {}
     for frame, state in pairs(frames) do
         if state.stock and not stock then
@@ -451,7 +534,7 @@ end
 
 local function sortedBindings()
     local list = {}
-    for _, binding in ipairs(CC.List()) do list[#list + 1] = binding end
+    for _, binding in ipairs(liveList()) do list[#list + 1] = binding end
     table.sort(list, function(a, b)
         local ka, kb = keyOrder[a.key] or 50, keyOrder[b.key] or 50
         if ka ~= kb then return ka < kb end
@@ -462,9 +545,10 @@ local function sortedBindings()
 end
 
 local function hintsWanted()
-    local cfg = data().hints
+    local db = live()
+    local cfg = db.hints
     if editing then return true end
-    if not cfg.enabled or not data().enabled then return false end
+    if not cfg.enabled or not db.enabled then return false end
     local show = cfg.show
     if show == "hover" then return hovered end
     if show == "ooc" then return not inCombat end
@@ -472,8 +556,10 @@ local function hintsWanted()
     return true
 end
 
-function CC.RefreshHints()
-    local cfg = data().hints
+-- refreshHints() reads through live() (hover, combat and roster events); CC.RefreshHints() — options, edits,
+-- callbacks — reads the settings in full first, as before.
+local function refreshHints()
+    local cfg = live().hints
     local list = sortedBindings()
     if not hintsWanted() or (#list == 0 and not editing) then
         hints:Hide()
@@ -489,7 +575,7 @@ function CC.RefreshHints()
     if cfg.title then
         hints.title:SetFont(font, size, "OUTLINE")
         hints.title:SetTextColor(keyColor[1], keyColor[2], keyColor[3])
-        hints.title:SetText(L("Назначенные клавиши", "Key bindings") .. (data().useCommon and ""
+        hints.title:SetText(L("Назначенные клавиши", "Key bindings") .. (live().useCommon and ""
             or (" — " .. L("таланты ", "spec ") .. Suite.TalentGroup())))
         hints.title:Show()
         top = top + size + 6
@@ -543,6 +629,10 @@ function CC.RefreshHints()
     hints:SetHeight(top + perColumn * (rowHeight + 2) + 6)
     hints:Show()
 end
+function CC.RefreshHints()
+    CC.ForgetSettings()
+    return refreshHints()
+end
 
 -- Quick on/off of the panel: /fuikeys, the key binding in Key Bindings → Forever UI, or the options.
 function CC.ToggleHints(state)
@@ -575,6 +665,8 @@ function CC.PrintDebug()
     end
     print(("FUI click-cast: guard=%s probed=%s frames=%d guarded=%d owner=%s"):format(
         tostring(support.guard), tostring(support.probed), count, guarded, owner))
+    print(("FUI click-cast clicks: %s, re-registered by the client %d times"):format(
+        live().downClick == false and "on release (AnyUp)" or "on press (AnyDown)", CC.stats.reregistered))
     print("FUI click-cast keys: " .. (#keys > 0 and table.concat(keys, ", ") or "none"))
     local KL = ui.KeyLayout
     if KL then
@@ -606,7 +698,7 @@ end
 function CC.SetHovered(state)
     if hovered == state then return end
     hovered = state
-    if data().hints.show == "hover" then CC.RefreshHints() end
+    if live().hints.show == "hover" then refreshHints() end
 end
 
 local events = CreateFrame("Frame")
@@ -628,10 +720,24 @@ events:SetScript("OnEvent", function(_, event)
         inCombat = false
         CC.ReleaseStale()
     else
-        CC.ReleaseStale()
+        -- Roster events come in bursts (several per player who leaves or joins): one pass on the next frame.
+        CC.QueueRoster()
+        return
     end
-    CC.RefreshHints()
+    refreshHints()
 end)
+
+local rosterPending = false
+function CC.QueueRoster()
+    if rosterPending then return end
+    rosterPending = true
+    events:SetScript("OnUpdate", function(self)
+        self:SetScript("OnUpdate", nil)
+        rosterPending = false
+        CC.ReleaseStale()
+        refreshHints()
+    end)
+end
 if ForeverStockUIEditMode then
     ForeverStockUIEditMode:HookScript("OnShow", function()
         editing = true

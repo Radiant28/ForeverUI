@@ -1,7 +1,7 @@
 -- AutoQuest.lua: accept and turn in quests at quest givers by itself. WotLK 3.3.5a (12340), Lua 5.1.
 -- Only quest entries are touched, never gossip options (teleports, trainers, Nozdor service NPCs).
--- It works only when the NPC is clicked with Shift held; a plain click leaves everything to the player. A reward with a choice is never
--- picked: the most valuable choice (vendor price) is highlighted and the choice is left to the player.
+-- It works only when the NPC is right-clicked with Shift held; every plain right click starts a plain talk that is left to the player.
+-- A reward with a choice is never picked: the most valuable choice (vendor price) is highlighted and the choice is left to the player.
 local _, ui = ...
 local L = ui.L
 
@@ -11,7 +11,10 @@ ui.AutoQuest = AQ
 local settings
 local MAX_QUESTS = MAX_QUESTLOG_QUESTS or 25
 local SESSION_GAP = 2      -- seconds after the last quest/gossip window closed before a visit ends
-local SHIFT_GRACE = 1.5    -- seconds a released Shift still starts a visit
+local CLICK_TIME = 0.6     -- a right button held longer than this turns the camera, it is not a click
+local CLICK_FRESH = 3      -- seconds a right click may wait for its window (ping)
+local CLOSE_WAIT = 1       -- seconds after accept / turn-in before a window still showing that quest is closed
+local CLOSE_GIVE_UP = 4    -- seconds to wait for the quest log to confirm before leaving the window alone
 local PRICE_WAIT = 3      -- seconds to wait for reward item data before giving up on the highlight
 local LOG_SIZE = 40
 
@@ -35,31 +38,59 @@ end
 -- Visit: one talk with one quest giver, across the panels it opens and closes
 ---------------------------------------------------------------------------------------------------
 local session
-local lastShift = -100
 
 local function giverKey()
     return UnitGUID("npc") or UnitName("npc") or "item"
 end
 
--- The window opens a ping after the click, so a Shift released just before it still counts.
-local function shiftRecently()
-    return IsShiftKeyDown() or GetTime() - lastShift <= SHIFT_GRACE
+-- Right clicks. The client has no event for a click on an NPC, so the right button is polled: a press
+-- released within CLICK_TIME is a click, and Shift held at the press or at the release makes it a
+-- Shift click. The window opens a ping later and takes the click (`takeClick`).
+local mouse = { down = false, at = 0, shift = false }
+local click        -- the last right click no window has taken yet: { at, shift }
+
+local function pollMouse()
+    if not IsMouseButtonDown then return end
+    local down = truthy(IsMouseButtonDown("RightButton"))
+    if down == mouse.down then return end
+    local now = GetTime()
+    if down then
+        mouse.down, mouse.at, mouse.shift = true, now, truthy(IsShiftKeyDown())
+        return
+    end
+    mouse.down = false
+    if now - mouse.at <= CLICK_TIME then
+        click = { at = now, shift = mouse.shift or truthy(IsShiftKeyDown()) }
+    end
 end
 
--- The visit runs only when it was started with Shift held (Shift + click on the NPC); a plain click
--- leaves everything to the player. Once on, the whole talk runs, chains included.
+local function takeClick()
+    local c = click
+    click = nil
+    if c and GetTime() - c.at <= CLICK_FRESH then return c end
+end
+
+-- Every right click starts a new visit, on only when Shift was held. Without a click the window is the
+-- next step of the same talk (the server opened it after a turn-in or an accept, a chain) and keeps its
+-- state; a window with no click and no talk (a shared quest, a key binding) is on only with Shift held now.
 local function visit()
     local key = giverKey()
-    local fresh = not session or session.key ~= key or (session.closedAt and GetTime() - session.closedAt > SESSION_GAP)
-    if fresh then session = { key = key, tried = {}, progress = {} } end
-    session.closedAt = nil
-    local shift = fresh and shiftRecently() or IsShiftKeyDown()
-    if shift and not session.armed then
-        session.armed = true
-        note("Shift: visit on")
+    local c = takeClick()
+    local s = session
+    local alive = s and s.key == key and (not s.closedAt or GetTime() - s.closedAt <= SESSION_GAP)
+    if c or not alive then
+        s = { key = key, tried = {}, progress = {}, acceptBefore = {} }
+        session = s
+        if c then
+            s.armed = c.shift
+        else
+            s.armed = truthy(IsShiftKeyDown())
+        end
+        note((c and "click" or "window") .. ": visit " .. (s.armed and "on (Shift)" or "off"))
     end
-    session.skip = not session.armed
-    return session
+    s.closedAt = nil
+    s.skip = not s.armed
+    return s
 end
 
 local function try(s, id)
@@ -67,6 +98,8 @@ local function try(s, id)
     s.tried[id] = true
     return true
 end
+
+local function acted(s) s.actedAt = GetTime() end
 
 ---------------------------------------------------------------------------------------------------
 -- Quest log: titles, completion and the number of quests (collapsed headers are opened for the scan)
@@ -123,6 +156,51 @@ local function questLog()
     return quests
 end
 AQ.QuestLog = questLog
+
+---------------------------------------------------------------------------------------------------
+-- Windows left open: after an accept or a turn-in the stock server closes the window, but sometimes
+-- (Nozdor) it stays on the quest that is already done, or the giver shows its list again. Such a window is
+-- closed once the quest log confirms the step: one more quest of that title after an accept, one less after
+-- a turn-in (a title alone is no proof, the log may already hold another quest of the same name).
+---------------------------------------------------------------------------------------------------
+local closer       -- { kind = "accept" | "reward", title, at, started, before }
+
+local function titleCount(title)
+    local q = questLog()[title]
+    return q and q.count or 0
+end
+
+local function shownFrame(frame) return frame and frame:IsShown() end
+
+local function closeQuest(why)
+    note("close: " .. why)
+    if CloseQuest then CloseQuest() end
+end
+
+local function watchClose(kind, title, before)
+    local now = GetTime()
+    closer = { kind = kind, title = title, at = now + CLOSE_WAIT, started = now, before = before }
+end
+
+local function checkCloser()
+    local w = closer
+    if not w or GetTime() < w.at then return end
+    local panel = w.kind == "accept" and QuestFrameDetailPanel or QuestFrameRewardPanel
+    if not shownFrame(QuestFrame) or (panel and not panel:IsShown()) or GetTitleText() ~= w.title then
+        closer = nil   -- closed by the server, or the next window of the talk is showing
+        return
+    end
+    local n = titleCount(w.title)
+    if (w.kind == "accept" and n > w.before) or (w.kind == "reward" and n < w.before) then
+        closer = nil
+        closeQuest(w.title .. " (" .. w.kind .. " done, the window stayed)")
+    elseif GetTime() - w.started >= CLOSE_GIVE_UP then
+        closer = nil
+        note("window left open: " .. w.title .. " (" .. w.kind .. " not confirmed by the log)")
+    else
+        w.at = GetTime() + 0.25
+    end
+end
 
 ---------------------------------------------------------------------------------------------------
 -- Quest lists at the giver
@@ -209,18 +287,17 @@ local function warnFull(s)
 end
 
 -- Turn-ins first (a hand-in may unlock the next quest of a chain), then new quests.
-local function pick(active, available, selectActive, selectAvailable, where)
-    if not enabled() then return end
-    local s = visit()
-    if s.skip then return end
+-- Returns "acted" (a quest was opened), "full" (the log is full) or nil (nothing to do).
+local function pick(s, active, available, selectActive, selectAvailable, where)
     if settings.questAutoTurnIn and #active > 0 then
         local quests = questLog()
         for i, q in ipairs(active) do
             local refusal = activeRefusal(q, quests)
             if not refusal and try(s, "active:" .. q.title) then
                 note(where .. ": turn in " .. q.title)
+                acted(s)
                 selectActive(i)
-                return
+                return "acted"
             end
         end
     end
@@ -228,11 +305,12 @@ local function pick(active, available, selectActive, selectAvailable, where)
         for i, q in ipairs(available) do
             local refusal = availableRefusal(q)
             if not refusal and not s.tried["available:" .. q.title] then
-                if questCount() >= MAX_QUESTS then warnFull(s) return end
+                if questCount() >= MAX_QUESTS then warnFull(s) return "full" end
                 s.tried["available:" .. q.title] = true
                 note(where .. ": open " .. q.title)
+                acted(s)
                 selectAvailable(i)
-                return
+                return "acted"
             elseif refusal and try(s, "skip:" .. q.title) then
                 note(where .. ": skip " .. q.title .. " (" .. refusal .. ")")
             end
@@ -240,12 +318,29 @@ local function pick(active, available, selectActive, selectAvailable, where)
     end
 end
 
+-- The giver shows its list again right after a step of this talk and nothing is left to do: the server
+-- left the window open (the stock one closes it after an accept or a turn-in), so it is closed here.
+local function onList(read, close, where)
+    if not settings then return end
+    local s = visit()
+    if s.skip or not enabled() then return end
+    local result = pick(s, read())
+    if result == nil and s.actedAt and GetTime() - s.actedAt <= SESSION_GAP then
+        note(where .. ": nothing left, closed")
+        close()
+    end
+end
+
 local function onGossip()
-    pick(gossipActive(), gossipAvailable(), SelectGossipActiveQuest, SelectGossipAvailableQuest, "gossip")
+    onList(function()
+        return gossipActive(), gossipAvailable(), SelectGossipActiveQuest, SelectGossipAvailableQuest, "gossip"
+    end, function() if CloseGossip then CloseGossip() end end, "gossip")
 end
 
 local function onGreeting()
-    pick(greetingActive(), greetingAvailable(), SelectActiveQuest, SelectAvailableQuest, "greeting")
+    onList(function()
+        return greetingActive(), greetingAvailable(), SelectActiveQuest, SelectAvailableQuest, "greeting"
+    end, function() if CloseQuest then CloseQuest() end end, "greeting")
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -261,19 +356,29 @@ end
 AQ.Source = source
 
 local function onDetail()
-    if not settings or not settings.questAutoAccept then return end
+    if not settings then return end
     local s = visit()
-    if s.skip then return end
+    if s.skip or not settings.questAutoAccept then return end
     local title = GetTitleText() or "?"
     local from = source()
+    if s.tried["accept:" .. title] then
+        -- The same quest shown again after this talk accepted it: the window is stale.
+        if titleCount(title) > (s.acceptBefore[title] or 0) then closeQuest(title .. " (shown again after the accept)") end
+        return
+    end
     if from == "item" and not settings.questFromItems then note("detail: " .. title .. " (item quests off)") return end
     if from == "shared" and not settings.questShared then note("detail: " .. title .. " (shared quests off)") return end
-    if QuestGetAutoAccept and truthy(QuestGetAutoAccept()) then note("detail: " .. title .. " (accepted by the server)") return end
     if QuestIsDaily and truthy(QuestIsDaily()) and not settings.questDaily then note("detail: " .. title .. " (daily off)") return end
     if questCount() >= MAX_QUESTS then warnFull(s) return end
-    if not try(s, "accept:" .. title) then return end
-    note("accept " .. title .. " (" .. from .. ")")
+    s.tried["accept:" .. title] = true
+    local before = titleCount(title)
+    s.acceptBefore[title] = before
+    -- QuestGetAutoAccept is only logged: in 3.3.5 it is set for every quest opened from the gossip list
+    -- (Nozdor, /fuiquest 2026-12-02), it does not mean the server accepted the quest.
+    note("accept " .. title .. " (" .. from .. (QuestGetAutoAccept and truthy(QuestGetAutoAccept()) and ", auto flag" or "") .. ")")
+    acted(s)
     AcceptQuest()
+    watchClose("accept", title, before)
     chat(L("Принято: ", "Accepted: ") .. title)
 end
 
@@ -296,6 +401,7 @@ local function onProgress()
     end
     if not try(s, "progress:" .. title) then return end
     note("continue " .. title)
+    acted(s)
     CompleteQuest()
 end
 
@@ -395,11 +501,12 @@ end
 
 local function onComplete()
     hideGlow()
-    if not settings or not settings.questAutoTurnIn then return end
+    if not settings then return end
     local s = visit()
-    if s.skip then return end
+    if s.skip or not settings.questAutoTurnIn then return end
     local title = GetTitleText() or "?"
-    if not settings.questRepeatable and not s.progress[title] and not questLog()[title] then
+    local before = titleCount(title)
+    if not settings.questRepeatable and not s.progress[title] and before == 0 then
         note("reward: " .. title .. " (repeatable hand-in off)")
         return
     end
@@ -410,7 +517,9 @@ local function onComplete()
     local money = GetRewardMoney and GetRewardMoney() or 0
     local link = choices == 1 and GetQuestItemLink("choice", 1) or nil
     note("reward " .. title)
+    acted(s)
     GetQuestReward(choices == 1 and 1 or 0)
+    watchClose("reward", title, before)
     local parts = {}
     if link then parts[#parts + 1] = link end
     if xp > 0 then parts[#parts + 1] = xp .. L(" опыта", " XP") end
@@ -433,9 +542,11 @@ function AQ.Report(what)
         ui.Print(L("Журнал автоквестов очищен.", "Auto quest log cleared."))
         return
     end
-    ui.Print(L("Автоквесты (Shift + клик): принятие ", "Auto quests (Shift + click): accept ") .. yes(settings.questAutoAccept)
+    ui.Print(L("Автоквесты (Shift + ПКМ): принятие ", "Auto quests (Shift + right click): accept ") .. yes(settings.questAutoAccept)
         .. L(", сдача ", ", turn in ") .. yes(settings.questAutoTurnIn)
         .. L(", в журнале ", ", in log ") .. questCount() .. "/" .. MAX_QUESTS)
+    ui.Print(("click watch: %s, talk: %s"):format(IsMouseButtonDown and "yes" or "NO (IsMouseButtonDown missing)",
+        session and ((session.armed and "on" or "off") .. (session.closedAt and ", closed" or ", open")) or "none"))
     if UnitExists("npc") or (GossipFrame and GossipFrame:IsShown()) or (QuestFrame and QuestFrame:IsShown()) then
         ui.Print(("npc: %s (%s), %s"):format(tostring(UnitName("npc")), tostring(UnitGUID("npc")), source()))
         local quests = questLog()
@@ -470,10 +581,14 @@ local handlers = {
     QUEST_COMPLETE = onComplete,
     QUEST_FINISHED = function() hideGlow() onClosed() end,
     GOSSIP_CLOSED = onClosed,
-    MODIFIER_STATE_CHANGED = function(key)
-        if type(key) == "string" and key:find("SHIFT", 1, true) then lastShift = GetTime() end
-    end,
 }
+
+-- Right button poll and the check of windows left open. Errors go through SafeCall like the events.
+local function step()
+    if not settings then return end
+    pollMouse()
+    if closer then checkCloser() end
+end
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
@@ -485,6 +600,7 @@ events:SetScript("OnEvent", function(self, event, ...)
         for name in pairs(handlers) do self:RegisterEvent(name) end
         SLASH_FOREVERSTOCKQUEST1 = "/fuiquest"
         SlashCmdList.FOREVERSTOCKQUEST = function(message) AQ.Report((message or ""):match("^%s*(%S*)")) end
+        self:SetScript("OnUpdate", function() ui.SafeCall(step) end)
         return
     end
     local handler = handlers[event]

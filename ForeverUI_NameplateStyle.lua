@@ -168,6 +168,9 @@ function wfn.DrawBoxes(view, plate, unit, target, team, now)
     local height = view.chromeHeight or 17
     local width = math.max(16, height * 1.3)
     local left, right, above = view, view, nil
+    -- How far the side boxes reach past the bar's ends (view units, rim included): the plate is centred with them
+    -- and the click area covers them (2026-12-02, wfn.PlateShift / wfn.BoxSpan in ForeverUI_Nameplates.lua).
+    local leftEdge, rightEdge, reachLeft, reachRight = 0, 0, 0, 0
     for _, box in pairs(view.boxes) do box.keep = false end
     for i = 1, #wfn.order do
         local id = wfn.order[i]
@@ -182,12 +185,16 @@ function wfn.DrawBoxes(view, plate, unit, target, team, now)
                 box:ClearAllPoints()
                 if spec.side == "left" then
                     box:SetPoint("RIGHT", left, "LEFT", dx - pixel, dy); left = box
+                    leftEdge = leftEdge - dx + pixel + width
+                    reachLeft = math.max(reachLeft, leftEdge)
                 elseif spec.side == "above" then
                     local anchor = view.nameUnder and view or view.auraRow
                     box:SetPoint("BOTTOMLEFT", above or anchor, above and "BOTTOMRIGHT" or "TOPLEFT", dx + pixel, dy + pixel)
                     above = box
                 else
                     box:SetPoint("LEFT", right, "RIGHT", dx + pixel, dy); right = box
+                    rightEdge = rightEdge + dx + pixel + width
+                    reachRight = math.max(reachRight, rightEdge)
                 end
                 box:SetSize(width, height)
                 box.text:SetFont(font, math.max(7, math.floor(height * 0.72)), "OUTLINE")
@@ -208,6 +215,13 @@ function wfn.DrawBoxes(view, plate, unit, target, team, now)
         end
     end
     for _, box in pairs(view.boxes) do if not box.keep then box:Hide() end end
+    local db = wfn.db
+    local rim = ((db.frameThickness or 0) + (db.outerLine or 0)) * pixel
+    if reachLeft > 0 then reachLeft = reachLeft + rim end
+    if reachRight > 0 then reachRight = reachRight + rim end
+    if view.boxReachLeft ~= reachLeft or view.boxReachRight ~= reachRight then
+        view.boxReachLeft, view.boxReachRight, view.boxReachChanged = reachLeft, reachRight, true
+    end
 end
 
 local interrupts = {6552, 72, 1766, 2139, 47528, 57994, 15487, 19647, 26679, 32747, 34490}

@@ -47,6 +47,12 @@ ui.RegisterOptions("castbar", {
             { "color", "castChannelColor", L("Тонировка поддержания", "Channel tint"), default = { 1, 1, 1 } },
             { "color", "castShieldColor", L("Непрерываемое заклинание", "Uninterruptible cast"), default = { 0.64, 0.65, 0.71 } },
             { "range", "castSparkWidth", L("Ширина искры", "Spark width"), min = 4, max = 32, step = 1, default = 14 },
+            { "range", "castGlowLength", L("Длина свечения за искрой", "Glow trail length"), min = 0, max = 200, step = 5,
+                default = 60, suffix = " px",
+                tooltip = L("Яркий след от края заполнения назад по полосе. 0 — без следа.",
+                    "Bright trail from the fill edge back along the bar. 0 turns it off.") },
+            { "range", "castGlowAlpha", L("Яркость свечения", "Glow brightness"), min = 10, max = 100, step = 5,
+                default = 70, suffix = "%", depends = function() return (ui.Settings().castGlowLength or 60) > 0 end },
         } },
     },
 })

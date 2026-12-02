@@ -6,8 +6,15 @@ local L = ui.L
 -- and skips bubble frames in AddPlate, so the cause is in the client; /fuibubble lists what the client has).
 -- This module draws its own bubble above the speaker's plate (every chat a player or NPC speaks in: say, yell, party,
 -- raid and raid warning, battleground, guild and officer, whispers to you, every numbered channel) and restyles
--- the client bubbles that are still drawn (own character, speakers without a plate) in the same look. A client
--- bubble with the same text as one of ours is muted, so a message is never shown twice.
+-- the client bubbles that are still drawn (speakers without a plate) in the same look. A client bubble with the
+-- same text as one of ours is muted, so a message is never shown twice.
+--
+-- Your own character has no plate (2026-12-02): its bubble is the same ForeverUI bubble (look, animation, reading
+-- time, wrap, channel style), hung on the client's bubble for that message — the client puts that one above your
+-- head — and the client's bubble is muted while it shows our text. Only messages the client bubbles get one
+-- (say, yell, party as the CVars allow): an own message waits SELF_WAIT s for its client bubble (`pending`). When the
+-- client hides its bubble earlier than our reading time, ours leaves from the last spot (a pin, OUTRO s). A fixed
+-- point over the screen centre was not used: it was tried for own emotes and removed on 2026-11-28.
 --
 -- Look: WoW-style bronze frame with a dark stone panel (Art/Bubbles, generated 2026-11-28 and converted by
 -- Art/Bubbles/convert_bubbles.py; variant 2 of 3): a 9-slice frame (corner CORNER px on screen), a gem on top whose
@@ -17,18 +24,21 @@ local L = ui.L
 -- Attention design:
 --  * the message is the only content: the speaker's name is already on the plate right under the bubble;
 --  * the channel is a pre-attentive colour cue (gem and glow), the body text stays light on dark for contrast;
---  * motion only at onset (fade + rise + slight grow, INTRO s), no idle animation; a yell flashes its glow once
---    (FLASH_TIME) and is two points larger;
+--  * motion only at onset and exit, no idle animation (2026-12-02): the bubble inflates out of its tail with a
+--    small overshoot (POP_FROM → ~1.04 → 1, easeOutBack), fades in faster than it grows and rises RISE px (INTRO s);
+--    a new message from the same speaker gives a short bump (BUMP, BUMP_TIME) instead of a new pop; at the end it
+--    floats up LIFT px, shrinks to OUT_SCALE and fades (OUTRO s). A yell flashes its glow once (FLASH_TIME) and is
+--    two points larger;
 --  * the time on screen follows reading speed (READ_SPEED letters per second, MIN_TIME..MAX_TIME);
 --  * one bubble per speaker (a new message replaces the old one), at most MAX_BUBBLES on screen (oldest go first);
---  * distance: the bubble is a child of the plate view, so it takes the plate's scale and fade.
+--  * distance: the bubble lives on WorldFrame and takes the plate's scale, not its fade.
 -- Persuasive design (tailoring, salience by relevance): a message with your name gets a bright gold glow and the top
 -- layer, the same layer as your target's bubble; party and raid speech keep their group colour.
 --
 -- The only setting is bubblesEnabled (checkbox on the Skins page, Options/Skins.lua); everything else is fixed here.
 -- Keys of the removed "Chat bubbles" page are wiped on load (REMOVED_KEYS).
 -- API: ui.ChatBubbles { Apply, Show(name, guid, text, kind), Preview, Tick(now), ScanNatives, Active, BubbleFor,
--- AnchorRegion, Natives, Log, Duration, Prepare, KINDS, STYLES, LOOK }.
+-- AnchorRegion, Natives, Log, Duration, Prepare, Pending, IsSelf, KINDS, STYLES, LOOK }.
 
 local CB = {}
 ui.ChatBubbles = CB
@@ -41,10 +51,16 @@ local FONT = STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]]
 local FONT_SIZE, MAX_WIDTH, BACK_ALPHA = 12, 220, 0.92
 local READ_SPEED, MIN_TIME, MAX_TIME = 15, 3.5, 14
 local MAX_BUBBLES = 6
-local INTRO, OUTRO, RISE = 0.18, 0.45, 6
+local INTRO, OUTRO, RISE = 0.32, 0.45, 8
+-- Pop: start scale, share of INTRO the fade-in takes, overshoot strength (easeOutBack, 1.70158 ≈ 4% over the top).
+local POP_FROM, FADE_SHARE, OVERSHOOT = 0.6, 0.4, 1.70158
+-- Replacement bump and exit.
+local BUMP, BUMP_TIME, LIFT, OUT_SCALE = 0.06, 0.22, 6, 0.9
 local GAP = 2
 local SCAN_WINDOW, SCAN_STEP, LOST_STEP = 20, 0.1, 0.25
 local LOG_SIZE = 8
+-- Own messages: how long to wait for the client's bubble with the same text.
+local SELF_WAIT = 1
 
 -- Bronze, dark stone. u/v: corner share of the frame file (128 source px of the cropped frame), inset: inner edge of
 -- the bronze border on screen, glow: how far the glow starts outside the frame, tail: tail height below the frame.
@@ -128,6 +144,9 @@ local function prepare(text)
             if icon then return icon .. "0|t" end
         end)
     end
+    -- Links keep their colour code but lose the hyperlink wrapper (2026-12-02): nothing in a bubble is clickable,
+    -- and a plain font string then never has to parse |H…|h.
+    text = text:gsub("|H.-|h(.-)|h", "%1")
     return text
 end
 CB.Prepare = prepare
@@ -150,6 +169,15 @@ local function mentions(text)
     local me = UnitName and UnitName("player")
     return type(me) == "string" and me ~= "" and type(text) == "string" and text:find(me, 1, true) ~= nil
 end
+
+-- The speaker is your own character: by GUID when both are known, otherwise by name.
+local function isSelf(name, guid)
+    local mine = UnitGUID and UnitGUID("player")
+    if guid and mine and mine ~= "" then return guid == mine end
+    local me = UnitName and UnitName("player")
+    return type(me) == "string" and me ~= "" and shortName(name) == me
+end
+CB.IsSelf = isSelf
 
 ---------------------------------------------------------------------------------------------------
 -- Bronze chrome: 9-slice frame, glow, tail and gem, shared by own and client bubbles
@@ -248,6 +276,11 @@ end
 ---------------------------------------------------------------------------------------------------
 local bubbles, pool = {}, {}   -- bubbles[speaker key] = frame
 local log = {}
+-- Client bubbles (below); the own bubble hangs on one of them.
+local natives, checked = {}, {}
+local discover, nativeText
+-- Own message waiting for its client bubble: { key, name, guid, text, kind, since, entry }.
+local pending
 local driver = CreateFrame("Frame")
 local scanUntil, nextScan = 0, 0
 -- Arrival order: several messages can come in one frame (same GetTime), the cap must still drop the oldest.
@@ -274,7 +307,7 @@ local function newBubble()
     b.chrome = makeChrome(body, halo)
     local text = body:CreateFontString(nil, "OVERLAY")
     text:SetFont(FONT, FONT_SIZE, "")
-    text:SetJustifyH("LEFT")
+    text:SetJustifyH("CENTER")
     text:SetJustifyV("TOP")
     text:SetShadowColor(0, 0, 0, 0.9)
     text:SetShadowOffset(1, -1)
@@ -295,6 +328,61 @@ local function paint(b)
     b.glowNow = b.haloAlpha
 end
 
+-- Word wrap done here, not by the client (2026-12-02). The box used to be sized by an estimate (natural width /
+-- MAX_WIDTH lines) while the client wrapped by words, which often gives one line more; and the client renders the
+-- font at the bubble's on-screen size (plate scale, pop animation), where a line can come out a little wider and
+-- wrap again. Either way the last line sat on the bottom border. Now the lines are measured and joined with "\n",
+-- the font string is far wider than any line (the client never wraps) and centres each line, and the box height
+-- is lines × line height.
+local function measure(fs, s)
+    fs:SetText(s)
+    return fs:GetStringWidth() or 0
+end
+
+-- Words: spaces inside a link ([Большой меч]) do not split it.
+local function words(text)
+    local function keep(span) return (span:gsub(" ", "\001")) end
+    -- A coloured item name ("|cff..[Топор Тьмы]|r", the link wrapper is gone after prepare) is not split either:
+    -- a line break inside the colour code would lose the colour on the next line.
+    local protected = text:gsub("|H.-|h.-|h", keep):gsub("|c%x%x%x%x%x%x%x%x.-|r", keep)
+    local list = {}
+    for word in protected:gmatch("%S+") do list[#list + 1] = (word:gsub("\001", " ")) end
+    return list
+end
+
+-- A word wider than the bubble (no escape codes in it) is cut by letters.
+local function cutWord(fs, word, limit, out)
+    local piece = ""
+    for ch in word:gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        if piece ~= "" and measure(fs, piece .. ch) > limit then
+            out[#out + 1] = piece
+            piece = ch
+        else
+            piece = piece .. ch
+        end
+    end
+    return piece
+end
+
+-- Returns the lines (greedy, by words) and the widest line's width.
+local function wrap(fs, text, limit)
+    local lines, widest = {}, 0
+    local line
+    for _, word in ipairs(words(text)) do
+        if line and measure(fs, line .. " " .. word) <= limit then
+            line = line .. " " .. word
+        else
+            if line then lines[#lines + 1] = line end
+            line = word
+            if not word:find("|", 1, true) and measure(fs, word) > limit then line = cutWord(fs, word, limit, lines) end
+        end
+    end
+    lines[#lines + 1] = line or ""
+    for _, l in ipairs(lines) do widest = max(widest, measure(fs, l)) end
+    return lines, widest
+end
+CB.Wrap = wrap
+
 -- Fits the box to the text: short messages get a tight box, long ones wrap at MAX_WIDTH. The text stays inside the
 -- bronze border, and the box never shrinks below two corners (and the gem) per side.
 local function layout(b)
@@ -303,14 +391,16 @@ local function layout(b)
     local padX, padY = LOOK.inset + 5, LOOK.inset + 3
     local text = b.text
     text:SetFont(FONT, size, "")
-    text:SetWidth(MAX_WIDTH)
-    text:SetText(b.display)
-    local natural = text:GetStringWidth() or 0
-    local width = natural < MAX_WIDTH and ceil(natural) + 1 or MAX_WIDTH
-    text:SetWidth(width)
-    local lines = max(1, ceil(natural / width))
-    local height = ceil(max(text:GetStringHeight() or 0, text:GetHeight() or 0, lines * size * 1.2))
-    local boxWidth = max(width + 2 * padX, 2 * CORNER + GEM_SIZE)
+    text:SetWidth(MAX_WIDTH * 3)
+    text:SetJustifyH("CENTER")
+    text:SetText("Йy")
+    local lineHeight = max(text:GetStringHeight() or 0, size * 1.2)
+    local lines, widest = wrap(text, b.display, MAX_WIDTH)
+    text:SetText(table.concat(lines, "\n"))
+    b.lines = #lines
+    -- No explicit height on the font string: a height a pixel too small makes the client drop the last line.
+    local height = ceil(max(#lines * lineHeight, text:GetStringHeight() or 0))
+    local boxWidth = max(ceil(widest) + 2 * padX, 2 * CORNER + GEM_SIZE)
     local boxHeight = max(height + 2 * padY, 2 * CORNER)
     b:SetWidth(boxWidth)
     b:SetHeight(boxHeight)
@@ -357,8 +447,15 @@ local function viewScale(view)
     return base > 0 and view:GetEffectiveScale() / base or 1
 end
 
+-- Own bubble: the client's bubble scale while it is there, the last one after it is gone.
+local function hostScale(b)
+    if not b.self then return viewScale(b.view) end
+    if b.native then b.pinScale = viewScale(b.native) end
+    return b.pinScale or 1
+end
+
 local function setScale(b, intro)
-    local scale = viewScale(b.view) * intro
+    local scale = hostScale(b) * intro
     if b.scaleNow ~= scale then
         b.scaleNow = scale
         b:SetScale(scale)
@@ -394,6 +491,61 @@ local function place(b, view, rise)
     end
 end
 
+-- Own bubble: on the client's bubble (its BOTTOM is where the client put the bubble above your head; the bronze tail
+-- hangs below it, as on a restyled client bubble), or on the pin where that bubble was last seen. Top layer, like
+-- the target's bubble: your own words sit close to the screen centre, among the plates.
+local function placeSelf(b, rise)
+    local host = b.native or b.host
+    if not host then return end
+    if b.strata ~= "MEDIUM" then
+        b.strata = "MEDIUM"
+        b:SetFrameStrata("MEDIUM")
+        b.halo:SetFrameStrata("MEDIUM")
+        b.body:SetFrameStrata("MEDIUM")
+    end
+    local level = (host.GetFrameLevel and host:GetFrameLevel() or 1) + 20
+    if b.level ~= level then
+        b.level = level
+        b:SetFrameLevel(level)
+        b.halo:SetFrameLevel(level + 1)
+        b.body:SetFrameLevel(level + 2)
+    end
+    if b.anchor ~= host or b.rise ~= rise then
+        b.anchor, b.rise = host, rise
+        b:ClearAllPoints()
+        b:SetPoint("BOTTOM", host, host == b.pin and "CENTER" or "BOTTOM", 0, -rise)
+    end
+end
+
+-- The client hid its bubble (or gave the frame to another speaker): ours leaves from a pin at the last spot, so it
+-- neither follows a reused frame nor jumps; the pin is a 1 px frame, the bubble's own scale does not move it.
+local function pinSelf(b, now)
+    local f = b.native
+    b.native, b.host = nil, f
+    b.nativeLife = now - (b.attachedAt or now)
+    b.expire = min(b.expire, now + OUTRO)
+    local world = WorldFrame
+    if not (f and f.GetCenter and f.GetBottom and f.GetEffectiveScale and world and world.GetEffectiveScale) then
+        return
+    end
+    local x, y = f:GetCenter(), f:GetBottom()
+    local base = world:GetEffectiveScale()
+    if type(x) ~= "number" or type(y) ~= "number" or not base or base <= 0 then return end
+    local s = f:GetEffectiveScale() / base
+    if not b.pin then
+        b.pin = CreateFrame("Frame", nil, world)
+        b.pin:SetWidth(1)
+        b.pin:SetHeight(1)
+        b.pin:EnableMouse(false)
+    end
+    b.pin:SetParent(world)
+    b.pin:ClearAllPoints()
+    b.pin:SetPoint("CENTER", world, "BOTTOMLEFT", x * s, y * s)
+    b.pin:SetFrameLevel(f.GetFrameLevel and f:GetFrameLevel() or 1)
+    b.pin:Show()
+    b.host = b.pin
+end
+
 local function release(key)
     local b = bubbles[key]
     if not b then return end
@@ -401,12 +553,15 @@ local function release(key)
     b:Hide()
     b:ClearAllPoints()
     b:SetParent(UIParent)
+    if b.pin then b.pin:Hide() end
     b.view, b.anchor, b.strata, b.level, b.rise, b.scaleNow = nil, nil, nil, nil, nil, nil
+    b.self, b.native, b.host, b.nativeText, b.attachedAt, b.nativeLife, b.pinScale = nil, nil, nil, nil, nil, nil, nil
     pool[#pool + 1] = b
 end
 
 local function releaseAll()
     for key in pairs(bubbles) do release(key) end
+    pending = nil
 end
 
 local function count()
@@ -430,6 +585,41 @@ local function wake()
     driver:SetScript("OnUpdate", function(_, elapsed) CB.Tick(GetTime(), elapsed) end)
 end
 
+-- The speaker's bubble with a new message: a new one pops, a shown one gets the bump. Text, colours and size.
+local function fill(key, name, guid, text, kind, now, own)
+    local b = bubbles[key]
+    if not b then
+        b = table.remove(pool) or newBubble()
+        bubbles[key] = b
+        b.born, b.bumpAt = now, nil
+    elseif now - b.born > INTRO then
+        -- A new message from the same speaker replaces the text with a short bump, without a new pop.
+        b.bumpAt = now
+    end
+    sequence = sequence + 1
+    b.seq = sequence
+    b.key, b.name, b.guid, b.kind = key, name, guid, kind
+    b.raw, b.display = text, prepare(text)
+    -- Your own name in your own message is not a mention.
+    b.self = own or nil
+    b.mention = not own and mentions(text)
+    b.expire = now + duration(b.display)
+    b.lostAt, b.nextFind = nil, nil
+    -- A yell flashes the glow from full strength, also when it replaces an older message of the same speaker.
+    b.flashAt = STYLES[kind].loud and not b.mention and now or nil
+    paint(b)
+    layout(b)
+    return b
+end
+
+local function finish(b, now)
+    b:SetAlpha(0)
+    b:Show()
+    trim(now)
+    wake()
+    return b
+end
+
 -- Shows a bubble above the speaker's plate. Returns the bubble, or nil when the speaker has no visible plate.
 function CB.Show(name, guid, text, kind, now)
     now = now or GetTime()
@@ -439,48 +629,169 @@ function CB.Show(name, guid, text, kind, now)
     kind = STYLES[kind] and kind or "say"
     local view = findView({ name = name, guid = guid })
     if not view then return nil end
-    local key = guid or name
-    local b = bubbles[key]
-    if not b then
-        b = table.remove(pool) or newBubble()
-        bubbles[key] = b
-        b.born = now
-    elseif now - b.born > INTRO then
-        -- A new message from the same speaker replaces the text with a short pop, without a new fade-in.
-        b.born = now - INTRO * 0.5
-    end
-    sequence = sequence + 1
-    b.seq = sequence
-    b.key, b.name, b.guid, b.kind = key, name, guid, kind
-    b.raw, b.display = text, prepare(text)
-    b.mention = mentions(text)
-    b.expire = now + duration(b.display)
-    b.lostAt, b.nextFind = nil, nil
-    -- A yell flashes the glow from full strength, also when it replaces an older message of the same speaker.
-    b.flashAt = STYLES[kind].loud and not b.mention and now or nil
-    paint(b)
-    layout(b)
+    local b = fill(guid or name, name, guid, text, kind, now)
     place(b, view, RISE)
-    b:SetAlpha(0)
-    b:Show()
-    trim(now)
+    return finish(b, now)
+end
+
+---------------------------------------------------------------------------------------------------
+-- Own bubble: hung on the client's bubble with the same text
+---------------------------------------------------------------------------------------------------
+-- Text for matching a client bubble: only letters and digits count (2026-12-02: a message with an item link found no
+-- client bubble, so the user saw the client's one without the quality colour). Colour and link codes (also escaped
+-- as "||"), raid icons ({звезда} here, a texture there), brackets, punctuation and spacing are dropped. Our bubble
+-- shows the message itself, so a linked item keeps its quality colour there.
+local function matchKey(text)
+    if type(text) ~= "string" then return nil end
+    local key = text:gsub("||", "|"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+        :gsub("|T.-|t", ""):gsub("%b{}", ""):gsub("[%p%s]", "")
+    return key
+end
+CB.MatchKey = matchKey
+
+-- Same message: equal keys, or one cut short by the client (the shorter one at least MATCH_PREFIX bytes).
+local MATCH_PREFIX = 12
+local function sameMessage(want, have)
+    if not want or not have or have == "" then return false end
+    if want == have then return true end
+    local short, long = want, have
+    if #short > #long then short, long = long, short end
+    return #short >= MATCH_PREFIX and long:sub(1, #short) == short
+end
+
+-- For /fuibubble: codes printed as text.
+local function escaped(text, limit)
+    if type(text) ~= "string" then return tostring(text) end
+    return (text:sub(1, limit or 60):gsub("|", "||"))
+end
+
+-- Quiets a client bubble, or brings it back. Frame alpha alone was not enough (2026-12-02: the user saw their
+-- message twice with a client bubble muted that way; most likely the client sets the bubble's alpha itself), so the
+-- text and the bronze chrome on it are hidden as regions too, and holdMuted() puts it all back every frame.
+local function setMuted(frame, n, on)
+    n.muted = on or nil
+    frame:SetAlpha(on and 0 or 1)
+    nativeText(frame, n)
+    if n.text and n.text.SetAlpha then n.text:SetAlpha(on and 0 or 1) end
+    if n.chrome then showChrome(n.chrome, not on and n.skinned and true or false) end
+end
+
+local function muteNative(frame, n, text)
+    n.claim = text
+    if not n.muted then setMuted(frame, n, true) end
+end
+
+-- Every frame while the driver runs: a muted client bubble whose alpha came back is quietened again (counted for
+-- /fuibubble: `resets`).
+local function holdMuted()
+    for frame, n in pairs(natives) do
+        if n.muted then
+            local back = (frame:GetAlpha() or 0) > 0.01
+                or (n.text and n.text.GetAlpha and (n.text:GetAlpha() or 0) > 0.01)
+            if back then
+                n.resets = (n.resets or 0) + 1
+                setMuted(frame, n, true)
+            end
+        end
+    end
+end
+
+-- A shown client bubble with the pending text (one not claimed by an older own message first).
+local function findNative(p)
+    discover()
+    local want = matchKey(p.text)
+    local found, foundN
+    for frame, n in pairs(natives) do
+        if frame:IsShown() and sameMessage(want, matchKey(nativeText(frame, n))) then
+            if not n.claim then return frame, n end
+            found, foundN = found or frame, foundN or n
+        end
+    end
+    return found, foundN
+end
+
+-- The pending own message got its client bubble: our bubble takes the text and hangs on it, the client's goes quiet.
+local function attachSelf(p, frame, n, now)
+    local b = fill(p.key, p.name, p.guid, p.text, p.kind, now, true)
+    b.native, b.host, b.attachedAt, b.nativeLife = frame, frame, now, nil
+    b.nativeText = nativeText(frame, n)
+    if b.pin then b.pin:Hide() end
+    b:SetParent(WorldFrame or UIParent)
+    b.view = nil
+    muteNative(frame, n, b.nativeText)
+    -- Skin it now too: the client's own art must be gone even if the client brings its alpha back.
+    if CB.ScanNatives then CB.ScanNatives() end
+    placeSelf(b, RISE)
+    if p.entry then p.entry.path, p.entry.bubble = "client", true end
+    pending = nil
+    return finish(b, now)
+end
+
+-- An own message: the bubble appears as soon as the client draws its bubble for it (often in the same frame).
+local function queueSelf(name, guid, text, kind, now, entry)
+    if type(text) ~= "string" or text == "" then return nil end
+    name = shortName(name)
+    pending = { key = guid or name, name = name, guid = guid, text = text, kind = STYLES[kind] and kind or "say",
+        since = now, entry = entry }
+    if entry then entry.path = "waiting" end
     wake()
-    return b
+    local frame, n = findNative(pending)
+    if frame then return attachSelf(pending, frame, n, now) end
+    return nil
+end
+
+function CB.Pending() return pending end
+
+local function tickPending(now)
+    if not pending then return false end
+    local frame, n = findNative(pending)
+    if frame then
+        attachSelf(pending, frame, n, now)
+    elseif now - pending.since > SELF_WAIT then
+        local entry = pending.entry
+        if entry then
+            -- What the client's bubbles said instead, for /fuibubble.
+            entry.path, entry.want, entry.seen = "none", escaped(pending.text), {}
+            for f, n in pairs(natives) do
+                if f:IsShown() and #entry.seen < 3 then entry.seen[#entry.seen + 1] = escaped(nativeText(f, n)) end
+            end
+        end
+        pending = nil
+        return false
+    end
+    return true
+end
+
+-- easeOutBack: passes 1 a little and settles back (the "inflate" of the pop).
+local function overshoot(p)
+    local q = p - 1
+    return 1 + (OVERSHOOT + 1) * q * q * q + OVERSHOOT * q * q
 end
 
 local function animate(b, now)
     local progress = min(1, max(0, (now - b.born) / INTRO))
     local eased = 1 - (1 - progress) ^ 3
+    local fade = min(1, progress / FADE_SHARE)
     local left = b.expire - now
     local out = left < OUTRO and max(0, left / OUTRO) or 1
-    b:SetAlpha(eased * out)
-    setScale(b, 0.94 + 0.06 * eased)
-    if b.intro ~= 1 or progress < 1 then
-        b.intro = progress
-        place(b, b.view, (1 - eased) * RISE)
+    local away = 1 - out * out * (3 - 2 * out)   -- smoothstep: 0 while shown, 1 when gone
+    local scale = progress < 1 and POP_FROM + (1 - POP_FROM) * overshoot(progress) or 1
+    if b.bumpAt then
+        local t = (now - b.bumpAt) / BUMP_TIME
+        if t >= 1 or t < 0 then
+            b.bumpAt = nil
+        else
+            scale = scale * (1 + BUMP * math.sin(math.pi * t))
+        end
+    end
+    b:SetAlpha(fade * (1 - away))
+    -- The box hangs by its bottom edge, so the scale grows it out of the tail above the plate.
+    setScale(b, scale * (1 - (1 - OUT_SCALE) * away))
+    -- Auras can appear later (the speaker becomes the target): place() only re-anchors on a change.
+    if b.self then
+        placeSelf(b, (1 - eased) * RISE - away * LIFT)
     else
-        -- Auras can appear later (the speaker becomes the target): place() only re-anchors on a change.
-        place(b, b.view, 0)
+        place(b, b.view, (1 - eased) * RISE - away * LIFT)
     end
     if b.flashAt then
         local flash = 1 - (now - b.flashAt) / FLASH_TIME
@@ -489,11 +800,26 @@ local function animate(b, now)
     end
 end
 
+-- Own bubble: follows the client's bubble while it shows our text; when it goes, ours leaves from the pin.
+local function tickSelf(b, now)
+    local f = b.native
+    if f then
+        local n = natives[f]
+        if not (n and f:IsShown() and nativeText(f, n) == b.nativeText) then pinSelf(b, now) end
+    end
+    if not b:IsShown() then b:Show() end
+    animate(b, now)
+end
+
 function CB.Tick(now, elapsed)
-    local busy = false
+    holdMuted()
+    local busy = tickPending(now)
     for key, b in pairs(bubbles) do
         if now >= b.expire then
             release(key)
+        elseif b.self then
+            busy = true
+            tickSelf(b, now)
         else
             busy = true
             if ownsView(b, b.view) then
@@ -529,7 +855,6 @@ end
 ---------------------------------------------------------------------------------------------------
 -- Client bubbles: unnamed WorldFrame children with the ChatBubble-Background texture
 ---------------------------------------------------------------------------------------------------
-local natives, checked = {}, {}
 local worldCount = -1
 
 local function isBubble(frame)
@@ -547,7 +872,7 @@ local function isBubble(frame)
     return false
 end
 
-local function discover()
+function discover()
     local world = WorldFrame
     if not world or not world.GetNumChildren then return end
     local n = world:GetNumChildren()
@@ -562,7 +887,7 @@ local function discover()
     end
 end
 
-local function nativeText(frame, n)
+function nativeText(frame, n)
     if not n.text then
         for i = 1, select("#", frame:GetRegions()) do
             local region = select(i, frame:GetRegions())
@@ -627,19 +952,21 @@ function CB.ScanNatives()
     local on = enabled()
     for frame, n in pairs(natives) do
         local text = nativeText(frame, n)
-        local muted = on and frame:IsShown() and ownText(text)
-        if muted and not n.muted then
-            n.muted = true
-            frame:SetAlpha(0)
-        elseif not muted and n.muted then
-            n.muted = nil
-            frame:SetAlpha(1)
-        end
+        -- A client bubble that carried an own message stays quiet while it shows that text, also after our bubble
+        -- has left (the client may keep its bubble longer than our reading time).
+        if n.claim and not (on and frame:IsShown() and text == n.claim) then n.claim = nil end
+        local muted = on and frame:IsShown() and (n.claim ~= nil or ownText(text))
         if on then
             skin(frame, n)
             paintNative(n, text)
         else
             unskin(frame, n)
+        end
+        -- After skin(): a new bronze chrome must not show on a muted bubble.
+        if muted then
+            setMuted(frame, n, true)
+        elseif n.muted then
+            setMuted(frame, n, false)
         end
     end
 end
@@ -658,7 +985,14 @@ local function onChat(event, text, sender, ...)
     local guid = select(10, ...)
     local entry = { event = event:gsub("^CHAT_MSG_", ""), name = shortName(sender), guid = guid ~= "" and guid or nil,
         plates = platesActive() }
-    entry.bubble = CB.Show(sender, guid, text, kind, now) ~= nil
+    if isSelf(sender, entry.guid) then
+        -- Your own character has no plate: the bubble waits for the client's bubble of this message.
+        entry.self = true
+        entry.bubble = platesActive() and queueSelf(sender, entry.guid, text, kind, now, entry) ~= nil
+        if not platesActive() then entry.path = "noplates" end
+    else
+        entry.bubble = CB.Show(sender, guid, text, kind, now) ~= nil
+    end
     remember(entry)
 end
 
@@ -673,7 +1007,10 @@ end
 if ui.RegisterCallback then ui.RegisterCallback("ConfigLoaded", CB.ForgetRemovedKeys, "ChatBubbles") end
 
 function CB.Apply()
-    if not enabled() then releaseAll() end
+    if not enabled() then
+        releaseAll()
+        for _, n in pairs(natives) do n.claim = nil end
+    end
     CB.ScanNatives()
     wake()
 end
@@ -696,6 +1033,22 @@ function CB.BubbleFor(guid, name)
     if b and b:IsShown() then return b end
 end
 function CB.Natives() return natives end
+-- Font strings on a client bubble (/fuibubble: a second one would be text the mute does not hide).
+function CB.CountTexts(frame)
+    local count = 0
+    for i = 1, select("#", frame:GetRegions()) do
+        local region = select(i, frame:GetRegions())
+        if region and region.GetObjectType and region:GetObjectType() == "FontString" then count = count + 1 end
+    end
+    return count
+end
+-- How a bubble is drawn, for /fuibubble: above a plate, or the own one on the client's bubble ("client bubble"),
+-- or on the pin after the client's bubble left ("pinned after N s").
+function CB.PathOf(b)
+    if not b.self then return "plate" end
+    if b.native then return "client bubble" end
+    return ("pinned after %.1fs"):format(b.nativeLife or 0)
+end
 function CB.Log() return log end
 
 -- /fuibubble: what the client has (its bubbles in WorldFrame) and what the addon drew (ASCII labels: some client
@@ -714,18 +1067,28 @@ SlashCmdList.FOREVERUIBUBBLE = function(input)
         tostring(GetCVar and GetCVar("chatBubbles")), tostring(GetCVar and GetCVar("chatBubblesParty"))))
     for frame, n in pairs(natives) do
         local text = nativeText(frame, n)
-        ui.Print(("native shown=%s visible=%s alpha=%.2f strata=%s level=%s skinned=%s muted=%s text=%s"):format(
-            tostring(frame:IsShown()), tostring(frame:IsVisible()), frame:GetAlpha() or 0, tostring(frame:GetFrameStrata()),
+        ui.Print(("native shown=%s visible=%s alpha=%.2f textAlpha=%s strata=%s level=%s skinned=%s muted=%s self=%s resets=%d texts=%d text=%s"):format(
+            tostring(frame:IsShown()), tostring(frame:IsVisible()), frame:GetAlpha() or 0,
+            tostring(n.text and n.text.GetAlpha and n.text:GetAlpha()), tostring(frame:GetFrameStrata()),
             tostring(frame:GetFrameLevel()), tostring(n.skinned or false), tostring(n.muted or false),
-            tostring(text and text:sub(1, 40))))
+            tostring(n.claim ~= nil), n.resets or 0, CB.CountTexts(frame), tostring(text and text:sub(1, 40))))
     end
     for _, b in pairs(bubbles) do
-        ui.Print(("own %s kind=%s shown=%s strata=%s left=%.1fs"):format(tostring(b.name), b.kind,
-            tostring(b:IsShown()), tostring(b.strata), b.expire - GetTime()))
+        ui.Print(("own %s kind=%s shown=%s strata=%s left=%.1fs path=%s text=%s"):format(tostring(b.name), b.kind,
+            tostring(b:IsShown()), tostring(b.strata), b.expire - GetTime(), CB.PathOf(b), escaped(b.display, 50)))
+    end
+    if pending then
+        ui.Print(("self pending kind=%s waited=%.1fs"):format(pending.kind, GetTime() - pending.since))
     end
     ui.Print(("last channel (zoneID/name/string): %s"):format(tostring(lastChannel)))
     for _, e in ipairs(log) do
-        ui.Print(("event %s from=%s guid=%s plates=%s bubble=%s"):format(e.event, tostring(e.name),
-            e.guid and "yes" or "no", tostring(e.plates), tostring(e.bubble or false)))
+        ui.Print(("event %s from=%s guid=%s plates=%s bubble=%s%s"):format(e.event, tostring(e.name),
+            e.guid and "yes" or "no", tostring(e.plates), tostring(e.bubble or false),
+            e.self and (" self=" .. tostring(e.path)) or ""))
+        if e.want then
+            ui.Print(("  own text: %s"):format(e.want))
+            for _, seen in ipairs(e.seen or {}) do ui.Print(("  client bubble: %s"):format(seen)) end
+            if not (e.seen and e.seen[1]) then ui.Print("  client bubble: none shown") end
+        end
     end
 end

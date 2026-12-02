@@ -1092,10 +1092,35 @@ end
 InterfaceOptions_AddCategory(blizzard)
 ui.blizzardOptions = blizzard
 
+-- /fui cleanup: removes the diagnostic dumps from SavedVariables (window trees of WindowSkin, raid profile
+-- dumps of /fuiraid profile) and trims the raid layout snapshots to RF.SEEN_MAX. They live in memory all
+-- session and make the file (and /reload, logout) heavy. A window tree is saved again the first time the
+-- window opens in a later session. ASCII output: this client shows Cyrillic from addon prints as "?".
+function ui.CleanupDiagnostics()
+    local db = ui.Settings()
+    local function count(list)
+        local n = 0
+        if type(list) == "table" then for _ in pairs(list) do n = n + 1 end end
+        return n
+    end
+    local windows, raids = count(db.frameDumps) + (db.frameDump and 1 or 0), count(db.raidDumps)
+    db.frameDumps, db.frameDump, db.raidDumps = nil, nil, nil
+    local layouts = 0
+    local RF = ui.RaidFrames
+    if RF and RF.TrimSeenLayouts then layouts = RF.TrimSeenLayouts(db.rfSeenLayouts) end
+    ui.Print(("cleanup: removed %d window dumps, %d raid dumps, %d old raid layouts. /reload writes the file.")
+        :format(windows, raids, layouts))
+    return windows, raids, layouts
+end
+
 SLASH_FOREVERUI1 = "/fui"
 SLASH_FOREVERUI2 = "/foreverui"
 SlashCmdList.FOREVERUI = function(input)
     local command = (input or ""):match("^%s*(%S*)")
+    if command == "cleanup" or command == "clean" then
+        ui.CleanupDiagnostics()
+        return
+    end
     if command == "reset" then
         StaticPopup_Show("FOREVERUI_RESET_ALL")
         return

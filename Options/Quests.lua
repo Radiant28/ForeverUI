@@ -3,8 +3,8 @@ local L = ui.L
 
 ui.RegisterOptions("quests", {
     title = L("Квесты", "Quests"),
-    description = L("Автопринятие и автосдача заданий — только при Shift + клике по квестодателю (Shift можно отпустить за 1,5 с до появления окна). Дальше весь разговор идёт сам, включая цепочки. Обычный клик — всё вручную. Пункты меню разговора не нажимаются никогда. Диагностика: /fuiquest.",
-        "Quests are accepted and turned in only on Shift + click on the quest giver (Shift may be released up to 1.5 s before the window opens). The whole talk then runs by itself, chains included. A plain click leaves everything to you. Gossip options are never clicked. Diagnostics: /fuiquest."),
+    description = L("Автопринятие и автосдача заданий — только при Shift + ПКМ по квестодателю. Дальше весь разговор идёт сам, включая цепочки; окно, оставшееся открытым после принятия или сдачи, закрывается. Каждый обычный ПКМ — всё вручную, даже сразу после Shift + ПКМ. Пункты меню разговора не нажимаются никогда. Диагностика: /fuiquest.",
+        "Quests are accepted and turned in only on Shift + right click on the quest giver. The whole talk then runs by itself, chains included; a window left open after an accept or a turn-in is closed. Every plain right click leaves everything to you, even right after a Shift + right click. Gossip options are never clicked. Diagnostics: /fuiquest."),
     icon = "Interface\\Icons\\INV_Misc_Note_01",
     group = "general", order = 40,
     apply = function() if ui.AutoQuest then ui.AutoQuest.Apply() end end,

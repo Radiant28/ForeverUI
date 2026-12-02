@@ -486,17 +486,53 @@ Suite.RegisterProfilePart("cdm", function(db)
     end
 end)
 
-local function data() return Suite.Part("cdm") end
+-- Two ways to read the cdm part. Suite.Part runs the builders of every profile part (this one merges each
+-- group and item with the defaults and rebuilds the order; clicks normalises keys) on each call: about
+-- 0.23 ms in a raid. data() is that full read: edits, the options page and other rare paths keep it, so the
+-- builder still repairs whatever they changed. live() is for the hot paths (redraw up to 20 times a second,
+-- every combat log event, ready sounds, form changes): it returns the same table without the builders while
+-- that table is still the cdm part of the active profile. A profile switch, import or new SavedVariables
+-- gives another table (full read again); CDM.Refresh and CDM.Rebuild, which every edit calls, forget it,
+-- so the next redraw after an edit runs the builder like before. Every full read refreshes the cache.
+local data, live
+do
+    local cached
+    data = function()
+        cached = Suite.Part("cdm")
+        return cached
+    end
+    live = function()
+        if cached then
+            local suite = ui.Settings().suite
+            local chars, profiles = type(suite) == "table" and suite.chars, type(suite) == "table" and suite.profiles
+            local char = type(chars) == "table" and chars[Suite.CharKey()]
+            local profile = type(char) == "table" and type(profiles) == "table" and profiles[char.profile]
+            if type(profile) == "table" and profile.cdm == cached
+                and type(cached.groups) == "table" and type(cached.order) == "table" then
+                return cached
+            end
+        end
+        return data()
+    end
+    function CDM.ForgetSettings() cached = nil end
+end
 CDM.Data = data
+CDM.Live = live
+
+-- Groups in display order (ids without a group are skipped, as the builder drops them anyway).
+local function groupList(db)
+    local list, groups = {}, db.groups
+    for _, id in ipairs(db.order) do
+        local group = groups[id]
+        if group then list[#list + 1] = group end
+    end
+    return list
+end
 
 ---------------------------------------------------------------------------------------------------
 -- Group and item operations (used by the options page)
 ---------------------------------------------------------------------------------------------------
-function CDM.Groups()
-    local db, list = data(), {}
-    for _, id in ipairs(db.order) do list[#list + 1] = db.groups[id] end
-    return list
-end
+function CDM.Groups() return groupList(data()) end
 
 function CDM.Group(id) return data().groups[id] end
 
@@ -789,7 +825,7 @@ local autoAdapt = true
 -- Role of the current spec. A feral druid is a tank with Protector of the Pack or in bear form, a
 -- death knight in Frost Presence; the user's choice (db.role) wins over all of it.
 local function resolveRole()
-    local db = data()
+    local db = live()
     autoAdapt = db.autoAdapt ~= false
     if db.role and db.role ~= "auto" then return db.role end
     local class, tree = currentClass, currentTree or 0
@@ -865,7 +901,7 @@ CDM.CategoryOf = categoryOf
 -- Display mode: the user's choice, or the mode bound to the kind of zone ("auto").
 local currentMode
 function CDM.ActiveMode()
-    local db = data()
+    local db = live()
     local mode = db.mode
     if mode == "auto" or not MODE_RULES[mode or ""] then
         mode = db.autoModes[Suite.ZoneType()] or "full"
@@ -1330,13 +1366,13 @@ end
 function CDM.ReadySound(group, entry)
     local sound = soundLevel(entry and entry.soundReady) or soundLevel(group and group.soundReady)
     if sound then return sound end
-    local db = data()
+    local db = live()
     return db and soundLevel(db.soundReady) or ""
 end
 
 -- Ready sounds only in combat: for every skill (cdm.soundCombatOnly) or for this group.
 function CDM.SoundCombatOnly(group)
-    local db = data()
+    local db = live()
     return (db and db.soundCombatOnly) or (group and group.soundCombatOnly) or false
 end
 
@@ -1684,7 +1720,7 @@ end
 local function placeDefaults()
     -- tracker containers are plain frames: placing them is allowed in combat too
     local iconY, barY = DEFAULT_TOP, DEFAULT_TOP
-    for _, group in ipairs(CDM.Groups()) do
+    for _, group in ipairs(groupList(live())) do
         local container = containers[group.id]
         if container and group.enabled then
             local height = container:GetHeight() or 40
@@ -1718,7 +1754,7 @@ local function drawAll()
     local now = GetTime()
     hasTimers, needPoll = testing, false
     local active = {}
-    for _, group in ipairs(CDM.Groups()) do
+    for _, group in ipairs(groupList(live())) do
         active[group.id] = true
         drawGroup(group, now)
     end
@@ -1756,7 +1792,11 @@ driver:SetScript("OnUpdate", function(_, elapsed)
     end
 end)
 
-function CDM.Refresh() dirty = true end
+-- Called after edits: the next redraw reads the settings in full (the builder repairs the edit).
+function CDM.Refresh()
+    CDM.ForgetSettings()
+    dirty = true
+end
 
 -- Restyle every element (geometry or font changed), then redraw.
 function CDM.Rebuild()
@@ -2000,8 +2040,11 @@ local function onCombatLog(_, event, sourceGUID, _, _, _, _, _, spellId, spellNa
         if not (UnitGUID("pet") and sourceGUID == UnitGUID("pet")) then return end
     end
     local now = GetTime()
-    for _, group in ipairs(CDM.Groups()) do
-        for _, entry in ipairs(group.items) do
+    local db = live()
+    local groups = db.groups
+    for _, groupId in ipairs(db.order) do
+        local group = groups[groupId]
+        for _, entry in ipairs(group and group.items or {}) do
             local kind = entry.kind
             if (kind == "icd" and event ~= "SPELL_SUMMON") or (kind == "summon" and event == "SPELL_SUMMON") then
                 for _, spell in ipairs(spellList(entry.spell)) do

@@ -521,15 +521,68 @@ do
     assert(printed[1] and printed[1]:find("guard=true", 1, true) and not printed[1]:find("watch"), "debug line")
     for _, text in ipairs(printed) do assert(not text:find("[\128-\255]"), "debug output is ASCII") end
 end
+-- Bindings are cleared only on a button the cursor entered since the last release (each clear makes the
+-- client fire UPDATE_BINDINGS): a release or a roster burst must not touch every button.
 released = {}
 CC.ReleaseStale()
+button.scripts.OnLeave(button)
+assert(next(released) == nil, "a button never entered is not cleared")
+button.scripts.OnEnter(button)
+released, hovering = {}, nil
+CC.ReleaseStale()
 assert(released[button], "bindings of a button the cursor left are dropped out of combat")
+released = {}
+CC.ReleaseStale()
+assert(not released[button], "once released, not cleared again")
+button.scripts.OnEnter(button)
 released, hovering = {}, button
 CC.ReleaseStale()
 assert(not released[button], "the button under the cursor keeps its bindings")
-hovering = nil
+CC.ReleaseStale(true)
+assert(released[button], "all: every button is cleared")
+button.scripts.OnEnter(button)
+released, hovering = {}, nil
 button.scripts.OnLeave(button)
 assert(released[button], "the plain OnLeave hook drops them too")
+-- 2026-12-02: clicks act on press; the client registering its clicks again gets ours back (after combat in combat)
+do
+    local registered = {}
+    methods.RegisterForClicks = function(self, ...) registered[self] = table.concat({ ... }, ",") end
+    local fresh = CreateFrame("Button", nil, UIParent)
+    fresh.scripts.OnClick = function() end
+    CC.Attach(fresh)
+    assert(registered[fresh] == "AnyDown", "clicks and keys act on press by default")
+    local before = CC.stats.reregistered
+    fresh:RegisterForClicks("LeftButtonDown", "RightButtonUp")   -- the client sets its button up again
+    assert(registered[fresh] == "AnyDown" and CC.stats.reregistered == before + 1, "ours come back at once")
+    combat = true
+    fresh:RegisterForClicks("LeftButtonDown", "RightButtonUp")
+    assert(registered[fresh] == "LeftButtonDown,RightButtonUp", "nothing is registered in combat")
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    tick(0.05)
+    assert(registered[fresh] == "AnyDown", "after combat")
+    CC.Live().downClick = false
+    CC.Apply()
+    assert(registered[fresh] == "AnyUp", "on release when switched off")
+    CC.Live().downClick = true
+    CC.Apply()
+    assert(registered[fresh] == "AnyDown")
+    methods.RegisterForClicks = nil
+end
+-- roster events of a burst: one release and one hint refresh on the next frame
+do
+    button.scripts.OnEnter(button)
+    released, hovering = {}, nil
+    fire("RAID_ROSTER_UPDATE")
+    fire("PARTY_MEMBERS_CHANGED")
+    fire("RAID_ROSTER_UPDATE")
+    assert(not released[button], "nothing is cleared inside the burst")
+    tick(0.02)
+    assert(released[button], "one release after the burst")
+end
+button.scripts.OnEnter(button)
+hovering = nil
 combat, released = true, {}
 CC.ReleaseStale()
 button.scripts.OnLeave(button)
@@ -1363,6 +1416,158 @@ do
     for i = 1, #cdmPage.listItems do cdmPage:SelectItem(i) end
     cdmPage:SelectItem(cdmIds.overview)
 end
+-- Leader and ready check badges (2026-12-02): ranks from the roster pass, the ready check by events, the
+-- client's own icon placed and faded instead of a second one, settings live.
+do
+    local realRaid, realInfo, realStatus = GetNumRaidMembers, GetRaidRosterInfo, GetReadyCheckStatus
+    local rank, answer = { 2, 0, 1 }, {}
+    GetNumRaidMembers = function() return 3 end
+    GetRaidRosterInfo = function(i) return "Member" .. i, rank[i] end
+    GetReadyCheckStatus = function(unit) return answer[unit] end
+    button.attributes.unit, others[2].attributes.unit, others[3].attributes.unit = "raid1", "raid2", "raid3"
+    for _, frame in ipairs({ button, others[2], others[3] }) do frame.unit, frame.displayedUnit = nil, nil end
+    local cfgB = RF.Settings()
+    fire("RAID_ROSTER_UPDATE")
+    tick(0.05)
+    local d1, d2, d3 = decoOf(button), decoOf(others[2]), decoOf(others[3])
+    assert(d1.unit == "raid1" and d2.unit == "raid2" and d3.unit == "raid3", "three members on three buttons")
+    assert(cfgB.rfLeader == true and cfgB.rfReady == true and cfgB.rfLeaderSize == 12, "badge defaults")
+    assert(d1.leader.shown and d1.leader.texture == RF.leaderTextures[2], "the leader has the crown")
+    assert(d3.leader.shown and d3.leader.texture == RF.leaderTextures[1], "a raid assistant has the flag")
+    assert(not d2.leader.shown, "a plain member has no badge")
+    assert(d1.leader.points[1][1] == "TOPLEFT" and d1.leader.width == 12, "the leader badge at the top left")
+    assert(d1.badges.level > d1.layer.level + 49, "badges above every indicator")
+    -- the leader changes by the event of the client (one roster pass)
+    rank = { 0, 2, 1 }
+    fire("PARTY_LEADER_CHANGED")
+    tick(0.05)
+    assert(not d1.leader.shown and d2.leader.shown and d2.leader.texture == RF.leaderTextures[2], "the crown moves")
+    -- settings live: no assistants, size and place, off
+    cfgB.rfLeaderAssist = false
+    RF.Apply()
+    tick(0.05)
+    assert(not d3.leader.shown and d2.leader.shown, "assistants hidden, the leader stays")
+    cfgB.rfLeaderSize, cfgB.rfLeaderAnchor, cfgB.rfLeaderX = 20, "TOPRIGHT", 3
+    RF.Apply()
+    tick(0.05)
+    assert(d2.leader.width == 20 and d2.leader.points[1][1] == "TOPRIGHT" and d2.leader.points[1][4] == 3,
+        "size and place follow the settings at once")
+    cfgB.rfLeader = false
+    RF.Apply()
+    tick(0.05)
+    assert(not d2.leader.shown, "turned off: no leader badge")
+    cfgB.rfLeader, cfgB.rfLeaderAssist, cfgB.rfLeaderSize, cfgB.rfLeaderAnchor, cfgB.rfLeaderX = true, true, 12, "TOPLEFT", -2
+    RF.Apply()
+    tick(0.05)
+    assert(d2.leader.shown and d3.leader.shown, "back on")
+
+    -- ready check: waiting -> ready / not ready -> held after the end -> faded and gone
+    answer = { raid1 = "ready", raid2 = "waiting", raid3 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    assert(d1.ready.shown and d1.ready.texture == RF.ReadyTexture("ready"), "the initiator is ready")
+    assert(d2.ready.shown and d2.ready.texture == RF.ReadyTexture("waiting"), "the others are waited for")
+    assert(RF.ReadyTexture("waiting"):find("ReadyCheck%-Waiting"), "the client's ready check files")
+    assert(d1.ready.points[1][1] == "CENTER" and d1.ready.width == 16, "the ready badge in the middle")
+    answer.raid2 = "notready"
+    fire("READY_CHECK_CONFIRM", "raid2")
+    tick(0.05)
+    assert(d2.ready.texture == RF.ReadyTexture("notready") and d3.ready.texture == RF.ReadyTexture("waiting"),
+        "an answer comes in by READY_CHECK_CONFIRM")
+    answer = {}   -- the client forgets the check after it ends; raid3 never answered
+    fire("READY_CHECK_FINISHED")
+    tick(0.05)
+    assert(d3.ready.shown and d3.ready.texture == RF.ReadyTexture("notready"), "no answer is not ready")
+    assert(d1.ready.shown and d1.ready.texture == RF.ReadyTexture("ready") and d1.ready.alpha == 1,
+        "the result stays after the end")
+    tick(RF.ReadyStay() - 1)
+    assert(d1.ready.shown and d1.ready.alpha < 1 and d1.ready.alpha > 0, "it fades out at the end of the hold")
+    tick(1.1)
+    assert(not d1.ready.shown and not d2.ready.shown and not d3.ready.shown and d1.ready.alpha == 1,
+        "gone after the hold")
+    assert(not RF.readyCheck.shown and next(RF.readyCheck.status) == nil, "the check is forgotten")
+    -- turning the setting off hides it during a check, on again shows it
+    answer = { raid1 = "ready", raid2 = "waiting", raid3 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    cfgB.rfReady = false
+    RF.Apply()
+    tick(0.05)
+    assert(not d1.ready.shown and not d2.ready.shown, "turned off: no ready badges")
+    cfgB.rfReady = true
+    RF.Apply()
+    tick(0.05)
+    assert(d2.ready.shown and d2.ready.texture == RF.ReadyTexture("waiting"), "on again during the check")
+    cfgB.rfEnabled = false
+    RF.Apply()
+    tick(0.05)
+    assert(not d1.ready.shown and not d1.leader.shown, "the extension off hides both")
+    cfgB.rfEnabled = true
+    RF.Apply()
+    answer = {}
+    fire("READY_CHECK_FINISHED")
+    tick(RF.ReadyStay() + 0.5)
+    tick(0.05)
+    assert(not d2.ready.shown, "the second check is over too")
+
+    -- the client's own icon: no second one; ForeverUI only places (out of combat) and fades it
+    local clientIcon = button:CreateTexture()
+    clientIcon:Hide()
+    button.readyCheckIcon = clientIcon
+    RF.Restyle(d1)
+    tick(0.05)
+    assert(clientIcon.points[1] and clientIcon.points[1][1] == "CENTER" and clientIcon.width == 16,
+        "the client's icon goes where the settings say")
+    answer = { raid1 = "ready", raid2 = "waiting", raid3 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    clientIcon:Show()   -- the client draws its own icon
+    tick(0.05)
+    assert(not d1.ready.shown and not d2.ready.shown and RF.readyCheck.client, "no second icon over the client's")
+    assert(clientIcon.alpha == 1, "the client's icon is visible")
+    cfgB.rfReady = false
+    RF.Apply()
+    tick(0.05)
+    assert(clientIcon.alpha == 0, "turned off: the client's icon is faded")
+    cfgB.rfReady = true
+    combat = true
+    cfgB.rfReadyX = 6
+    RF.Apply()
+    tick(0.05)
+    assert(clientIcon.alpha == 1 and clientIcon.points[1][4] ~= 6, "in combat the client's icon is not moved")
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    tick(0.05)
+    assert(clientIcon.points[1][4] == 6, "moved after combat")
+    cfgB.rfReadyX = 0
+    RF.Apply()
+    answer = {}
+    fire("READY_CHECK_FINISHED")
+    tick(RF.ReadyStay() + 0.5)
+    button.readyCheckIcon = nil
+    -- /fuiraid tells whether the client has its own icons (ASCII)
+    local line = RF.DescribeBadges()
+    assert(line:find("client leader=%-") and not line:find("[\128-\255]"), "badge diagnostics line")
+    -- the preview draws the badges of its sample
+    local sampleB = RF.BuildPreview(UIParent, 120, 48, "tank")
+    assert(sampleB.deco.leader.shown and sampleB.deco.leader.texture == RF.leaderTextures[2]
+        and sampleB.deco.ready.shown and sampleB.deco.ready.texture == RF.ReadyTexture("ready"),
+        "the tank sample leads and is ready")
+    sampleB:SetMask({ drink = true })
+    sampleB:Refresh()
+    assert(not sampleB.deco.leader.shown and not sampleB.deco.ready.shown, "other items do not show the badges")
+    sampleB:SetMask({ ready = true })
+    sampleB:SetData("dps")
+    sampleB:Refresh()
+    assert(sampleB.deco.ready.texture == RF.ReadyTexture("notready") and not sampleB.deco.leader.shown,
+        "the ready item shows the answer only")
+    if RF.previews[#RF.previews] == sampleB then table.remove(RF.previews) end
+    -- out of the raid: no badges left
+    GetNumRaidMembers, GetRaidRosterInfo, GetReadyCheckStatus = realRaid, realInfo, realStatus
+    fire("RAID_ROSTER_UPDATE")
+    tick(0.05)
+    assert(not d2.leader.shown and not d3.leader.shown, "no ranks out of a raid")
+end
+
 -- The raid page is a list of parts (Cell style); the preview panel beside the window shows the chosen part.
 local raidPage
 ui.OpenOptions("raidframes")
@@ -1376,11 +1581,11 @@ do
     end
     raidPage = findPage(ForeverUIOptions)
 end
-assert(raidPage and #raidPage.listItems == 12 and not raidPage.sectionTabs, "the raid page lists its parts instead of tabs")
+assert(raidPage and #raidPage.listItems == 14 and not raidPage.sectionTabs, "the raid page lists its parts instead of tabs")
 local ids = {}
 for i, item in ipairs(raidPage.listItems) do ids[item.section.id] = i end
-for _, id in ipairs({ "overview", "visibility", "position", "roleicon", "bars", "power", "hover", "drink", "buffs",
-    "tracked", "debuffs", "indicators" }) do
+for _, id in ipairs({ "overview", "visibility", "position", "roleicon", "bars", "power", "hover", "drink", "leader",
+    "ready", "buffs", "tracked", "debuffs", "indicators" }) do
     assert(ids[id], "list item " .. id)
 end
 for _, id in ipairs({ "roles", "threat", "range", "dispel", "exclusions", "heal", "shield", "name" }) do
@@ -1438,6 +1643,21 @@ do
     assert(signature(frames[1]) == "" and frames[1].deco.drink.shown, "only the drinking label is drawn")
     assert(frames[1].name.text == ui.L("Лекарь", "Healer") and frames[1].healthBar.barColor,
         "the sample stands for the client's frame: its name and class-coloured health")
+end
+raidPage:SelectItem(ids.leader)
+do
+    local frames = shownFrames()
+    assert(#frames == 2 and frames[1].deco.leader.shown and frames[2].deco.leader.shown
+        and frames[2].deco.leader.texture == RF.leaderTextures[1] and not frames[1].deco.ready.shown,
+        "the leader item shows the leader and an assistant only")
+end
+raidPage:SelectItem(ids.ready)
+do
+    local frames = shownFrames()
+    assert(#frames == 3 and frames[1].deco.ready.texture == RF.ReadyTexture("waiting")
+        and frames[2].deco.ready.texture == RF.ReadyTexture("ready")
+        and frames[3].deco.ready.texture == RF.ReadyTexture("notready") and not frames[1].deco.leader.shown,
+        "the ready check item shows the three answers")
 end
 -- unit states: dead hides the bars' extras, combat stops drinking
 raidPage:SelectItem(ids.drink)
@@ -1829,6 +2049,24 @@ do
     assert(container:IsShown(), "raid frames always shown")
     container:Hide()
     assert(container:IsShown(), "the client hiding them is undone")
+    -- a player leaving: the client hides the container on each roster event of the burst. It is shown again at
+    -- once each time, the client update of the container (a full relayout) runs once, after the burst.
+    do
+        local updates, savedTry = 0, CompactRaidFrameContainer_TryUpdate
+        CompactRaidFrameContainer_TryUpdate = function() updates = updates + 1 end
+        holdRoster = true
+        for _ = 1, 3 do
+            container:Hide()
+            fire("RAID_ROSTER_UPDATE")
+        end
+        assert(container:IsShown() and updates == 0, "shown again at once, no client update inside the burst")
+        RF.RosterPass()
+        assert(updates == 1, "one client update for the burst")
+        RF.RosterPass()
+        assert(updates == 1, "and none when nothing was hidden")
+        holdRoster = false
+        CompactRaidFrameContainer_TryUpdate = savedTry
+    end
     raidSettings.rfPartyShow, raidSettings.rfRaidShow = "hidden", "hidden"
     RF.ApplyVisibility()
     assert(not party:IsShown() and not container:IsShown(), "both turned off")
@@ -2250,9 +2488,13 @@ do
         assert(plan.width == 216 and plan.groups[3].x == 0 and plan.groups[3].y == 194 and plan.groups[8].y == 3 * 194,
             "forty sample players: two groups per line, four lines")
         container:SetWidth(900)   -- the client resizes its container: that is its own size now, ours goes back
+        container:SetHeight(396)  -- several calls in a row (width, height): ours comes back once, on the next update
+        assert(container.width == 900 and RF.lines.clientW == 900, "nothing is set back inside the client's calls")
+        tick(0.01)
         assert(container.width == 270 and RF.lines.clientW == 900, "the client's new width is kept, ours stays on top")
         combat = true
         container:SetHeight(300)
+        tick(0.01)
         assert(container.height == 300 and RF.lines.clientH == 300, "in combat the client's size stays")
         combat = false
         fire("PLAYER_REGEN_ENABLED")
@@ -2414,21 +2656,132 @@ do
 
     -- auras of one button are drawn at most every RF.AURA_INTERVAL seconds
     RF.AURA_INTERVAL = 0.1
-    local walks, realDraw = 0, RF.DrawAuras
-    RF.DrawAuras = function(...) walks = walks + 1 return realDraw(...) end
+    -- Walks are counted by the "auras" part of /fuiraid perf (an unchanged walk draws nothing).
+    local function walkCount()
+        local entry = RF.perf.parts.auras
+        return entry and entry.calls or 0
+    end
+    RF.PerfBegin()
     fire("UNIT_AURA", "raid1")
     tick(0.01)
-    local first = walks
+    local first = walkCount()
     assert(first > 0, "the first change is drawn at once")
     for _ = 1, 5 do
         fire("UNIT_AURA", "raid1")
         tick(0.01)
     end
-    assert(walks == first, "changes inside the interval wait")
+    assert(walkCount() == first, "changes inside the interval wait")
     tick(0.1)
-    assert(walks > first and not d.auraDirty, "and are drawn once the interval is over")
-    RF.DrawAuras = realDraw
+    assert(walkCount() > first and not d.auraDirty, "and are drawn once the interval is over")
+
+    -- at most RF.AURA_BUDGET aura walks per frame (a leaver shifts the raid tokens of every later button),
+    -- the next frame goes on after the last button walked, so every button gets its turn
+    do
+        local second = CreateFrame("Button", "CompactRaidFrame31", UIParent)
+        second.healthBar = CreateFrame("StatusBar", nil, second)
+        second.healthBar.width, second.healthBar.height = 70, 30
+        second.attributes.unit = "raid2"
+        RF.Register(second)
+        tick(0.2)
+        local savedInterval, savedBudget = RF.AURA_INTERVAL, RF.AURA_BUDGET
+        RF.AURA_INTERVAL, RF.AURA_BUDGET = 0, 1
+        local shown = {}
+        RF.EachFrame(function(f, dd) if f:IsVisible() then shown[#shown + 1] = dd end end)
+        assert(#shown >= 2, "two buttons or more are shown")
+        for _, dd in ipairs(shown) do dd.auraDirty, dd.auraAt = true, nil end
+        RF.MarkDirty()
+        local base = walkCount()
+        tick(0.01)
+        assert(walkCount() - base == 1, "one walk in this frame")
+        for _ = 2, #shown do tick(0.01) end
+        assert(walkCount() - base == #shown, "one per frame after it")
+        for _, dd in ipairs(shown) do assert(not dd.auraDirty, "every button had its turn") end
+        RF.AURA_INTERVAL, RF.AURA_BUDGET = savedInterval, savedBudget
+        second:Hide()
+    end
+    RF.PerfEnd()
     RF.AURA_INTERVAL = 0
+
+    -- 2026-12-02: a walk that finds what is drawn draws nothing; any change of an aura draws again
+    do
+        local draws, realDraw = 0, RF.DrawAuras
+        RF.DrawAuras = function(deco, ...)
+            if deco == d then draws = draws + 1 end   -- other buttons of earlier tests show raid1 too
+            return realDraw(deco, ...)
+        end
+        local list = auras.raid1.HELPFUL
+        local shield = { name = "Power Word: Shield", icon = "pws", duration = 30, expiration = now + 30, caster = "player", id = 48066 }
+        table.insert(list, shield)
+        fire("UNIT_AURA", "raid1")
+        tick(0.05)
+        local afterNew = draws
+        assert(afterNew > 0, "a new aura is drawn")
+        fire("UNIT_AURA", "raid1")
+        tick(0.05)
+        fire("UNIT_AURA", "target")
+        tick(0.05)
+        assert(draws == afterNew, "the same auras again: nothing is drawn")
+        shield.expiration = now + 30   -- refreshed
+        fire("UNIT_AURA", "raid1")
+        tick(0.05)
+        assert(draws == afterNew + 1, "a refreshed aura is drawn")
+        shield.count = 2
+        fire("UNIT_AURA", "raid1")
+        tick(0.05)
+        assert(draws == afterNew + 2, "new stacks are drawn")
+        RF.Apply()
+        tick(0.05)
+        assert(draws == afterNew + 3, "new settings draw again")
+        for i, aura in ipairs(list) do if aura == shield then table.remove(list, i) end end
+        fire("UNIT_AURA", "raid1")
+        tick(0.05)
+        assert(draws == afterNew + 4, "a removed aura is drawn")
+        -- the same player under another token (the tokens shift when someone leaves): no new walk. The mock
+        -- GUID follows the token, so the old token is planted on the button with the same member.
+        RF.PerfBegin()
+        d.unit = "raid9"
+        d.unitDirty = true
+        RF.MarkDirty()
+        tick(0.05)
+        assert(d.unit == "raid1" and walkCount() == 0 and draws == afterNew + 4,
+            "same member, new token: nothing read again")
+        RF.PerfEnd()
+        RF.DrawAuras = realDraw
+    end
+
+    -- 2026-12-02: the raid settings are read without running the profile builders again
+    do
+        local runs, realPart = 0, Suite.Part
+        Suite.Part = function(...) runs = runs + 1 return realPart(...) end
+        local first = RF.Settings()
+        for _ = 1, 10 do assert(RF.Settings() == first, "the same table") end
+        assert(runs == 0, "no builder run while the profile stays")
+        RF.Apply()
+        assert(runs == 1, "RF.Apply fills the part once")
+        Suite.Part = realPart
+    end
+
+    -- 2026-12-02: the hooks on the client's aura updates fade only new client icons
+    do
+        local hadClient = _G.CompactUnitFrame_UpdateBuffs
+        if not hadClient then _G.CompactUnitFrame_UpdateBuffs = function() end end
+        RF.Rehook()
+        frame.buffFrames = { CreateFrame("Frame", nil, frame) }
+        RF.Restyle(d)
+        assert(frame.buffFrames[1].alpha == 0, "client icon faded")
+        local fades = 0
+        local realFade = frame.buffFrames[1].SetAlpha
+        frame.buffFrames[1].SetAlpha = function(self, a) fades = fades + 1 return realFade(self, a) end
+        CompactUnitFrame_UpdateBuffs(frame)
+        CompactUnitFrame_UpdateBuffs(frame)
+        assert(fades == 0, "no new client icon: nothing is touched")
+        frame.buffFrames[2] = CreateFrame("Frame", nil, frame)
+        CompactUnitFrame_UpdateBuffs(frame)
+        assert(frame.buffFrames[2].alpha == 0 and fades == 0, "only the new client icon is faded")
+        frame.buffFrames[1].SetAlpha = realFade
+        if not hadClient then _G.CompactUnitFrame_UpdateBuffs = nil end
+        frame.buffFrames = nil
+    end
 
     -- an icon is not re-anchored when nothing moved
     fire("UNIT_AURA", "raid1")
@@ -2544,6 +2897,22 @@ do
     -- the client frame profile loads later and runs the setup again on the decorated frame
     CompactUnitFrame_SetUpFrame(member, DefaultCompactUnitFrameSetup)
     assert(member.healthBar.barTexture == styled, "the client setup does not leave its own texture")
+    -- a relayout of the client runs the setup on every button: only what it undid is styled again
+    do
+        local d = decoOf(member)
+        local backdrops, realBackdrop = 0, d.hoverEdge.SetBackdrop
+        d.hoverEdge.SetBackdrop = function(self, ...) backdrops = backdrops + 1 return realBackdrop(self, ...) end
+        tick(0.05)
+        assert(d.unit == "player" and not d.unitDirty, "the member is read")
+        CompactUnitFrame_SetUpFrame(member, DefaultCompactUnitFrameSetup)
+        assert(backdrops == 0 and member.healthBar.barTexture == styled, "no backdrop, the texture comes back")
+        assert(not d.unitDirty, "the same member: not read again")
+        RF.Apply()
+        assert(backdrops == 1, "changed settings style the whole button")
+        CompactUnitFrame_SetUpFrame(member, DefaultCompactUnitFrameSetup)
+        assert(backdrops == 1, "and the next setup is cheap again")
+        d.hoverEdge.SetBackdrop = realBackdrop
+    end
     DefaultCompactUnitFrameSetup(member)
     assert(member.healthBar.barTexture == styled, "nor does the setup function alone")
     -- a reset through a path that is not hooked: the half-second sweep restyles
@@ -2583,6 +2952,133 @@ do
     assert(not table.concat(printed, " | "):find("Roles:"), "no role diagnostics any more")
 end
 
-print(("Suite OK: serializer, export strings, profiles and spec switch, cooldown engine (GCD, buffs, reminders, ICD, "
+---------------------------------------------------------------------------------------------------
+-- Combat queue: spread over frames after ui.QUEUE_BUDGET ms of work, waits again if combat comes back
+---------------------------------------------------------------------------------------------------
+do
+    local ran, flushed = {}, 0
+    ui.RegisterCallback("CombatQueueFlushed", function() flushed = flushed + 1 end, "TestQueueFlushed")
+    combat = true
+    ui.RunOutOfCombat("testSlow", function() ran[#ran + 1] = "slow" now = now + 0.01 end)  -- 10 ms of work
+    ui.RunOutOfCombat("testA", function() ran[#ran + 1] = "a" end)
+    ui.RunOutOfCombat("testB", function() ran[#ran + 1] = "b" end)
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(#ran == 1 and ran[1] == "slow" and ui.HasCombatQueue() and flushed == 0, "the rest waits for the next frame")
+    tick(0.01)
+    assert(#ran == 3 and ran[2] == "a" and ran[3] == "b" and not ui.HasCombatQueue() and flushed == 1,
+        "in order on the next frame, then flushed")
+    -- combat comes back while the queue is spread: the rest waits for its end
+    ran = {}
+    combat = true
+    ui.RunOutOfCombat("testSlow", function() ran[#ran + 1] = "slow" now = now + 0.01 end)
+    ui.RunOutOfCombat("testA", function() ran[#ran + 1] = "a" end)
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    combat = true
+    tick(0.01)
+    assert(#ran == 1 and ui.HasCombatQueue(), "nothing runs in combat")
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(#ran == 2 and ran[2] == "a" and not ui.HasCombatQueue(), "after combat")
+    -- a token still queued is replaced by a run out of combat
+    ran = {}
+    combat = true
+    ui.RunOutOfCombat("testSlow", function() ran[#ran + 1] = "slow" now = now + 0.01 end)
+    ui.RunOutOfCombat("testA", function() ran[#ran + 1] = "old a" end)
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    ui.RunOutOfCombat("testA", function() ran[#ran + 1] = "new a" end)
+    tick(0.01)
+    assert(#ran == 2 and ran[2] == "new a" and not ui.HasCombatQueue(), "the queued old run is dropped")
+end
+
+---------------------------------------------------------------------------------------------------
+-- Raid layout snapshots are capped; /fui cleanup removes the diagnostic dumps
+---------------------------------------------------------------------------------------------------
+do
+    local seen = {}
+    for i = 1, 70 do seen["k" .. i] = { at = i, cells = {} } end
+    seen.old = { cells = {} }   -- saved before the time stamp: the oldest
+    assert(RF.TrimSeenLayouts(seen, 60) == 11, "eleven over the limit")
+    local left = 0
+    for _ in pairs(seen) do left = left + 1 end
+    assert(left == 60 and not seen.old and not seen.k10 and seen.k11 and seen.k70, "the oldest go first")
+    assert(RF.TrimSeenLayouts(seen, 60) == 0, "nothing more")
+    local db = ui.Settings()
+    db.frameDumps = { CharacterFrame = { "a" }, MailFrame = { "b" } }
+    db.frameDump = { "c" }
+    db.raidDumps = { party = {} }
+    db.rfSeenLayouts = seen
+    local printed
+    local realPrint = ui.Print
+    ui.Print = function(text) printed = text end
+    SlashCmdList.FOREVERUI("cleanup")
+    ui.Print = realPrint
+    assert(db.frameDumps == nil and db.frameDump == nil and db.raidDumps == nil, "the dumps are gone")
+    assert(printed and printed:find("3 window dumps") and printed:find("1 raid dumps") and not printed:find("[\128-\255]"),
+        "the counts, in ASCII")
+    db.rfSeenLayouts = nil
+end
+
+-- 2026-12-02: Cooldown Manager and click-casting read their settings on hot paths without the profile builders
+do
+    local runs, realPart = 0, Suite.Part
+    Suite.Part = function(...) runs = runs + 1 return realPart(...) end
+    local wasCombat = combat
+    combat = false
+    -- the client runs OnUpdate only on shown frames (the options page has hidden helpers that read in full)
+    local function tickShown(seconds)
+        now = now + seconds
+        for _, object in ipairs(objects) do
+            local update = object.scripts and object.scripts.OnUpdate
+            if update and object:IsVisible() then update(object, seconds) end
+        end
+    end
+    -- Cooldown Manager: redraw and combat log
+    local cdmDb = CDM.Data()
+    runs = 0
+    for _ = 1, 10 do assert(CDM.Live() == cdmDb, "the same cdm table") end
+    fire("COMBAT_LOG_EVENT_UNFILTERED", now, "SPELL_DAMAGE", UnitGUID("player"), "me", 0, "x", "x", 0, 12345, "Smite")
+    fire("SPELL_UPDATE_COOLDOWN")
+    tickShown(0.06)
+    assert(runs == 0, "redraw and combat log run no builder")
+    -- an edit: the redraw after CDM.Refresh reads in full once, and the builder repairs the edit
+    local first = CDM.Groups()[1]
+    first.size = nil
+    runs = 0
+    CDM.Refresh()
+    tickShown(0.06)
+    assert(first.size == 36 and runs == 1, "one full read after an edit")
+    -- click-casting: hover, combat and roster events
+    local clicks = CC.Data()
+    local show = clicks.hints.show
+    clicks.hints.show = "hover"
+    runs = 0
+    for _ = 1, 5 do CC.SetHovered(true) CC.SetHovered(false) end
+    fire("PLAYER_REGEN_DISABLED")
+    fire("PLAYER_REGEN_ENABLED")
+    fire("RAID_ROSTER_UPDATE")
+    tickShown(0.05)
+    assert(CC.Live() == clicks and runs == 0, "hover, combat and roster events run no builder")
+    -- CC.Apply reads in full: a key captured in the Russian layout is stored by its English name
+    local list = CC.List()
+    list[#list + 1] = { key = "Й", mods = "alt-ctrl-", action = "spell", value = "Renew" }
+    CC.Apply()
+    assert(list[#list].key == "Q", "CC.Apply runs the builder")
+    table.remove(list)
+    CC.Apply()
+    clicks.hints.show = show
+    -- another profile: its own tables at once
+    assert(Suite.NewProfile("Live reads", Suite.ActiveProfileName()) and Suite.SetProfile("Live reads"))
+    assert(CDM.Live() == Suite.Profile().cdm and CDM.Live() ~= cdmDb, "the cdm table of the new profile")
+    assert(CC.Live() == Suite.Profile().clicks and CC.Live() ~= clicks, "the clicks table of the new profile")
+    Suite.SetProfile(Suite.DEFAULT_PROFILE)
+    assert(Suite.DeleteProfile("Live reads") and CDM.Live() == cdmDb and CC.Live() == clicks, "and back")
+    Suite.Part = realPart
+    combat = wasCombat
+end
+
+print(("Suite OK:serializer, export strings, profiles and spec switch, cooldown engine (GCD, buffs, reminders, ICD, "
     .. "alerts, load conditions), click-cast plan and combat queue, raid decoration (debuff order, indicators, visibility), "
-    .. "option pages, late party frames at login, action bar key binding, options window resizing, raid anchor left edge and drag handle, groups per line, sample frames, power bar (lighter and custom colour, own height and gap out of combat, divider, background, client relayout), removed parts gone (role icon, sort, threat, range, dispel, exclusions, per type settings, heals, health text and colour, shield, pets block, name, target), group type profiles, roster bursts, aura spacing, drinking from the aura walk, unit lookup, /fuiraid perf; %d frames"):format(#objects))
+    .. "option pages, late party frames at login, action bar key binding, options window resizing, raid anchor left edge and drag handle, groups per line, sample frames, power bar (lighter and custom colour, own height and gap out of combat, divider, background, client relayout), removed parts gone (role icon, sort, threat, range, dispel, exclusions, per type settings, heals, health text and colour, shield, pets block, name, target), group type profiles, roster bursts, aura spacing, aura budget per frame, visibility undone once per burst, cheap restyle on client relayout, click-cast release only of entered buttons, combat queue over frames, layout snapshot cap and /fui cleanup, drinking from the aura walk, leader and ready check badges, unchanged aura walks not drawn, raid, cooldown and click-cast settings without profile builders, client aura hooks only on new icons, unit lookup, /fuiraid perf; %d frames"):format(#objects))

@@ -34,11 +34,11 @@ function GetSpellInfo() return "spell", nil, "Interface\\Icons\\X" end
 function GetInventoryItemTexture() end
 COMBATLOG_OBJECT_AFFILIATION_MINE = 1
 local settings = { editLayout = {} }
-local plate
+local plate, asked
 local registered = {}
 local ui = { russian = false, Settings = function() return settings end,
     MediaPath = function() return "font.ttf" end, OpenOptions = function() end,
-    wfn = { FindCombatTextAnchor = function() return plate end },
+    wfn = { FindCombatTextAnchor = function(guid, name) asked = { guid, name }; return plate end },
     RegisterEditFrame = function(frame, label, category) registered[frame:GetName()] = { label, category } end }
 SlashCmdList = {}
 assert(loadfile("CombatText.lua"))("ForeverUI", ui)
@@ -50,8 +50,9 @@ assert(registered.ForeverUICombatTextOutgoing and registered.ForeverUICombatText
 local db = settings.combatText
 assert(db.colorMana[3] == 1 and db.colorMana[1] < db.colorMana[3], "mana colour is blue")
 
+local logTime = 0
 local function fire(event, ...)
-    driver.scripts.OnEvent(driver, "COMBAT_LOG_EVENT_UNFILTERED", 0, event, ...)
+    driver.scripts.OnEvent(driver, "COMBAT_LOG_EVENT_UNFILTERED", logTime, event, ...)
 end
 
 -- mana restored to the player: incoming zone, blue
@@ -72,6 +73,24 @@ assert(not driver.scripts.OnUpdate, "dropped when only on units and no plate")
 plate = object(); plate.identityName = "Target"
 fire("SPELL_DAMAGE", "P", "Me", 0, "T", "Target", 0, 1, "Bolt", 4, 100, 0, 4, 0, 0, 0)
 assert(driver.scripts.OnUpdate, "still shown on a plate")
+assert(asked[1] == "T" and asked[2] == "Target", "a unique name may find its plate")
+
+-- A pack of same-named mobs: the name no longer picks a plate, only the GUID does (2026-12-02).
+local wolf1, wolf2 = "0xF130001234000001", "0xF130001234000002"
+fire("SPELL_DAMAGE", "P", "Me", 0, wolf1, "Wolf", 0, 1, "Bolt", 4, 100, 0, 4, 0, 0, 0)
+assert(asked[1] == wolf1 and asked[2] == "Wolf", "one wolf so far: the name still helps")
+logTime = 5
+fire("SWING_DAMAGE", wolf2, "Wolf", 0, "P", "Me", 0, 50, 0, 1, 0, 0, 0)
+fire("SPELL_DAMAGE", "P", "Me", 0, wolf1, "Wolf", 0, 1, "Bolt", 4, 100, 0, 4, 0, 0, 0)
+assert(asked[1] == wolf1 and asked[2] == nil, "another wolf in the log: GUID only")
+logTime = 5 + 21
+fire("SPELL_DAMAGE", "P", "Me", 0, wolf1, "Wolf", 0, 1, "Bolt", 4, 100, 0, 4, 0, 0, 0)
+assert(asked[2] == "Wolf", "the other wolf is forgotten after the window")
+-- Players have unique names: never treated as a pack.
+fire("SPELL_DAMAGE", "P", "Me", 0, "0x0000000000000011", "Ann", 0, 1, "Bolt", 4, 100, 0, 4, 0, 0, 0)
+fire("SPELL_DAMAGE", "P", "Me", 0, "0x0000000000000012", "Ann", 0, 1, "Bolt", 4, 100, 0, 4, 0, 0, 0)
+assert(asked[2] == "Ann", "players keep the name")
+logTime = 0
 
 -- a moved zone keeps its saved position when offsets are applied
 settings.editLayout.ForeverUICombatTextOutgoing = { position = { -10, -10 } }

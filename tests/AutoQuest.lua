@@ -3,6 +3,7 @@ local settings = {}
 local printed, calls = {}, {}
 local now = 100
 local shift = false
+local rmb = false   -- right mouse button held
 
 local ui = { russian = true }
 function ui.L(ru) return ru end
@@ -88,6 +89,7 @@ world()
 function GetTime() return now end
 function date() return "12:00:00" end
 function IsShiftKeyDown() return shift end
+function IsMouseButtonDown(b) return b == "RightButton" and rmb end
 function UnitGUID(u) return u == "npc" and npc.exists and npc.guid or nil end
 function UnitName(u) return u == "npc" and npc.exists and npc.name or nil end
 function UnitExists(u) return u == "npc" and npc.exists end
@@ -165,6 +167,8 @@ function GetItemInfo(link) local price = items[link] return link, link, 2, 70, 7
 function AcceptQuest() call("AcceptQuest", panel.title) end
 function CompleteQuest() call("CompleteQuest", panel.title) end
 function GetQuestReward(i) call("GetQuestReward", i, panel.title) end
+function CloseQuest() call("CloseQuest", panel.title) QuestFrame.shown = false end
+function CloseGossip() call("CloseGossip") end
 QuestIsDaily = function() return panel.daily and 1 or nil end
 QuestGetAutoAccept = function() return panel.autoAccept and 1 or nil end
 
@@ -181,6 +185,9 @@ local function showChoices(n)
     end
 end
 QuestFrameRewardPanel = CreateFrame("Frame", "QuestFrameRewardPanel")
+QuestFrame = CreateFrame("Frame", "QuestFrame")
+QuestFrame.shown = false   -- shown only by the tests of windows left open (section 13)
+QuestFrameDetailPanel = CreateFrame("Frame", "QuestFrameDetailPanel")
 
 -- Load ------------------------------------------------------------------------------------------
 local source = assert(io.open("AutoQuest.lua", "rb")):read("*a")
@@ -255,6 +262,7 @@ fire("QUEST_FINISHED")
 reset()
 fire("GOSSIP_SHOW")
 assert(count("SelectGossipAvailableQuest") == 0 and count("SelectGossipActiveQuest") == 0, "no repeats in one visit")
+assert(count("CloseGossip") == 1, "the list shown again right after a step with nothing left is closed")
 leave()
 
 -- 3. Reward choice: nothing is taken, the most valuable choice is highlighted.
@@ -438,7 +446,7 @@ leave()
 world()
 panel.title, panel.autoAccept = "Авто", true
 fire("QUEST_DETAIL")
-assert(count("AcceptQuest") == 0, "server auto accept is not accepted twice")
+assert(count("AcceptQuest") == 1, "QuestGetAutoAccept is set for gossip quests on Nozdor: still accepted")
 leave()
 
 -- 10. Switches off; chat off.
@@ -469,7 +477,14 @@ assert(said("? Волки") and said("! Серое") and said("grey"), "/fuiques
 SlashCmdList.FOREVERSTOCKQUEST("clear")
 assert(#AQ.Log == 0, "/fuiquest clear")
 
--- 12. Only a talk started with Shift (Shift + click on the NPC) runs; a plain click does nothing.
+-- 12. Only a talk started with Shift + right click runs; every plain right click is a plain talk.
+local function rightClick(withShift, hold)
+    shift = withShift
+    rmb = true
+    tick(hold or 0.25)
+    rmb = false
+    tick(0.25)
+end
 local function giver()
     world()
     shift = false
@@ -478,19 +493,20 @@ local function giver()
     gossip.available = { { title = "Медведи" } }
 end
 giver()
+rightClick(false)
 fire("GOSSIP_SHOW")
 panel.title = "Медведи"
 fire("QUEST_DETAIL")
 panel.title = "Волки"
 fire("QUEST_PROGRESS") fire("QUEST_COMPLETE")
-assert(#calls == 0, "plain click: nothing")
+assert(#calls == 0, "plain right click: nothing")
 leave()
--- Shift held when the window opens: the whole talk runs, also after Shift is released.
+-- Shift + right click: the whole talk runs, also after Shift is released.
 giver()
-shift = true
-fire("GOSSIP_SHOW")
-assert(last("SelectGossipActiveQuest"), "Shift + click: turn in")
+rightClick(true)
 shift = false
+fire("GOSSIP_SHOW")
+assert(last("SelectGossipActiveQuest"), "Shift + right click: turn in")
 panel.title = "Волки"
 fire("QUEST_PROGRESS") fire("QUEST_COMPLETE")
 assert(count("CompleteQuest") == 1 and count("GetQuestReward") == 1, "the talk goes on after Shift is released")
@@ -499,40 +515,147 @@ gossip.active = {}
 fire("GOSSIP_SHOW")
 panel.title = "Медведи"
 fire("QUEST_DETAIL")
-assert(count("AcceptQuest") == 1, "Shift + click: new quest accepted in the same talk")
+assert(count("AcceptQuest") == 1, "Shift + right click: new quest accepted in the same talk")
+-- A plain right click on the same NPC right after it (the window closed or still open): nothing.
+fire("QUEST_FINISHED")
+reset()
+now = now + 0.5
+rightClick(false)
+gossip.available = { { title = "Рыси" } }
+fire("GOSSIP_SHOW")
+assert(#calls == 0, "plain right click 0.5 s after a Shift talk: nothing")
+rightClick(false)
+fire("GOSSIP_SHOW")
+assert(#calls == 0, "plain right click with the window still open: nothing")
+-- Shift held without a click does not turn a plain talk on.
+shift = true
+fire("GOSSIP_CLOSED")
+fire("GOSSIP_SHOW")
+assert(#calls == 0, "Shift without a right click does not turn the talk on")
+shift = false
+-- Shift + right click on the same NPC again starts over.
+rightClick(true)
+shift = false
+fire("GOSSIP_SHOW")
+assert(last("SelectGossipAvailableQuest")[3] == "Рыси", "Shift + right click again: on")
 leave()
--- Shift released just before the window opened (ping): still counts.
+-- Shift released before the window opened (ping): the click had it, so it counts.
 giver()
-fire("MODIFIER_STATE_CHANGED", "LSHIFT", 1)
-now = now + 0.4
-fire("MODIFIER_STATE_CHANGED", "LSHIFT", 0)
+rightClick(true)
+shift = false
 now = now + 0.8
 fire("GOSSIP_SHOW")
 assert(last("SelectGossipActiveQuest"), "Shift released 0.8 s before the window counts")
 leave()
--- An old Shift press does not.
+-- An old click does not.
 giver()
-fire("MODIFIER_STATE_CHANGED", "LSHIFT", 0)
-now = now + 3
-fire("GOSSIP_SHOW")
-assert(#calls == 0, "Shift 3 s before the window does not count")
--- Shift pressed while the window is open: the talk starts on the next window of the same NPC.
-shift = true
-fire("QUEST_FINISHED")
-fire("GOSSIP_SHOW")
-assert(last("SelectGossipActiveQuest"), "Shift during the talk turns it on")
+rightClick(true)
 shift = false
+now = now + 5
+fire("GOSSIP_SHOW")
+assert(#calls == 0, "a Shift click 5 s before the window does not count")
 leave()
--- A new talk after the gap is plain again.
+-- Holding the right button to turn the camera is not a click: the chain goes on.
+giver()
+rightClick(true)
+shift = false
+fire("GOSSIP_SHOW")
+assert(count("SelectGossipActiveQuest") == 1)
+rightClick(false, 1.5)
+panel.title = "Волки"
+fire("QUEST_PROGRESS")
+assert(count("CompleteQuest") == 1, "camera turn does not end the talk")
+leave()
+-- No click watch in the client: Shift held when the window opens decides.
+local watch = IsMouseButtonDown
+IsMouseButtonDown = nil
+giver()
+shift = true
+fire("GOSSIP_SHOW")
+assert(last("SelectGossipActiveQuest"), "without IsMouseButtonDown: Shift held at the window")
+leave()
 giver()
 fire("GOSSIP_SHOW")
-assert(#calls == 0, "next plain talk: nothing")
+assert(#calls == 0, "without IsMouseButtonDown: no Shift, nothing")
 leave()
--- Other modifiers are ignored.
-giver()
-fire("MODIFIER_STATE_CHANGED", "LCTRL", 1)
+IsMouseButtonDown = watch
+
+-- 13. Windows left open after an accept or a turn-in are closed once the quest log confirms it.
+world()
+QuestFrame.shown, QuestFrameDetailPanel.shown = true, true
+panel.title = "Лисы"
+fire("QUEST_DETAIL")
+assert(count("AcceptQuest") == 1)
+tick(0.5)
+table.insert(questLog, { title = "Лисы", goals = 1 })
+assert(count("CloseQuest") == 0, "not closed before the wait")
+tick(1)
+assert(count("CloseQuest") == 1 and not QuestFrame.shown, "accepted quest: window left open is closed")
+leave()
+-- The log does not confirm: the window is left alone.
+world()
+QuestFrame.shown = true
+panel.title = "Медленно"
+fire("QUEST_DETAIL")
+tick(5)
+assert(count("CloseQuest") == 0 and QuestFrame.shown, "no quest in the log: the window stays")
+leave()
+-- The server closed the window itself: nothing to do; the next window of a chain is not closed.
+world()
+QuestFrame.shown = true
+panel.title = "Цепочка"
+fire("QUEST_DETAIL")
+table.insert(questLog, { title = "Цепочка", goals = 1 })
+fire("QUEST_FINISHED")
+panel.title = "Цепочка II"
+fire("QUEST_DETAIL")
+tick(0.5)
+QuestFrame.shown = false
+tick(2)
+assert(count("CloseQuest") == 0, "closed by the server: not closed again")
+leave()
+-- Turn-in: the reward window stays after the quest left the log.
+world()
+QuestFrame.shown, QuestFrameRewardPanel.shown = true, true
+questLog = { { title = "Сдача", complete = 1 } }
+panel.title = "Сдача"
+fire("QUEST_COMPLETE")
+assert(count("GetQuestReward") == 1)
+tick(2)
+assert(count("CloseQuest") == 0, "the quest is still in the log: not closed")
+questLog = {}
+tick(0.5)
+assert(count("CloseQuest") == 1, "turned in: reward window left open is closed")
+leave()
+-- QuestGetAutoAccept set and another quest of the same name already in the log (Nozdor, /fuiquest
+-- 2026-12-02: the window was closed and the quest was never accepted).
+world()
+QuestFrame.shown, QuestFrameDetailPanel.shown = true, true
+panel.title, panel.autoAccept = "Охотник на вепрей", true
+questLog = { { title = "Охотник на вепрей", goals = 1 } }
+fire("QUEST_DETAIL")
+assert(count("AcceptQuest") == 1, "auto flag: the quest is accepted")
+tick(2)
+assert(count("CloseQuest") == 0 and QuestFrame.shown, "same name already in the log is no proof: not closed")
+table.insert(questLog, { title = "Охотник на вепрей", goals = 2 })
+tick(0.5)
+assert(count("CloseQuest") == 1, "closed once the log holds one more quest of that name")
+leave()
+-- The accepted quest shown again in the same talk: closed.
+world()
+QuestFrame.shown = true
+panel.title, panel.autoAccept = "Снова", nil
+fire("QUEST_DETAIL")
+questLog = { { title = "Снова", goals = 1 } }
+fire("QUEST_DETAIL")
+assert(count("AcceptQuest") == 1 and count("CloseQuest") == 1, "accepted quest shown again: closed")
+leave()
+QuestFrame.shown = false
+-- A list with nothing to do at the start of a talk is not closed.
+world()
+gossip.available = { { title = "Серое", trivial = 1 } }
 fire("GOSSIP_SHOW")
-assert(#calls == 0, "Ctrl does not start a talk")
+assert(count("CloseGossip") == 0, "nothing done in the talk: the list stays")
 leave()
 
-print("AutoQuest OK: Shift + click only (plain click, grace, mid-talk, other keys, old key erased), visit order, chains, reward highlight (late data), money, repeatable hand-ins, filters, full log, stride 4, collapsed log, greeting, sources, switches, /fuiquest")
+print("AutoQuest OK: Shift + right click only (plain click after a Shift talk, open window, Shift without a click, ping, old click, camera turn, no click watch, old key erased), windows left open (accept, no log, server close, chain, reward, auto flag with the same name in the log, shown again, idle list), visit order, chains, reward highlight (late data), money, repeatable hand-ins, filters, full log, stride 4, collapsed log, greeting, sources, switches, /fuiquest")

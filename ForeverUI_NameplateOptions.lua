@@ -709,18 +709,18 @@ local function RegisterSchema(applyCVars, defaults)
                     depends = function(get) return get("stackForever") or (canSpace and get("stacking")) end },
             } },
             { id = "click", title = L("Зона клика", "Click area"), group = G_MAIN, options = {
-                { "toggle", "clickMatchBar", L("Зона клика = полоса здоровья", "Click area = health bar"),
-                    default = defaults.clickMatchBar, width = "full",
-                    tooltip = L("Кликается и наводится ровно полоса здоровья, без имени над ней. Зона следует за масштабом плашки (цель крупнее, дальние мельче). В бою размер не меняется до конца боя: плашки защищены. Выключите, чтобы задать размер вручную.",
-                        "Exactly the health bar selects and hovers the plate, not the name above it. The area follows the plate scale (the target larger, far plates smaller). In combat the size holds until combat ends, as plates are protected. Turn off to set the size by hand.") },
                 { "range", "clickWidth", L("Ширина зоны клика", "Click area width"), min = 20, max = 250, step = 1,
-                    default = defaults.clickWidth, depends = "!clickMatchBar",
-                    tooltip = L("Ширина области, по которой плашку можно выбрать кликом и навести курсор. Отсчитывается от центра полосы. В бою новый размер применится после боя.",
-                        "Width of the area that selects and hovers the plate, centred on the bar. In combat the new size applies after combat.") },
+                    default = defaults.clickWidth,
+                    tooltip = L("Ширина области, по которой плашку можно выбрать кликом и навести курсор, у плашки в полный размер: дальние плашки мельче, и зона у них меньше. Отсчитывается от центра полосы. В бою новый размер применится после боя.",
+                        "Width of the area that selects and hovers the plate, at full plate size: far plates are smaller and so is their area. Centred on the bar. In combat the new size applies after combat.") },
                 { "range", "clickHeight", L("Высота зоны клика", "Click area height"), min = 4, max = 80, step = 1,
-                    default = defaults.clickHeight, depends = "!clickMatchBar",
-                    tooltip = L("Высота области клика от нижнего края полосы вверх. Полоса — 14, с именем над ней — около 36. Меньше — плашки в толпе меньше перекрывают друг друга.",
-                        "Height of the click area from the bottom of the bar up. The bar is 14, with the name above it about 36. Smaller means less overlap in a crowd.") },
+                    default = defaults.clickHeight,
+                    tooltip = L("Высота области клика от нижнего края полосы вверх. Полоса — 14. Имя кликается всегда: если оно выше этой высоты, зона дотягивается до его верха. Меньше — плашки в толпе меньше перекрывают друг друга.",
+                        "Height of the click area from the bottom of the bar up. The bar is 14. The name is always clickable: if it reaches higher, the area reaches its top. Smaller means less overlap in a crowd.") },
+                { "range", "clickExtendDown", L("Зона клика вниз", "Click area below the bar"), min = 0, max = 60, step = 1,
+                    default = defaults.clickExtendDown,
+                    tooltip = L("Зона клика продолжается вниз от полосы на это число пикселей, к модели моба, как в RefinedBlizzPlates. Полоса остаётся на месте. 0 — выключено, по умолчанию 40. Число — для плашки в полный размер: у дальних плашек зона меньше. В паке зоны могут перекрываться, как в RefinedBlizzPlates: между перекрытыми плашками клиент выбирает сам и при повторных кликах может переключаться между ними. В бою новое значение применится после боя. Подбирайте с «Показать зону клика».",
+                        "The click area goes this many pixels down from the bar, towards the mob's model, as in RefinedBlizzPlates. The bar stays in place. 0 turns it off, 40 by default. The value is for a plate at full size: far plates get a smaller area. In a pack the areas may overlap, as in RefinedBlizzPlates: the client picks among overlapping plates itself and may switch between them on repeated clicks. In combat a new value applies after combat. Tune it with \"Show the click area\".") },
                 { "toggle", "clickShowZone", L("Показать зону клика", "Show the click area"), default = defaults.clickShowZone,
                     tooltip = L("Голубая рамка вокруг области клика каждой плашки, чтобы подобрать размер. Потом выключите.",
                         "A blue outline around each plate's click area for tuning its size. Turn it off afterwards.") },
@@ -816,6 +816,15 @@ local function RegisterSchema(applyCVars, defaults)
                         "As in the original: friendly NPCs green, neutral yellow. Hostile names keep their colour.") },
                 Choice("namePlace"), Choice("nameAlign"),
                 Range("nameLift"), Range("nameX"), Range("nameMaxLetters"),
+                { "toggle", "groupNameGlow", L("Свечение имён группы и рейда", "Party and raid name glow"),
+                    default = defaults.groupNameGlow, width = "full",
+                    tooltip = L("Имя игрока из вашей группы светится цветом чата группы, из рейда — цветом чата рейда "
+                        .. "(в рейде ваша подгруппа — цветом группы). Цвета берутся из настроек чата. Проверка: /wfn group.",
+                        "Names of players in your party glow in the party chat colour, raid members in the raid chat "
+                        .. "colour (in a raid your own subgroup uses the party colour). Colours follow the chat settings. "
+                        .. "Check: /wfn group.") },
+                { "range", "groupNameGlowStrength", L("Яркость свечения имён", "Name glow strength"), min = 0, max = 1,
+                    step = 0.05, default = defaults.groupNameGlowStrength, depends = "groupNameGlow" },
             } },
             { id = "subtitles", title = L("Подписи и «только имя»", "Subtitles and name only"), group = G_TEXT,
                 hint = L("Титулы NPC, гильдии игроков и плашки без полосы.", "NPC titles, player guilds and plates without a bar."),
@@ -1165,6 +1174,7 @@ function wfn.RegisterSlash()
         elseif cmd == "tabs" and wfn.tabs then wfn.tabs.Report()
         elseif cmd == "edge" then edge.Toggle(arg)
         elseif cmd == "top" and wfn.topEdge then wfn.topEdge.Report()
+        elseif cmd == "group" and wfn.PrintGroupRoster then wfn.PrintGroupRoster()
         elseif cmd == "check" then
             local hostVersion = GetAddOnMetadata and GetAddOnMetadata(addonName, "Version")
             wfn.Print(L("Сканер WorldFrame активен", "WorldFrame scanner active") .. " — " .. API.Version
@@ -1174,6 +1184,6 @@ function wfn.RegisterSlash()
                 .. ", nameplateOverlapV=" .. (GetCVar("nameplateOverlapV") or unavailable)
                 .. ", nameplateMaxDistance=" .. (GetCVar("nameplateMaxDistance") or GetCVar("nameplateDistance") or unavailable))
         elseif cmd == "" then wfn.OpenOptions()
-        else wfn.Print("/wfn: preview [friend|enemy], boxes, check, class, elite, tabs, edge [copy|clear], top, perf [dump]") end
+        else wfn.Print("/wfn: preview [friend|enemy], boxes, check, class, elite, tabs, edge [copy|clear], top, group, perf [dump]") end
     end
 end
