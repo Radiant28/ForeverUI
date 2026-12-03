@@ -21,6 +21,8 @@ end
 GetNumRaidMembers = function() return 0 end
 GetNumPartyMembers = function() return 2 end
 UnitAffectingCombat = function(unit) return inCombat[unit] or false end
+local dead = false
+UnitIsDeadOrGhost = function(unit) return unit == "player" and dead end
 GetPlayerInfoByGUID = function() return nil end
 CreateFrame = function()
     return { RegisterEvent = function() end, SetScript = function(_, event, fn) scripts[event] = fn end }
@@ -159,7 +161,7 @@ fire("PLAYER_REGEN_DISABLED")
 spell(201, "SPELL_DAMAGE", me, mob, 133, "Fireball", 1000)
 spell(203, "SPELL_DAMAGE", me, mob, 133, "Fireball", 500)
 log(205, "UNIT_DIED", me, me)
-inCombat.player = false
+inCombat.player, dead = false, true
 now = 205
 fire("PLAYER_REGEN_ENABLED")
 at(205.5)
@@ -206,6 +208,38 @@ near(total(overall, 1, "H"), 5000, "overall hunter damage")
 near(total(overall, 2, "S"), 1600, "overall shaman healing")
 
 ---------------------------------------------------------------------------------------------------
+dead = false
+
+-- Chain pull: my fight ends while the hunter is still in combat and pulls the next pack 2 s later.
+-- Two fights, not one sum (the hold is only for a dead player).
+now = 250
+inCombat.player, inCombat.party1 = true, true
+fire("PLAYER_REGEN_DISABLED")
+spell(251, "SPELL_DAMAGE", me, mob, 133, "Fireball", 400)
+spell(255, "SPELL_DAMAGE", me, mob, 133, "Fireball", 400)
+now = 256
+inCombat.player = false
+fire("PLAYER_REGEN_ENABLED")
+at(256.5)
+local pull1 = data.history[1]
+assert(pull1 ~= fight2 and pull1.ended, "my fight ends although the hunter is still in combat")
+near(data.GetDuration(pull1), 6, "first pull duration")
+spell(258, "RANGE_DAMAGE", hunter, mob2, 75, "Auto Shot", 300)
+now = 258.5
+inCombat.player = true
+fire("PLAYER_REGEN_DISABLED")
+spell(259, "SPELL_DAMAGE", me, mob2, 133, "Fireball", 200)
+now = 262
+inCombat.player, inCombat.party1 = false, false
+fire("PLAYER_REGEN_ENABLED")
+at(262.5)
+local pull2 = data.history[1]
+assert(pull2 ~= pull1 and data.history[2] == pull1, "the next pull is a new segment")
+near(total(pull1, 1, "P"), 800, "first pull keeps its own damage")
+near(total(pull2, 1, "P"), 200, "second pull starts from zero")
+near(total(pull2, 1, "H"), 300, "second pull has the hunter's opener")
+near(data.GetDuration(pull2), 4, "second pull duration")
+
 -- The group fights while I stand out of combat: healing them starts a segment.
 inCombat.party1 = true
 heal(300, "SPELL_HEAL", shaman, hunter, 331, "Healing Wave", 400)

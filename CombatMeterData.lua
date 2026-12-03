@@ -9,7 +9,8 @@ local friendly = COMBATLOG_OBJECT_REACTION_FRIENDLY or 0x10
 local mine = COMBATLOG_OBJECT_AFFILIATION_MINE or 0x01
 -- Pet, guardian and object (totems): units the player controls without being in pets/summons.
 local minionMask = 0x7000
--- A segment stays open while a group member fights and the log was active this recently.
+-- After the player's death a segment stays open while a group member fights and the log was active
+-- this recently.
 local HOLD = 10
 -- Out of everyone's combat a segment ends this long after its last event.
 local IDLE = 5
@@ -24,7 +25,7 @@ local members, pets, summons = {}, {}, {}
 local active, latest, entered, leftAt
 local overall = { {}, {}, activity = {}, elapsed = 0 }
 local fighting = false
--- The player is out of combat (dead, Feign Death) while the group still fights: the fight goes on.
+-- The player is dead (or in Feign Death) while the group still fights: the fight goes on.
 local held = false
 
 local function updateRoster()
@@ -91,15 +92,24 @@ local function groupBusy()
     return false
 end
 
--- A segment lasts while the player fights; after that while the group fights and the log is active,
--- so the player's death or Feign Death does not split a fight. It ends at the player's combat end
--- (leftAt) or at its last event, whichever is later, never at the moment it is noticed.
+-- Out of combat only because of death or Feign Death, not because the fight is over.
+local function downed()
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return true end
+    return UnitIsFeignDeath and UnitIsFeignDeath("player") and true or false
+end
+
+-- A segment lasts while the player fights. When the player leaves combat it ends, so the next pull is
+-- a new segment even if someone in the group is still in combat (chain pulls). Only a dead player
+-- (or Feign Death, and after a resurrection until the hold ends) keeps it open while the group fights
+-- and the log is active. It ends at the player's combat end (leftAt) or at its last event, whichever
+-- is later, never at the moment it is noticed.
 function data.Update()
+    local wasHeld = held
     held = false
     if not active or fighting then return end
     local now = GetTime()
     if leftAt and now - leftAt < 0.3 then return end
-    if now - active.last < HOLD and groupBusy() then
+    if (wasHeld or downed()) and now - active.last < HOLD and groupBusy() then
         held = true
         return
     end
