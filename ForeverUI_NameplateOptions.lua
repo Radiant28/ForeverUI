@@ -1,4 +1,4 @@
-local addonName, ui = ...
+local _, ui = ...
 local wfn, API = ui.wfn, WoWForeverNameplates
 local ru = ui.russian
 local function L(russian, english) return ru and russian or english end
@@ -28,7 +28,7 @@ local numbers = {
     {"nameMaxLetters", "Букв в имени (0 = все)", "Name letters (0 = all)", 0, 40, 1, 16},
 }
 local auraNumbers = {
-    {"auraCount", "Количество аур", "Number of auras", 1, 12, 1, 8},
+    {"auraCount", "Количество аур", "Number of auras", 1, 16, 1, 16},
     {"auraSize", "Размер значка ауры", "Aura icon size", 10, 32, 1, 16},
     {"auraGap", "Промежуток между значками", "Aura icon spacing", 0, 8, 1, 2},
     {"auraOffsetX", "Смещение ряда X (вправо)", "Aura row offset X (right)", -60, 60, 1, 0},
@@ -307,7 +307,8 @@ local general = {
     {"hideFriendlyInDungeons", "Скрывать дружественных NPC в подземельях и рейдах", "Hide friendly NPCs in dungeons and raids"},
     {"hideFullHealthOutOfCombat", "Скрывать мобов с полным здоровьем вне боя", "Hide full-health mobs out of combat"},
     {"headlineOutOfCombat", "Только имя для обычных мобов вне боя", "Name only for normal mobs out of combat"},
-    {"combatOnlyEngaged", "В бою скрывать далёких мобов, не участвующих в бою", "In combat hide distant mobs nobody fights"},
+    {"combatOnlyEngaged", "В бою приглушать мобов, не участвующих в бою", "In combat dim mobs nobody fights"},
+    {"hideFriendsInCombat", "Скрывать плашки союзников в бою", "Hide ally nameplates in combat"},
     {"crowdSaver", "Экономный режим при скоплении", "Saver mode when crowded"},
     {"fadeDistance", "Затухание по дистанции", "Fade by distance"},
     {"showEliteDragon", "Показывать элитного дракона", "Show elite dragon"},
@@ -332,8 +333,8 @@ local function Build(panel, applyCVars, defaults)
         ui.Checkbox(content, row[1], L(row[2], row[3]), y, defaults[row[1]], wfn.Changed, db)
         y = y - 24
         if row[1] == "combatOnlyEngaged" then
-            ui.Slider(content, "combatNearDepth", L("Радиус видимости мобов в бою", "Mob radius in combat"), y - 18,
-                {5, 200, 1, defaults.combatNearDepth}, wfn.Changed, nil, db)
+            ui.Slider(content, "combatOtherAlpha", L("Непрозрачность остальных мобов в бою", "Opacity of other mobs in combat"),
+                y - 18, {0.05, 0.8, 0.05, defaults.combatOtherAlpha}, wfn.Changed, nil, db)
             y = y - 45
         end
     end
@@ -656,12 +657,16 @@ local function RegisterSchema(applyCVars, defaults)
                 Toggle("hideFullHealthOutOfCombat", { width = "full" }),
                 Toggle("headlineOutOfCombat", { width = "full" }),
                 Toggle("combatOnlyEngaged", { width = "full",
-                    tooltip = L("В бою всегда видны цель, игроки и мобы, которые бьются с вами или с группой. Остальные мобы видны рядом и плавно гаснут дальше радиуса.",
-                        "In combat the target, players and the mobs fighting you or your group always stay. Other mobs stay near you and fade out beyond the radius.") }),
-                { "range", "combatNearDepth", L("Радиус видимости мобов в бою", "Mob radius in combat"),
-                    min = 5, max = 200, step = 1, default = defaults.combatNearDepth, depends = "combatOnlyEngaged",
-                    tooltip = L("Расстояние от камеры, в пределах которого мобы видны в бою полностью; дальше они гаснут и исчезают. При отдалении камеры радиус в мире уменьшается.",
-                        "Distance from the camera within which mobs stay fully visible in combat; beyond it they fade out. Zooming the camera out shrinks the radius in the world.") },
+                    tooltip = L("Когда в бою вы или ваша группа, цель, игроки и мобы, которые бьются с вами или с группой, видны как обычно. Остальные мобы становятся почти прозрачными, но не пропадают и кликаются.",
+                        "When you or your group are in combat, the target, players and the mobs fighting you or your group look as usual. Other mobs turn almost transparent but stay visible and clickable.") }),
+                { "range", "combatOtherAlpha", L("Непрозрачность остальных мобов в бою", "Opacity of other mobs in combat"),
+                    min = 0.05, max = 0.8, step = 0.05, default = defaults.combatOtherAlpha, depends = "combatOnlyEngaged",
+                    tooltip = L("Насколько видны в бою мобы, с которыми никто из вас не бьётся. Наведение мышью показывает плашку полностью.",
+                        "How visible the mobs nobody of you fights are in combat. Hovering shows the plate in full.") },
+                { "toggle", "hideFriendsInCombat", L("Скрывать плашки союзников в бою", "Hide ally nameplates in combat"),
+                    default = defaults.hideFriendsInCombat, width = "full",
+                    tooltip = L("Пока вы или ваша группа в бою, плашки союзников (игроков и дружественных NPC) скрыты целиком — клик всегда попадает во врага. После боя они возвращаются. Работает через настройку клиента «плашки союзников» (Shift+V): если вы включите их в бою сами, аддон не тронет их до следующего боя.",
+                        "While you or your group are in combat, ally nameplates (players and friendly NPCs) are hidden entirely, so a click always reaches an enemy. They come back after combat. Uses the client's friendly nameplates switch (Shift+V): if you turn them on during a fight yourself, the addon leaves them until the next fight.") },
                 { "range", "maxDistance", L("Радиус неймплейтов", "Nameplate range") .. (canRange and "" or unavailable),
                     min = 30, max = 41, step = 1, default = defaults.maxDistance, suffix = L(" ярд.", " yd"),
                     apply = applyCVars, protected = true, depends = function() return canRange end },
@@ -724,10 +729,6 @@ local function RegisterSchema(applyCVars, defaults)
                 { "toggle", "clickShowZone", L("Показать зону клика", "Show the click area"), default = defaults.clickShowZone,
                     tooltip = L("Голубая рамка вокруг области клика каждой плашки, чтобы подобрать размер. Потом выключите.",
                         "A blue outline around each plate's click area for tuning its size. Turn it off afterwards.") },
-                { "toggle", "friendlyClickOffInCombat", L("Союзники в бою не кликаются", "Allies not clickable in combat"),
-                    default = defaults.friendlyClickOffInCombat,
-                    tooltip = L("При входе в бой у плашек союзников (игроков и NPC) пропадает зона клика, чтобы клик попадал во врага. Плашки союзников, появившиеся уже в бою, остаются кликабельными: в бою плашки защищены. После боя зона возвращается.",
-                        "On entering combat ally plates (players and NPCs) lose their click area, so clicks reach enemies. Ally plates that appear during combat stay clickable, as plates are protected in combat. The area returns after combat.") },
             } },
             { id = "hover", title = L("Наведение", "Hover"), group = G_MAIN,
                 hint = L("Плашка под курсором.", "The plate under the cursor."), options = {
@@ -946,244 +947,28 @@ function wfn.Preview(side)
     wfn.Print(wfn.previewing and L("Предпросмотр включён", "Preview on") or L("Предпросмотр выключен", "Preview off"))
 end
 
-local perf, scans, total, worst, frames, since = nil, 0, 0, 0, 0, 0
-wfn.Clock = debugprofilestop or function() return GetTime() * 1000 end
-local report = L("Нет замеров. Включите /wfn perf.", "No samples yet. Start /wfn perf.")
-
-function wfn.RecordPerf(start, count)
-    local cost = wfn.Clock() - start
-    scans, total, worst, frames = scans + 1, total + cost, math.max(worst, cost), count
-    local now = GetTime()
-    if now - since < 1 then return end
-    report = (L("Плашки %d, циклы %d, среднее %.3f мс, пик %.3f мс", "Plates %d, scans %d, mean %.3f ms, peak %.3f ms"))
-        :format(frames, scans, total / scans, worst)
-    perf.text:SetText(report)
-    scans, total, worst, since = 0, 0, 0, now
-end
-
-local function TogglePerf()
-    if not perf then
-        perf = CreateFrame("Frame", nil, UIParent)
-        perf:SetSize(420, 26)
-        perf:SetPoint("TOP", UIParent, "TOP", 0, -100)
-        perf:SetFrameStrata("DIALOG")
-        perf.text = Label(perf, "WoW Forever Nameplates", 4, -4)
-        perf:Hide()
-    end
-    wfn.profile = not perf:IsShown()
-    wfn.Visible(perf, wfn.profile)
-    scans, total, worst, since = 0, 0, 0, GetTime()
-end
-
----------------------------------------------------------------------------------------------------
--- /wfn edge: why the plate of a tall target goes missing at the top of the screen. It prints whether the
--- client has a top inset CVar (later clients clamp plates with it) and, while on, watches the target plate:
---  * "above"  - the plate is still shown but drawn past the top edge (a clamp in PlacePlate can fix it);
---  * "hidden" - the client hid the plate frame while the target is the same unit (only a substitute helps);
---  * "lost"   - the plate is still shown but not recognised as the target (same name in a pack).
--- Every line also goes to ForeverUI_NameplatesDB.edgeLog (the last 40), so it can be read after a /reload.
----------------------------------------------------------------------------------------------------
-local edge = { on = false, elapsed = 0, STEP = 0.1, NEAR = 80, MAX_LOG = 40,
-    CVARS = { "nameplateOtherTopInset", "nameplateOtherBottomInset", "nameplateLargeTopInset", "nameplateTopInset" } }
-wfn.edge = edge
-
--- Top of a region in screen pixels (nil when it has no position yet).
-function edge.Top(region)
-    local top = region and region.GetTop and region:GetTop()
-    return top and top * region:GetEffectiveScale() or nil
-end
-
--- The highest drawn part of a plate: the bar, the name above it, the aura row above the name.
-function edge.DrawnTop(view)
-    local best = edge.Top(view)
-    local function take(region)
-        if not (region and region.IsShown and region:IsShown()) then return end
-        local top = edge.Top(region)
-        if top and (not best or top > best) then best = top end
-    end
-    take(view.name)
-    -- Aura slots are view[1..view.auraSlots] (auraSlots is how many were made, MakeAuraSlot).
-    for i = 1, tonumber(view.auraSlots) or 0 do take(view[i]) end
-    return best
-end
-
-function edge.Log(text)
-    wfn.Print("edge: " .. text)
-    local db = wfn.db
-    if not db then return end
-    if type(db.edgeLog) ~= "table" then db.edgeLog = {} end
-    local log = db.edgeLog
-    log[#log + 1] = date("%H:%M:%S") .. " " .. text
-    while #log > edge.MAX_LOG do table.remove(log, 1) end
-end
-
-local function round(value) return value and math.floor(value + 0.5) or "?" end
-
-function edge.Step()
-    local screen = edge.Top(WorldFrame)
-    local guid = UnitGUID("target")
-    if guid ~= edge.guid then
-        -- A new target (or none): start over without a line.
-        edge.guid, edge.plate, edge.state, edge.drawn = guid, nil, nil, nil
-    end
-    if not guid or not screen then return end
-    local view = wfn.targetView
-    if view and view.plate then
-        local drawn, bar = edge.DrawnTop(view), edge.Top(view)
-        local state = "inside"
-        if bar and bar > screen then state = "above" elseif drawn and drawn > screen then state = "partly" end
-        if edge.state ~= state then
-            if state ~= "inside" or (edge.state and edge.state ~= "inside") then
-                edge.Log(("%s: %s, bar top %s, drawn top %s, screen top %s"):format(UnitName("target") or "?",
-                    state == "above" and "SHOWN ABOVE the screen (bar off screen)"
-                        or state == "partly" and "shown, name/auras past the top edge"
-                        or (edge.state == "hidden" or edge.state == "lost" or edge.state == "none") and "plate is back"
-                        or "back inside the screen",
-                    round(bar), round(drawn), round(screen)))
-            end
-            edge.state = state
-        end
-        edge.plate, edge.drawn = view.plate, drawn or bar
-        return
-    end
-    -- The same target has no plate this scan.
-    if UnitIsDeadOrGhost("target") then return end
-    if not edge.plate then
-        -- Targeted while its plate was already missing: one line, then wait for the plate.
-        if edge.state ~= "none" then
-            edge.state = "none"
-            edge.Log(("%s: no plate since it was targeted (plates with this name %s; %s)"):format(UnitName("target") or "?",
-                tostring(wfn.targetMatches or 0), edge.Describe()))
-        end
-        return
-    end
-    if edge.state == "hidden" or edge.state == "lost" then return end
-    local hidden = not edge.plate:IsShown()
-    local near = edge.drawn and edge.drawn > screen - edge.NEAR
-    edge.state = hidden and "hidden" or "lost"
-    edge.Log(("%s: %s; last drawn top %s, screen top %s%s; plates with this name %s, distance %s"):format(
-        UnitName("target") or "?",
-        hidden and "HIDDEN by the client" or "plate still shown but not recognised as the target",
-        round(edge.drawn), round(screen), near and " (at the top edge)" or " (away from the top edge)",
-        tostring(wfn.targetMatches or 0), edge.Describe()))
-end
-
--- What decides whether the client gives the target a plate at all: its reaction, the plate switches and range.
-function edge.Describe()
-    local reaction = UnitReaction("target", "player")
-    return ("reaction %s, distance %s, enemy plates %s, friendly plates %s"):format(tostring(reaction or "?"),
-        CheckInteractDistance("target", 4) and "< 28 yd" or ">= 28 yd", tostring(GetCVar("nameplateShowEnemies")),
-        tostring(GetCVar("nameplateShowFriends")))
-end
-
--- Chat text cannot be copied in the 3.3.5 client: the log goes into a selected text box instead (Ctrl+C).
-function edge.Copy()
-    local log = wfn.db and wfn.db.edgeLog
-    local text = type(log) == "table" and #log > 0 and table.concat(log, "\n") or L("Журнал пуст.", "The log is empty.")
-    local W, su = ui.Widgets, ui.SuiteUI
-    if not (W and su and su.TextBox) then
-        wfn.Print(text)
-        return
-    end
-    local window = edge.window
-    if not window then
-        window = CreateFrame("Frame", "ForeverStockUIEdgeCopy", UIParent)
-        window:SetSize(560, 340)
-        window:SetPoint("CENTER")
-        window:SetFrameStrata("DIALOG")
-        window:SetToplevel(true)
-        window:SetClampedToScreen(true)
-        window:EnableMouse(true)
-        window:SetMovable(true)
-        window:RegisterForDrag("LeftButton")
-        window:SetScript("OnDragStart", window.StartMoving)
-        window:SetScript("OnDragStop", window.StopMovingOrSizing)
-        W.Skin(window, ui.Style.window, ui.Style.border)
-        local title = W.Text(window, W.fonts.heading)
-        title:SetPoint("TOPLEFT", 16, -14)
-        title:SetText(L("Журнал /wfn edge", "/wfn edge log"))
-        local hint = W.Text(window, W.fonts.small)
-        hint:SetPoint("TOPLEFT", 16, -34)
-        hint:SetText(L("Текст выделен: Ctrl+C — скопировать, Esc — закрыть.", "The text is selected: Ctrl+C copies, Esc closes."))
-        local close = W.CloseButton(window, function() window:Hide() end)
-        close:SetPoint("TOPRIGHT", -8, -8)
-        window.box = su.TextBox(window, 528, 270)
-        window.box:SetPoint("TOPLEFT", 16, -56)
-        window.box.edit:SetScript("OnEscapePressed", function() window:Hide() end)
-        tinsert(UISpecialFrames, "ForeverStockUIEdgeCopy")
-        edge.window = window
-    end
-    window.box:SetText(text)
-    window:Show()
-    window.box.edit:SetFocus()
-    window.box.edit:HighlightText()
-end
-
-function edge.Toggle(arg)
-    if arg == "clear" then
-        if wfn.db then wfn.db.edgeLog = nil end
-        wfn.Print("edge: log cleared")
-        return
-    end
-    if arg == "copy" then
-        edge.Copy()
-        return
-    end
-    local parts = {}
-    for _, name in ipairs(edge.CVARS) do
-        local value = GetCVar(name)
-        parts[#parts + 1] = name .. "=" .. (value ~= nil and tostring(value) or "-")
-    end
-    edge.on = not edge.on
-    if edge.on then edge.Log("client CVars " .. table.concat(parts, ", ")) end
-    if not edge.frame then
-        edge.frame = CreateFrame("Frame")
-        edge.frame:SetScript("OnUpdate", function(_, delta)
-            edge.elapsed = edge.elapsed + delta
-            if edge.elapsed < edge.STEP then return end
-            edge.elapsed = 0
-            edge.Step()
-        end)
-    end
-    edge.guid, edge.plate, edge.state, edge.drawn = nil, nil, nil, nil
-    wfn.Visible(edge.frame, edge.on)
-    wfn.Print(edge.on and L("edge: слежу за плашкой цели. Возьмите высокого моба в цель и наклоните камеру так, "
-        .. "чтобы плашка ушла за верхний край; затем снова /wfn edge. Журнал — ForeverUI_NameplatesDB.edgeLog.",
-        "edge: watching the target plate. Target a tall mob and tilt the camera so the plate leaves the top edge; "
-        .. "then /wfn edge again. The log is in ForeverUI_NameplatesDB.edgeLog.")
-        or L("edge: выключено, журнал открыт для копирования (/wfn edge copy — открыть снова).",
-            "edge: off, the log is open for copying (/wfn edge copy opens it again)."))
-    -- Turning the watch off opens the log for copying right away.
-    if not edge.on then edge.Copy() end
+-- A command typed in the Russian layout ("зкумшуц" for "preview"; 2026-12-03 the user got only the help line) is
+-- read by its keys: every Cyrillic letter becomes the letter of the same key (ui.KeyLayout).
+function wfn.SlashLatin(text)
+    local layout = ui.KeyLayout
+    if not layout or not layout.Normalize or not text:find("[\128-\255]") then return text end
+    return (text:gsub("[%z\1-\127\194-\244][\128-\191]*", function(char)
+        if #char == 1 then return char end
+        local key = layout.Normalize(char)
+        return key ~= char and key:lower() or char
+    end))
 end
 
 function wfn.RegisterSlash()
     SLASH_WOWFOREVERNAMEPLATES1 = "/wfn"
     SlashCmdList.WOWFOREVERNAMEPLATES = function(input)
-        local cmd, arg = (input or ""):lower():match("^%s*(%S*)%s*(%S*)")
+        local cmd, arg = wfn.SlashLatin((input or ""):lower()):match("^%s*(%S*)%s*(%S*)")
         if cmd == "preview" then wfn.Preview(arg)
-        elseif cmd == "boxes" then
-            for _, id in ipairs(wfn.order) do
-                local spec = wfn.specs[id]
-                wfn.Print(id .. " — " .. spec.owner .. " / " .. spec.side .. (API:IsBoxEnabled(id) and " [+]" or " [-]"))
-            end
-        elseif (cmd == "perf" or cmd == "cost") and arg == "dump" then wfn.Print(report)
-        elseif cmd == "perf" or cmd == "cost" then TogglePerf()
-        elseif cmd == "class" and wfn.DebugClasses then wfn.DebugClasses()
-        elseif cmd == "elite" and wfn.DebugElite then wfn.DebugElite()
-        elseif cmd == "tabs" and wfn.tabs then wfn.tabs.Report()
-        elseif cmd == "edge" then edge.Toggle(arg)
-        elseif cmd == "top" and wfn.topEdge then wfn.topEdge.Report()
-        elseif cmd == "group" and wfn.PrintGroupRoster then wfn.PrintGroupRoster()
-        elseif cmd == "check" then
-            local hostVersion = GetAddOnMetadata and GetAddOnMetadata(addonName, "Version")
-            wfn.Print(L("Сканер WorldFrame активен", "WorldFrame scanner active") .. " — " .. API.Version
-                .. (hostVersion and " (Forever UI " .. hostVersion .. ")" or ""))
-            local unavailable = L("недоступно", "unavailable")
-            wfn.Print("nameplateAllowOverlap=" .. (GetCVar("nameplateAllowOverlap") or unavailable)
-                .. ", nameplateOverlapV=" .. (GetCVar("nameplateOverlapV") or unavailable)
-                .. ", nameplateMaxDistance=" .. (GetCVar("nameplateMaxDistance") or GetCVar("nameplateDistance") or unavailable))
         elseif cmd == "" then wfn.OpenOptions()
-        else wfn.Print("/wfn: preview [friend|enemy], boxes, check, class, elite, tabs, edge [copy|clear], top, group, perf [dump]") end
+        else
+            -- Says what it did not know, so a typo or the wrong layout shows (2026-12-03).
+            wfn.Print(L("неизвестная команда", "unknown command") .. " \"" .. tostring(input) .. "\". "
+                .. "/wfn: preview [friend|enemy]")
+        end
     end
 end

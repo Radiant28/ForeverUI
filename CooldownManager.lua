@@ -46,7 +46,7 @@ local WELL_FED = { 57399, 57079, 57097, 57102, 57107, 57111, 57139, 57286, 57291
 local GROUP_DEFAULTS = {
     enabled = true, kind = "icons",
     size = 36, spacing = 4, perRow = 8, grow = "RIGHT", wrap = "DOWN", alpha = 1, inactiveAlpha = 0.45,
-    layout = "dynamic", cdShow = "always", desaturate = true, showGCD = false, showSwipe = true,
+    layout = "dynamic", cdShow = "always", desaturate = true, showGCD = true, showSwipe = true,
     showTimer = true, showCount = true, fontSize = 12, timerSize = 13,
     borderColor = { 0.85, 0.72, 0.45, 1 },
     barWidth = 200, barHeight = 20, barFormat = "full", barTexture = "WoW Forever Raid",
@@ -54,6 +54,11 @@ local GROUP_DEFAULTS = {
     -- state clarity: buff of the spell itself on the icon, timer colours, range tint, look of the border
     showActive = true, activeColor = { 0.35, 1, 0.45, 1 }, timerColors = true, rangeTint = true,
     borderStyle = "forever", categoryBorder = false, oocAlpha = 1, sort = "manual",
+    -- combat clarity: dimmed cooldowns waking up in the last 3 s, pop + flash on ready/proc/trigger,
+    -- defensive low-HP, target-interrupt, lethal execute triggers, stack move, slide/press anims, keybinds
+    cooldownDim = 0.55, popReady = true,
+    defensiveAlert = true, defensiveHp = 40, interruptAlert = true, executeAlert = true,
+    stackCooldowns = true, animateMove = true, pressAnim = true, showKeybind = true,
     -- sound when a cooldown of the group comes back (an entry's own sound wins; "none" on the entry mutes it)
     soundReady = "", soundCombatOnly = false,
     load = { when = "always", group = "any", talentGroup = 0, tree = 0, form = 0, class = "",
@@ -67,7 +72,8 @@ local ITEM_DEFAULTS = {
     onlyCombat = false, onlyGroup = false, requires = "", class = "", spec = 0,
     glowReady = false, soundReady = "", stacks = 0, glowStacks = true, soundStacks = "",
     expire = 0, glowExpire = true, soundExpire = "", glowMissing = true,
-    category = "", showActive = true, activeAura = "",
+    category = "", showActive = true, activeAura = "", showMissing = false, showSwipe = "", showTimer = "", glowWhen = "",
+    condAura = "", condUnit = "player", condStacks = 0, condShowStacks = true, executeGlow = false,
 }
 CDM.itemDefaults = ITEM_DEFAULTS
 
@@ -76,12 +82,40 @@ local function item(kind, spell, extra)
     for k, v in pairs(extra or {}) do entry[k] = v end
     return entry
 end
-local function cds(list) local t = {} for i, id in ipairs(list) do t[i] = item("cooldown", id) end return t end
-local function buffs(list) local t = {} for i, id in ipairs(list) do t[i] = item("buff", id) end return t end
+local function cds(list)
+    local t = {}
+    for i, id in ipairs(list) do t[i] = type(id) == "table" and id or item("cooldown", id) end
+    return t
+end
+local function buffs(list)
+    local t = {}
+    for i, id in ipairs(list) do t[i] = type(id) == "table" and id or item("buff", id) end
+    return t
+end
 local function dots(list, unit)
     local t = {}
-    for i, id in ipairs(list) do t[i] = item("debuff", id, { unit = unit or "target", warn = 3 }) end
+    for i, id in ipairs(list) do
+        t[i] = type(id) == "table" and id or item("debuff", id, { unit = unit or "target", warn = 3, showMissing = true })
+    end
     return t
+end
+local function procCd(spell, aura, stacks, unit, extra)
+    local opts = {
+        condAura = tostring(aura), condUnit = unit or "player",
+        condStacks = stacks or 0, condShowStacks = true, glowWhen = "aura",
+    }
+    for k, v in pairs(extra or {}) do opts[k] = v end
+    return item("cooldown", spell, opts)
+end
+local function stackBuff(spell, stacks, extra)
+    local opts = { stacks = stacks or 0, glowStacks = true }
+    for k, v in pairs(extra or {}) do opts[k] = v end
+    return item("buff", spell, opts)
+end
+local function debuff(spell, unit, extra)
+    local opts = { unit = unit or "target", warn = 3 }
+    for k, v in pairs(extra or {}) do opts[k] = v end
+    return item("debuff", spell, opts)
 end
 
 -- Class presets (WotLK spell ids; unknown spells hide themselves). For each class: `all` holds what every
@@ -92,119 +126,186 @@ local presets = {
     WARRIOR = {
         trees = { L("Оружие", "Arms"), L("Неистовство", "Fury"), L("Защита", "Protection") },
         all = { essential = cds({ 1719, 871 }),
-            utility = cds({ 6552, 100, 20252, 5246, 23920, 3411, 18499, 57755, 55694, 64382 }),
-            bars = { item("buff", 6673, { warn = 10 }) },
-            missing = { item("missing", "6673, 469", { onlyCombat = true }) } },
-        { essential = cds({ 12294, 7384, 46924, 12328 }), buffs = buffs({ 52437, 60503 }),
-            bars = { item("debuff", 772, { unit = "target", warn = 3 }), item("debuff", 12294, { unit = "target" }) } },
-        { essential = cds({ 23881, 1680, 12292, 60970 }), buffs = buffs({ 46916, 12292 }),
-            bars = { item("buff", 12292) } },
-        { essential = cds({ 23922, 6572, 46968, 12809, 12975, 2565 }), utility = cds({ 355, 694, 1161, 72 }),
-            buffs = buffs({ 50227, 2565, 871, 12975 }), bars = dots({ 7386, 6343, 1160 }) },
+            utility = cds({ 6552, 100, 20252, 5246, 23920, 3411, 18499, 57755, 55694, 64382, 20230, 676, 2687 }),
+            buffs = buffs({ 18499, 23920, 1719 }),
+            bars = { item("buff", 6673, { warn = 10 }), item("buff", 469, { warn = 10 }) },
+            missing = { item("missing", "6673, 469", { onlyCombat = true }), item("missing", "", { missingType = "form" }) } },
+        { essential = cds({ 12294, procCd(7384, 60503), procCd(5308, 52437), 46924, 12328 }),
+            buffs = buffs({ 52437, 60503, 46924, 12328, 57519 }),
+            bars = dots({ 772, 12294 }) },
+        { essential = cds({ 23881, 1680, procCd(1464, 46916), 5308, 12292, 60970 }),
+            utility = cds({ 12323 }),
+            buffs = buffs({ 46916, 12292, 29801, 12966, 12880 }),
+            bars = { item("buff", 12292), item("debuff", 7386, { unit = "target", warn = 3, showMissing = true }) } },
+        { essential = cds({ procCd(23922, 50227), 6572, 46968, 12809, 12975, 2565 }),
+            utility = cds({ 355, 694, 1161, 72, 50720 }),
+            buffs = buffs({ 50227, 2565, 871, 12975, 58374 }),
+            bars = dots({ 7386, 6343, 1160 }) },
     },
     PALADIN = {
         trees = { L("Свет", "Holy"), L("Защита", "Protection"), L("Воздаяние", "Retribution") },
         all = { essential = cds({ 31884, 642, 498 }),
-            utility = cds({ 853, 1022, 633, 1044, 6940 }),
-            buffs = buffs({ 31884 }),
+            utility = cds({ 853, 1022, 633, 1044, 6940, 1038, 4987, 10326, 54428, 53601 }),
+            buffs = buffs({ 31884, 54428, debuff(25771, "player") }),
             missing = { item("missing", "20166, 20165, 21084, 20375, 31801, 53736"),
+                item("missing", "20217, 25898, 19740, 25782, 19742, 25894, 20911, 25899", { onlyGroup = true }),
                 item("missing", "", { missingType = "form" }) } },
-        { essential = cds({ 20473, 31842, 54428, 31821, 20216 }), buffs = buffs({ 54149, 31842, 53601 }),
-            bars = { item("buff", 53601), item("buff", 54428) } },
-        { essential = cds({ 31935, 53595, 20925, 26573, 53600, 20271 }), utility = cds({ 62124, 31789, 64205 }),
-            buffs = buffs({ 20925 }), bars = { item("buff", 20925) },
+        { essential = cds({ 20473, procCd(19750, 54149), 31842, 54428, 31821, 20216, 53563 }),
+            buffs = buffs({ 54149, 31842, 53601, 53655, 31821 }),
+            bars = { item("buff", 53601), item("buff", 54428), item("buff", 53655, { warn = 5 }) } },
+        { essential = cds({ 31935, 53595, 20925, 26573, 53600, 20271 }),
+            utility = cds({ 62124, 31789, 64205 }),
+            buffs = buffs({ 20925, 53601, 64205 }),
+            bars = { item("buff", 20925), item("buff", 53601), item("debuff", 20185, { unit = "target", warn = 3, showMissing = true }) },
             missing = { item("missing", 25780, { onlyCombat = true }) } },
-        { essential = cds({ 35395, 53385, 20271, 879, 26573, 24275 }), utility = cds({ 20066 }),
-            buffs = buffs({ 59578 }) },
+        { essential = cds({ 35395, 53385, 20271, procCd(879, 59578), 26573, 24275 }),
+            utility = cds({ 20066 }),
+            buffs = buffs({ 59578, stackBuff(20050, 3) }),
+            bars = dots({ 31803, 53742 }) },
     },
     PRIEST = {
         trees = { L("Послушание", "Discipline"), L("Свет", "Holy"), L("Тьма", "Shadow") },
-        all = { utility = cds({ 6346, 8122, 586, 34433, 64843, 64901 }),
-            missing = { item("missing", 588), item("missing", "1243, 21562", { onlyGroup = true }) } },
-        { essential = cds({ 47540, 17, 33206, 10060, 14751 }), buffs = buffs({ 59889, 14751, 10060 }),
-            bars = { item("buff", 10060) } },
-        { essential = cds({ 34861, 33076, 47788, 724, 14751 }), buffs = buffs({ 33151, 63735 }),
+        all = { utility = cds({ 6346, 8122, 586, 34433, 64843, 64901, 32375, 988 }),
+            buffs = buffs({ debuff(6788, "player") }),
+            missing = { item("missing", 588), item("missing", "1243, 21562", { onlyGroup = true }),
+                item("missing", "14752, 27681", { onlyGroup = true }) } },
+        { essential = cds({ 47540, 17, 33206, 10060, 14751 }),
+            utility = cds({ 19236 }),
+            buffs = buffs({ 59889, 14751, 10060, 47753, 45241 }),
+            bars = { item("buff", 10060), item("buff", 59889) } },
+        { essential = cds({ 34861, 33076, 47788, procCd(2061, 33151), procCd(596, 63735, 3), 724, 14751 }),
+            utility = cds({ 19236 }),
+            buffs = buffs({ 33151, stackBuff(63735, 3), 47788 }),
             bars = { item("buff", 63735) } },
-        { essential = cds({ 8092, 32379, 47585, 64044 }), utility = cds({ 15487 }), buffs = buffs({ 15258 }),
-            bars = dots({ 589, 34914, 2944 }), missing = { item("missing", 15473) } },
+        { essential = cds({ 8092, 32379, 47585, 64044, 14751 }),
+            utility = cds({ 15487 }),
+            buffs = buffs({ stackBuff(15258, 5), 47585 }),
+            bars = dots({ 589, 34914, 2944 }),
+            missing = { item("missing", 15473), item("missing", 15286) } },
     },
     DRUID = {
         trees = { L("Баланс", "Balance"), L("Сила зверя", "Feral Combat"), L("Исцеление", "Restoration") },
         all = { essential = cds({ 22812, 29166 }),
-            utility = cds({ 1850, 20484, 33786 }),
-            buffs = buffs({ 16870 }),
+            utility = cds({ 1850, 20484, 33786, 2782, 2893, 16689 }),
+            buffs = buffs({ 16870, 22812, 29166 }),
             missing = { item("missing", "1126, 21849", { onlyGroup = true }), item("missing", "", { missingType = "form" }) } },
-        { essential = cds({ 48505, 33831, 50516 }), buffs = buffs({ 48517, 48518 }),
+        { essential = cds({ 48505, 33831, 50516, procCd(5176, 48517), procCd(2912, 48518) }),
+            buffs = buffs({ 48517, 48518, 48505, 48391 }),
             bars = dots({ 8921, 5570, 770 }) },
-        { essential = cds({ 5217, 50334, 33878, 61336, 5229 }), utility = cds({ 5211, 22842, 16979, 49376 }),
-            buffs = buffs({ 52610, 50334, 69369 }), bars = dots({ 1079, 1822, 33745 }) },
-        { essential = cds({ 18562, 17116, 48438, 740 }), bars = { item("buff", 29166) } },
+        { essential = cds({ 5217, 50334, 33878, 33876, 61336, 5229, procCd(5185, 69369) }),
+            utility = cds({ 5211, 22842, 16979, 49376, 6795, 5209, 16857, 22570 }),
+            buffs = buffs({ 52610, 50334, 69369, 5217, 61336 }),
+            bars = { item("buff", 52610, { warn = 3 }),
+                item("debuff", 1079, { unit = "target", warn = 3, showMissing = true }),
+                item("debuff", 1822, { unit = "target", warn = 3, showMissing = true }),
+                item("debuff", 33745, { unit = "target", warn = 3, showMissing = true }),
+                item("debuff", 16857, { unit = "target", warn = 3, showMissing = true }) } },
+        { essential = cds({ 18562, 17116, 48438, 740 }),
+            buffs = buffs({ 17116, 48438 }),
+            bars = { item("buff", 29166) } },
     },
     SHAMAN = {
         trees = { L("Стихии", "Elemental"), L("Совершенствование", "Enhancement"), L("Исцеление", "Restoration") },
-        all = { utility = cds({ 57994, 51514, 8177, 32182, 2825, 2484, 2894, 2062 }),
+        all = { utility = cds({ 57994, 51514, 8177, 32182, 2825, 2484, 2894, 2062, 8143, 370, 526, 51886 }),
             bars = { item("totem", 1), item("totem", 2), item("totem", 3), item("totem", 4) },
             missing = { item("missing", "", { missingType = "weapon_mh" }) } },
-        { essential = cds({ 51505, 8050, 16166, 51490 }), buffs = buffs({ 16246, 324 }),
-            bars = dots({ 8050 }), missing = { item("missing", 324) } },
-        { essential = cds({ 17364, 60103, 51533, 30823, 8042, 1535 }), buffs = buffs({ 53817, 30823 }),
+        { essential = cds({ procCd(51505, 8050, 0, "target"), 8050, 16166, 51490 }),
+            buffs = buffs({ 16246, 16166, 324 }),
+            bars = dots({ 8050 }),
+            missing = { item("missing", "324, 52127") } },
+        { essential = cds({ 17364, 60103, procCd(403, 53817, 5), 51533, 30823, 8042, 1535 }),
+            buffs = buffs({ stackBuff(53817, 5), 30823, 16280 }),
+            bars = dots({ 8050, 17364 }),
             missing = { item("missing", 324), item("missing", "", { missingType = "weapon_oh" }) } },
-        { essential = cds({ 61295, 16188, 16190, 55198 }), buffs = buffs({ 53390, 52127 }),
+        { essential = cds({ 61295, procCd(8004, 53390), 16188, 16190, 55198 }),
+            buffs = buffs({ 53390, 55198, 16188, 52127, 974 }),
+            bars = { item("buff", 53390) },
             missing = { item("missing", 52127) } },
     },
     MAGE = {
         trees = { L("Тайная магия", "Arcane"), L("Огонь", "Fire"), L("Лёд", "Frost") },
         all = { essential = cds({ 12051, 55342, 45438 }),
-            utility = cds({ 1953, 2139, 122, 66 }),
+            utility = cds({ 1953, 2139, 122, 66, 30449, 475, 118 }),
+            buffs = buffs({ 45438, 12536, debuff(41425, "player") }),
             missing = { item("missing", "1459, 23028, 61316", { onlyGroup = true }),
                 item("missing", "30482, 6117, 7302, 168") } },
-        { essential = cds({ 12042, 12043, 44425 }), buffs = { item("buff", 44401), item("buff", 12042), item("buff", 12043),
-            item("debuff", 36032, { unit = "player" }) } },
-        { essential = cds({ 11129, 31661, 11113, 2136 }), buffs = buffs({ 48108 }), bars = dots({ 44457, 12654, 22959 }) },
-        { essential = cds({ 12472, 11958, 31687, 44572, 120, 11426 }), buffs = buffs({ 44544, 57761, 12472 }),
-            bars = { item("buff", 11426) } },
+        { essential = cds({ 12042, 12043, procCd(44425, 36032, 4), procCd(5143, 44401) }),
+            utility = cds({ 31589 }),
+            buffs = buffs({ 44401, 12042, 12043, debuff(36032, "player", { stacks = 4, glowStacks = true }) }),
+            bars = { item("buff", 12042), item("buff", 44401) } },
+        { essential = cds({ 11129, procCd(11366, 48108), 44457, 31661, 11113, 2136 }),
+            buffs = buffs({ 48108, 11129, 64343, 54741 }),
+            bars = dots({ 44457, 12654, 22959 }) },
+        { essential = cds({ 12472, 11958, 31687, procCd(44572, 44544), procCd(44614, 57761), 120, 11426 }),
+            buffs = buffs({ 44544, 57761, 12472, 11426 }),
+            bars = { item("buff", 11426), item("buff", 12472), item("debuff", 12579, { unit = "target", warn = 3, showMissing = true }) } },
     },
     WARLOCK = {
         trees = { L("Колдовство", "Affliction"), L("Демонология", "Demonology"), L("Разрушение", "Destruction") },
-        all = { utility = cds({ 29858, 18708, 698, 29893, 6789, 5484, 48020, 19647 }),
+        all = { utility = cds({ 29858, 18708, 698, 29893, 6789, 5484, 48020, 19647, 6229 }),
+            buffs = buffs({ 6229, 63321 }),
+            bars = { item("buff", 63321, { warn = 5 }) },
             missing = { item("missing", "28176, 706, 687") } },
-        { essential = cds({ 48181, 18220 }), buffs = buffs({ 17941, 64371 }), bars = dots({ 172, 980, 30108, 48181 }) },
-        { essential = cds({ 47193, 47241, 50589, 54785 }), buffs = buffs({ 63167, 71165, 47241 }),
+        { essential = cds({ 48181, procCd(686, 17941), 18220 }),
+            buffs = buffs({ 17941, 64371 }),
+            bars = dots({ 172, 980, 30108, 48181 }) },
+        { essential = cds({ 47193, 47241, 50589, 54785, procCd(6353, 63167), procCd(29722, 71165) }),
+            buffs = buffs({ 63167, 71165, 47241, 47193 }),
             bars = dots({ 172, 348, 603 }) },
-        { essential = cds({ 17962, 50796, 17877, 30283 }), buffs = buffs({ 54277, 34936 }), bars = dots({ 348, 1490, 980 }) },
+        { essential = cds({ 17962, 50796, procCd(29722, "34936, 54277"), 17877, 30283 }),
+            buffs = buffs({ 54277, 34936, 47283 }),
+            bars = dots({ 348, 1490, 980 }) },
     },
     HUNTER = {
         trees = { L("Чувство зверя", "Beast Mastery"), L("Стрельба", "Marksmanship"), L("Выживание", "Survival") },
         all = { essential = cds({ 3045, 53351, 2643 }),
-            utility = cds({ 34477, 5384, 781, 19263, 1499, 13813, 60192, 19503, 53271 }),
-            buffs = buffs({ 3045 }),
-            bars = dots({ 1978 }),
-            missing = { item("missing", "61846, 13165, 34074") } },
-        { essential = cds({ 19574, 34026, 19577, 3044 }), buffs = buffs({ 19574, 34471, 53257 }),
-            bars = { item("buff", 136, { unit = "pet" }) } },
-        { essential = cds({ 53209, 19434, 3044, 23989, 34490 }), buffs = buffs({ 53220, 6150 }) },
-        { essential = cds({ 53301, 3674, 19306 }), buffs = buffs({ 56453 }), bars = dots({ 3674 }) },
+            utility = cds({ 34477, 5384, 781, 19263, 1499, 13813, 60192, 19503, 53271, 19801, 5116, 1543 }),
+            buffs = buffs({ 3045, 19263, 34477 }),
+            bars = dots({ 1978, 1130 }),
+            missing = { item("missing", "61846, 13165, 34074, 13163, 13161") } },
+        { essential = cds({ 19574, 34026, 19577, 3044 }),
+            buffs = buffs({ 19574, 34471, 53257 }),
+            bars = { item("buff", 136, { unit = "pet" }), item("buff", 19574) } },
+        { essential = cds({ 53209, 19434, 3044, 23989, 34490 }),
+            buffs = buffs({ 53220, 6150, 35098 }) },
+        { essential = cds({ procCd(53301, 56453), 3674, 19306 }),
+            utility = cds({ 19386 }),
+            buffs = buffs({ 56453, 34837, 64420 }),
+            bars = { item("debuff", 3674, { unit = "target", warn = 3, showMissing = true }), item("buff", 64420, { warn = 2 }) } },
     },
     ROGUE = {
         trees = { L("Ликвидация", "Assassination"), L("Бой", "Combat"), L("Скрытность", "Subtlety") },
-        all = { utility = cds({ 1766, 5277, 31224, 1856, 2094, 408, 57934, 2983, 1776 }),
-            buffs = buffs({ 5171 }),
-            bars = { item("buff", 5171, { warn = 3 }), item("debuff", 1943, { unit = "target" }) },
+        all = { utility = cds({ 1766, 5277, 31224, 1856, 2094, 408, 57934, 2983, 1776, 1966, 51722, 5938 }),
+            buffs = buffs({ 5171, 5277, 31224, 57934 }),
+            bars = { item("buff", 5171, { warn = 3 }), item("debuff", 1943, { unit = "target", warn = 3, showMissing = true }) },
             missing = { item("missing", "", { missingType = "weapon_mh" }), item("missing", "", { missingType = "weapon_oh" }) } },
-        { essential = cds({ 14177, 51662 }), buffs = buffs({ 51662, 32645, 14177 }), bars = dots({ 2818 }) },
-        { essential = cds({ 13750, 13877, 51690 }), buffs = buffs({ 13750, 13877, 51690 }), bars = dots({ 8647 }) },
-        { essential = cds({ 14185, 51713, 36554, 14183 }), buffs = buffs({ 51713, 36554 }), bars = dots({ 703, 16511 }) },
+        { essential = cds({ 14177, 51662, procCd(32645, 2818, 5, "target") }),
+            buffs = buffs({ 51662, 32645, 14177, 58427 }),
+            bars = { item("buff", 51662, { warn = 5 }), item("debuff", 2818, { unit = "target", warn = 3, showMissing = true }) } },
+        { essential = cds({ 13750, 13877, 51690 }),
+            buffs = buffs({ 13750, 13877, 51690 }),
+            bars = { item("debuff", 8647, { unit = "target", warn = 3, showMissing = true }), item("buff", 13750) } },
+        { essential = cds({ 14185, 51713, 36554, 14183 }),
+            buffs = buffs({ 51713, 36554, 31665 }),
+            bars = { item("debuff", 703, { unit = "target", warn = 3, showMissing = true }),
+                item("debuff", 16511, { unit = "target", warn = 3, showMissing = true }), item("buff", 51713) } },
     },
     DEATHKNIGHT = {
         trees = { L("Кровь", "Blood"), L("Лёд", "Frost"), L("Нечестивость", "Unholy") },
         all = { essential = cds({ 48792, 48707, 47568, 42650 }),
-            utility = cds({ 47528, 47476, 49576, 56222, 48743, 46584, 49039 }),
-            buffs = buffs({ 53365 }),
+            utility = cds({ 47528, 47476, 49576, 56222, 48743, 46584, 49039, 43265, 57330, 45529 }),
+            buffs = buffs({ 53365, 48792, 48707, 49039 }),
             bars = dots({ 55078, 55095 }),
             missing = { item("missing", 57330, { onlyCombat = true }), item("missing", "", { missingType = "form" }) } },
-        { essential = cds({ 55233, 49028, 48982, 49005, 49016 }), buffs = buffs({ 55233 }) },
-        { essential = cds({ 49184, 51271, 49203, 49796 }), buffs = buffs({ 51124, 59052, 51271 }) },
-        { essential = cds({ 49206, 43265, 49222, 51052 }), buffs = buffs({ 49222 }) },
+        { essential = cds({ 55233, 49028, 48982, 49005, 49016 }),
+            buffs = buffs({ 55233, 49016, stackBuff(50449, 3) }),
+            bars = { item("buff", 55233), item("buff", 49016) } },
+        { essential = cds({ procCd(49184, "59052, 51124"), procCd(49143, 51124), 51271, 49203, 49796 }),
+            buffs = buffs({ 51124, 59052, 51271, 55610 }),
+            bars = { item("buff", 51271) } },
+        { essential = cds({ 49206, 43265, 49222, 51052 }),
+            buffs = buffs({ 49222, 66803 }),
+            bars = { item("buff", 49222), item("buff", 66803, { warn = 3 }) } },
     },
 }
 CDM.presets = presets
@@ -230,22 +331,43 @@ local CATEGORY_SPELLS = {
     offensive = { 1719, 12292, 46924, 12328, 31884, 20216, 31842, 10060, 14751, 34433, 48505, 33831, 50334, 5217,
         17116, 16166, 51533, 16188, 2894, 12042, 12043, 11129, 12472, 55342, 31687, 47241, 3045, 19574, 23989,
         34026, 14177, 13750, 13877, 51690, 51713, 14185, 49016, 49028, 49206, 47568, 42650 },
-    defensive = { 871, 12975, 2565, 23920, 55694, 642, 498, 633, 47585, 586, 22812, 61336, 22842, 30823, 45438,
-        11426, 19263, 5384, 5277, 31224, 1856, 48792, 48707, 55233, 48982, 49222, 51271, 49039, 48743 },
-    control = { 6552, 72, 5246, 46968, 12809, 853, 20066, 8122, 15487, 64044, 33786, 5211, 16979, 50516, 57994,
-        51514, 8177, 2139, 122, 44572, 31661, 19647, 6789, 5484, 30283, 34490, 19577, 1499, 19503, 1766, 2094,
-        408, 1776, 47528, 47476, 49203, 49576 },
-    utility = { 100, 20252, 3411, 18499, 57755, 355, 694, 1161, 1044, 62124, 31789, 6346, 1850, 49376, 2484, 2062,
-        1953, 66, 12051, 11958, 18708, 698, 29893, 48020, 34477, 781, 13813, 60192, 57934, 2983, 36554, 56222,
-        46584, 29858, 53271 },
+    defensive = { 871, 12975, 2565, 23920, 55694, 20230, 642, 498, 633, 47585, 586, 19236, 22812, 61336, 22842,
+        30823, 45438, 11426, 6229, 19263, 5384, 5277, 31224, 1856, 1966, 48792, 48707, 55233, 48982, 49222,
+        51271, 49039, 48743 },
+    control = { 6552, 72, 5246, 676, 12323, 46968, 12809, 853, 20066, 10326, 8122, 15487, 64044, 33786, 5211, 16979,
+        50516, 57994, 51514, 8177, 2139, 122, 118, 31589, 44572, 31661, 19647, 6789, 5484, 30283, 34490, 19577,
+        1499, 19503, 19386, 19801, 5116, 1766, 2094, 408, 1776, 51722, 47528, 47476, 49203, 49576 },
+    utility = { 100, 20252, 3411, 18499, 57755, 2687, 355, 694, 1161, 1044, 62124, 31789, 4987, 1038, 6346, 32375,
+        988, 1850, 2782, 2893, 16689, 49376, 6795, 5209, 2484, 2062, 8143, 370, 526, 51886, 1953, 66, 30449, 475,
+        12051, 11958, 18708, 698, 29893, 48020, 34477, 781, 13813, 60192, 1543, 57934, 2983, 36554, 5938, 56222,
+        46584, 29858, 53271, 45529, 57330 },
     raid = { 6940, 1022, 31821, 64205, 33206, 47788, 64843, 64901, 724, 29166, 20484, 740, 2825, 32182, 16190,
-        51052, 20707 },
+        51052, 20707, 50720 },
 }
 local categoryById, categoryByName = {}, nil
 for category, ids in pairs(CATEGORY_SPELLS) do
     for _, id in ipairs(ids) do categoryById[id] = category end
 end
 CDM.categoryById = categoryById
+
+local INTERRUPT_SPELLS = { 6552, 72, 57994, 2139, 19647, 1766, 47528, 47476, 16979, 15487, 34490 }
+local interruptById, interruptByName = {}, nil
+for _, id in ipairs(INTERRUPT_SPELLS) do interruptById[id] = true end
+
+local EXECUTE_SPELLS = { 32379, 5308, 24275, 53351, 17877, 6353 }
+local executeById, executeByName = {}, nil
+for _, id in ipairs(EXECUTE_SPELLS) do executeById[id] = true end
+
+local GLOW_COLORS = {
+    proc      = { 1.00, 0.85, 0.25, 1 },
+    defensive = { 0.30, 0.82, 1.00, 1 },
+    interrupt = { 0.90, 0.45, 1.00, 1 },
+    execute   = { 1.00, 0.12, 0.28, 1 },
+    warn      = { 1.00, 0.25, 0.20, 1 },
+    stacks    = { 0.55, 0.78, 1.00, 1 },
+    active    = { 0.35, 1.00, 0.45, 1 },
+}
+CDM.glowColors = GLOW_COLORS
 
 -- Role of each talent tree (order of the talent tabs). Feral druids and death knights are resolved at
 -- run time: see resolveRole().
@@ -484,6 +606,55 @@ Suite.RegisterProfilePart("cdm", function(db)
         end
         db.version = 3
     end
+    -- Debuffs in Tracked Bars default to showing a missing reminder on a live hostile target.
+    if db.version < 4 then
+        for _, group in pairs(db.groups) do
+            if group.preset == "bars" or group.kind == "bars" then
+                for _, entry in ipairs(group.items or {}) do
+                    if entry.kind == "debuff" and (entry.unit or "target") ~= "player" then
+                        entry.showMissing = true
+                    end
+                end
+            end
+        end
+        db.version = 4
+    end
+    -- Existing preset items get proc/stack glow metadata unless the user already configured custom rules.
+    if db.version < 5 then
+        if class then
+            for _, group in pairs(db.groups) do
+                if group.preset then
+                    local defaults = presetItems(group.preset, class)
+                    local byKey = {}
+                    for _, def in ipairs(defaults) do
+                        local k = entryKey(def) .. "|" .. tostring(def.spec or 0)
+                        byKey[k] = def
+                    end
+                    for _, entry in ipairs(group.items or {}) do
+                        local def = byKey[entryKey(entry) .. "|" .. tostring(entry.spec or 0)]
+                        if def and (entry.condAura or "") == "" and (entry.glowWhen or "") == ""
+                            and (entry.stacks or 0) == 0 then
+                            for _, field in ipairs({ "condAura", "condUnit", "condStacks", "condShowStacks",
+                                "glowWhen", "stacks", "glowStacks" }) do
+                                if def[field] ~= nil then entry[field] = def[field] end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        db.version = 5
+    end
+    -- Translucent GCD spiral and cooldown tail-stacking are enabled by default.
+    if db.version < 6 then
+        for _, group in pairs(db.groups) do
+            if group.kind == "icons" then
+                group.showGCD = true
+                group.stackCooldowns = true
+            end
+        end
+        db.version = 6
+    end
 end)
 
 -- Two ways to read the cdm part. Suite.Part runs the builders of every profile part (this one merges each
@@ -592,7 +763,10 @@ function CDM.AddItem(groupId, kind, spell)
     local group = CDM.Group(groupId)
     if not group then return end
     local entry = Suite.Merge({ kind = kind or "cooldown", spell = spell or "" }, ITEM_DEFAULTS)
-    if kind == "debuff" then entry.unit = "target" end
+    if kind == "debuff" then
+        entry.unit = "target"
+        if group.kind == "bars" or group.preset == "bars" then entry.showMissing = true end
+    end
     -- With auto-adaptation the user's own entries belong to the spec they were added on.
     if data().autoAdapt and CDM.CurrentSpec then
         local class, tree = CDM.CurrentSpec()
@@ -898,6 +1072,219 @@ local function categoryOf(entry)
 end
 CDM.CategoryOf = categoryOf
 
+local function isInterrupt(entry)
+    local state = stateOf(entry)
+    if state.intKey ~= entry.spell then
+        state.intKey = entry.spell
+        local hit = false
+        for _, spell in ipairs(spellList(entry.spell)) do
+            if type(spell) == "number" and interruptById[spell] then hit = true break end
+            if not interruptByName then
+                interruptByName = {}
+                for id in pairs(interruptById) do
+                    local name = GetSpellInfo(id)
+                    if name then interruptByName[name] = true end
+                end
+            end
+            local name = Suite.SpellInfo(spell)
+            if name and interruptByName[name] then hit = true break end
+        end
+        state.int = hit
+    end
+    return state.int
+end
+CDM.IsInterrupt = isInterrupt
+
+local function targetInterruptible()
+    if not (UnitExists("target") and UnitCanAttack("player", "target")) then return false end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("target") then return false end
+    if UnitCastingInfo then
+        local name, _, _, _, _, _, _, _, notInterruptible = UnitCastingInfo("target")
+        if name then return not notInterruptible end
+    end
+    if UnitChannelInfo then
+        local name, _, _, _, _, _, _, notInterruptible = UnitChannelInfo("target")
+        if name then return not notInterruptible end
+    end
+    return false
+end
+CDM.TargetInterruptible = targetInterruptible
+
+local function playerLowHp(threshold)
+    if not inCombat then return false end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return false end
+    local hp, maxHp = UnitHealth("player"), UnitHealthMax("player")
+    if not maxHp or maxHp <= 0 then return false end
+    return (hp / maxHp) * 100 <= threshold
+end
+CDM.PlayerLowHp = playerLowHp
+
+local function isExecuteSpell(entry)
+    local state = stateOf(entry)
+    if state.exeKey ~= entry.spell then
+        state.exeKey = entry.spell
+        local hit = false
+        for _, spell in ipairs(spellList(entry.spell)) do
+            if type(spell) == "number" and executeById[spell] then hit = true break end
+            if not executeByName then
+                executeByName = {}
+                for id in pairs(executeById) do
+                    local name = GetSpellInfo(id)
+                    if name then executeByName[name] = true end
+                end
+            end
+            local name = Suite.SpellInfo(spell)
+            if name and executeByName[name] then hit = true break end
+        end
+        state.exe = hit
+    end
+    return state.exe
+end
+CDM.IsExecuteSpell = isExecuteSpell
+
+-- Hybrid lethal damage estimator: conservative tooltip lower bound (0.85x) refined by actual non-crit
+-- SPELL_DAMAGE hits from the combat log. Guarded against percentage-only targets (maxHp <= 100).
+local observedDamage = {}
+local tooltipCache, tooltipCacheStamp = {}, 0
+local scanTip
+
+local function recordDamage(spellName, amount)
+    if not spellName or not amount or amount <= 0 then return end
+    local old = observedDamage[spellName]
+    observedDamage[spellName] = old and (old * 0.6 + amount * 0.4) or amount
+end
+CDM.RecordDamage = recordDamage
+
+local function parseTooltipDamage(text)
+    if not text or text == "" then return nil end
+    local clean = text:gsub("(%d)[%s,](%d%d%d)", "%1%2")
+    local lo = clean:match("(%d+)%s*[%-%–]%s*%d+%s*ед%.?%s*урон")
+        or clean:match("(%d+)%s*[%-%–]%s*%d+%s*%a*%s*[Dd]amage")
+        or clean:match("от%s+(%d+)%s+до%s+%d+")
+        or clean:match("(%d+)%s+to%s+%d+")
+        or clean:match("(%d+)%s*[%-%–]%s*%d+")
+        or clean:match("(%d+)%s+ед%.?%s+урон")
+        or clean:match("(%d+)%s+%a*%s*[Dd]amage")
+    local num = tonumber(lo)
+    return num and floor(num * 0.85) or nil
+end
+CDM.ParseTooltipDamage = parseTooltipDamage
+
+local function tooltipDamage(spellName, spellId)
+    local key = spellId or spellName
+    if not key then return nil end
+    local cached = tooltipCache[key]
+    if cached and cached.stamp == tooltipCacheStamp then return cached.dmg or nil end
+    local dmg
+    if spellId and GetSpellLink and CreateFrame then
+        if not scanTip then
+            scanTip = CreateFrame("GameTooltip", "ForeverStockUICDMScanTip", nil, "GameTooltipTemplate")
+        end
+        if scanTip and scanTip.SetHyperlink then
+            scanTip:SetOwner(WorldFrame or UIParent, "ANCHOR_NONE")
+            scanTip:ClearLines()
+            local link = GetSpellLink(spellId)
+            if link then
+                scanTip:SetHyperlink(link)
+                local tipName = scanTip:GetName()
+                for i = 2, (scanTip:NumLines() or 0) do
+                    local line = _G[tipName .. "TextLeft" .. i]
+                    local text = line and line:GetText()
+                    dmg = parseTooltipDamage(text)
+                    if dmg then break end
+                end
+            end
+        end
+    end
+    tooltipCache[key] = { stamp = tooltipCacheStamp, dmg = dmg or false }
+    return dmg
+end
+
+local function estimateDamage(spellName, spellId)
+    return (spellName and observedDamage[spellName]) or tooltipDamage(spellName, spellId)
+end
+CDM.EstimateDamage = estimateDamage
+
+local function isTargetLethal(entry, spellName, spellId)
+    if not (UnitExists("target") and UnitCanAttack("player", "target")) then return false end
+    if UnitIsDeadOrGhost and UnitIsDeadOrGhost("target") then return false end
+    local hp, maxHp = UnitHealth("target"), UnitHealthMax("target")
+    if not hp or hp <= 0 or not maxHp or maxHp <= 100 then return false end
+    local dmg = estimateDamage(spellName, spellId)
+    return dmg and dmg > 0 and hp <= dmg or false
+end
+CDM.IsTargetLethal = isTargetLethal
+
+-- Keybind cache from action slots 1..120, rebuilt lazily when bindings or bars change.
+local keybindBySpell, keybindByItem, keybindDirty = {}, {}, true
+
+local function shortKey(key)
+    if not key or key == "" then return "" end
+    local s = key:upper()
+    s = s:gsub("SHIFT%-", "S-"):gsub("CTRL%-", "C-"):gsub("ALT%-", "A-")
+    s = s:gsub("BUTTON(%d+)", "M%1")
+    s = s:gsub("MOUSEWHEELUP", "MWU"):gsub("MOUSEWHEELDOWN", "MWD")
+    s = s:gsub("NUMPAD(%d)", "N%1")
+    s = s:gsub("SPACE", "Sp"):gsub("BACKSPACE", "BS"):gsub("CAPSLOCK", "Cap")
+    s = s:gsub("DELETE", "Del"):gsub("INSERT", "Ins"):gsub("PAGEUP", "PU"):gsub("PAGEDOWN", "PD")
+    return s
+end
+CDM.ShortKey = shortKey
+
+local function slotBinding(slot)
+    if slot <= 12 then return "ACTIONBUTTON" .. slot end
+    if slot >= 25 and slot <= 36 then return "MULTIACTIONBAR3BUTTON" .. (slot - 24) end
+    if slot >= 37 and slot <= 48 then return "MULTIACTIONBAR4BUTTON" .. (slot - 36) end
+    if slot >= 49 and slot <= 60 then return "MULTIACTIONBAR2BUTTON" .. (slot - 48) end
+    if slot >= 61 and slot <= 72 then return "MULTIACTIONBAR1BUTTON" .. (slot - 60) end
+    if slot >= 73 and slot <= 120 then return "ACTIONBUTTON" .. ((slot - 1) % 12 + 1) end
+end
+
+local function rebuildKeybinds()
+    keybindDirty = false
+    for k in pairs(keybindBySpell) do keybindBySpell[k] = nil end
+    for k in pairs(keybindByItem) do keybindByItem[k] = nil end
+    if not (GetActionInfo and GetBindingKey) then return end
+    for slot = 1, 120 do
+        local cmd = slotBinding(slot)
+        local key = cmd and GetBindingKey(cmd)
+        if key and key ~= "" then
+            local kind, id, _, globalID = GetActionInfo(slot)
+            local label = shortKey(key)
+            if kind == "spell" then
+                local sid = globalID or id
+                local name = sid and GetSpellInfo(sid)
+                if not name and id and GetSpellName then name = GetSpellName(id, BOOKTYPE_SPELL) end
+                if name and not keybindBySpell[name] then keybindBySpell[name] = label end
+            elseif kind == "macro" and GetMacroSpell then
+                local name = GetMacroSpell(id)
+                if name and not keybindBySpell[name] then keybindBySpell[name] = label end
+            elseif kind == "item" and id then
+                local itemKey = "item:" .. id
+                if not keybindByItem[itemKey] then keybindByItem[itemKey] = label end
+                local name = GetItemInfo and GetItemInfo(id)
+                if name and not keybindByItem[name] then keybindByItem[name] = label end
+            end
+        end
+    end
+end
+
+local function lookupKeybind(entry, r)
+    if keybindDirty then rebuildKeybinds() end
+    local spec = spellList(entry.spell)[1]
+    if type(spec) == "string" and spec:match("^item:%d+$") then
+        return keybindByItem[spec] or (r and r.name and keybindByItem[r.name]) or ""
+    end
+    if r and r.name and keybindBySpell[r.name] then return keybindBySpell[r.name] end
+    if spec then
+        local name = Suite.SpellInfo(spec)
+        if name and keybindBySpell[name] then return keybindBySpell[name] end
+    end
+    return ""
+end
+CDM.KeybindFor = lookupKeybind
+function CDM.InvalidateKeybinds() keybindDirty = true end
+
 -- Display mode: the user's choice, or the mode bound to the kind of zone ("auto").
 local currentMode
 function CDM.ActiveMode()
@@ -943,10 +1330,36 @@ end
 local oneName = {}
 local needPoll = false     -- something on screen depends on the range to the target: no event for that
 
+local function applyCondAura(entry, r)
+    if not r.show or r.inactive then return end
+    local text = entry.condAura
+    if not text or text == "" then return end
+    local unit = entry.condUnit == "target" and "target" or "player"
+    local harmful = unit == "target"
+    local rec = findAura(unit, spellList(text), harmful, harmful)
+    if not rec and unit == "player" then
+        rec = findAura("player", spellList(text), true, false)
+    end
+    if not rec then return end
+    if entry.condShowStacks ~= false and (rec.count or 0) > 0 then r.count = rec.count end
+    local need = entry.condStacks or 0
+    local cnt = (rec.count and rec.count > 0) and rec.count or 1
+    if need <= 0 or cnt >= need then
+        r.condMet = true
+        if entry.glowWhen == "aura" then
+            r.glow = true
+            r.glowColor = r.glowColor or (need > 0 and GLOW_COLORS.stacks or GLOW_COLORS.proc)
+            r.urgent = true
+            if not r.trigger then r.trigger = "aura" end
+        end
+    end
+end
+
 local function evaluate(group, entry, r, now)
     r.show, r.icon, r.name, r.start, r.duration, r.count = false, nil, nil, nil, nil, nil
     r.desaturate, r.tint, r.glow, r.ready, r.expiration, r.inactive, r.warn = false, nil, false, false, nil, false, false
     r.active, r.gcd, r.others = false, false, false
+    r.glowColor, r.urgent, r.trigger, r.pop, r.condMet = nil, false, nil, false, false
     local kind = entry.kind
     if conditionsBlock(entry) then return r end
     local list = spellList(entry.spell)
@@ -954,7 +1367,7 @@ local function evaluate(group, entry, r, now)
     if kind == "cooldown" then
         local spec = list[1]
         local start, duration, enabled
-        local spellName, recharging
+        local spellName, spellId, recharging
         if type(spec) == "string" and spec:match("^item:%d+$") then
             local id = tonumber(spec:match("%d+"))
             local name, _, _, _, _, _, _, _, _, icon = GetItemInfo(id)
@@ -987,6 +1400,7 @@ local function evaluate(group, entry, r, now)
             if not name then return r end
             r.name, r.icon = name, icon
             spellName = name
+            spellId = type(chosen) == "number" and chosen or nil
             start, duration, enabled = GetSpellCooldown(name)
             -- Charges exist only on clients that have the API (not stock 3.3.5a): with a charge left
             -- the spell is ready and the spiral shows the next charge coming back.
@@ -1010,7 +1424,10 @@ local function evaluate(group, entry, r, now)
                 if inRange ~= nil then needPoll = true end
                 if inRange == 0 then r.tint = 3 end
             end
-            if entry.glowUsable and usable then r.glow = true end
+            if entry.glowUsable and usable then
+                r.glow = true
+                r.glowColor = GLOW_COLORS.proc
+            end
         end
         duration = duration or 0
         local isGCD = duration > 0 and duration <= 1.51
@@ -1022,13 +1439,17 @@ local function evaluate(group, entry, r, now)
         if running then
             r.start, r.duration = start, duration
             r.expiration = start + duration
-            if not recharging then
+            if not recharging and not r.gcd then
                 if group.desaturate then r.desaturate = true end
                 r.glow = false
+                r.glowColor = nil
             end
         end
         if entry.procAura and entry.procAura ~= "" and findAura("player", spellList(entry.procAura), false, false) then
             r.glow = true
+            r.glowColor = GLOW_COLORS.proc
+            r.urgent = true
+            r.trigger = "proc"
         end
         -- Active: while the spell's own buff is on the player the icon counts the buff down, bright
         -- and with the active border; the cooldown takes over when the buff ends.
@@ -1046,11 +1467,22 @@ local function evaluate(group, entry, r, now)
                 r.start, r.duration, r.expiration = record.expiration - record.duration, record.duration, record.expiration
             end
         end
+        if r.ready and not r.active and r.tint == nil then
+            if group.interruptAlert ~= false and isInterrupt(entry) and targetInterruptible() then
+                r.glow, r.glowColor, r.urgent, r.trigger = true, GLOW_COLORS.interrupt, true, "interrupt"
+            elseif group.executeAlert ~= false and (entry.executeGlow or isExecuteSpell(entry))
+                and isTargetLethal(entry, spellName, spellId) then
+                r.glow, r.glowColor, r.urgent, r.trigger = true, GLOW_COLORS.execute, true, "execute"
+            elseif group.defensiveAlert ~= false and categoryOf(entry) == "defensive" and playerLowHp(group.defensiveHp or 40) then
+                r.glow, r.glowColor, r.urgent, r.trigger = true, GLOW_COLORS.defensive, true, "defensive"
+            end
+        end
         if not r.active then
             if group.cdShow == "ready" and not r.ready then return r end
             if group.cdShow == "cooldown" and r.ready then return r end
         end
         r.show = true
+        applyCondAura(entry, r)
         return r
 
     elseif kind == "buff" or kind == "debuff" then
@@ -1062,10 +1494,11 @@ local function evaluate(group, entry, r, now)
             end
             return r
         end
-        local record = findAura(unit, list, kind == "debuff", entry.mine)
+        local strictMissing = kind == "debuff" and entry.showMissing
+        local record = findAura(unit, list, kind == "debuff", strictMissing and true or entry.mine)
         -- A shared debuff another player re-applied is not "mine" any more, but the effect is up: show
-        -- theirs, faded (r.others), instead of an empty slot.
-        if not record and entry.mine and kind == "debuff" and isShared(list) then
+        -- theirs, faded (r.others), instead of an empty slot (unless strictMissing is on).
+        if not record and not strictMissing and entry.mine and kind == "debuff" and isShared(list) then
             record = findAura(unit, list, true, false)
             r.others = record ~= nil
         end
@@ -1076,8 +1509,16 @@ local function evaluate(group, entry, r, now)
                 r.start, r.duration = record.expiration - record.duration, record.duration
                 r.expiration = record.expiration
                 local remaining = record.expiration - now
-                if kind == "debuff" and entry.warn and entry.warn > 0 and remaining <= entry.warn then r.warn = true end
+                if kind == "debuff" and entry.warn and entry.warn > 0 and remaining <= entry.warn then
+                    r.warn = true
+                    r.urgent = true
+                end
             end
+        elseif strictMissing and UnitCanAttack("player", unit)
+            and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit)) then
+            local name, icon = Suite.SpellInfo(list[1])
+            r.show, r.name, r.icon = true, name, icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+            r.warn, r.glow, r.glowColor, r.urgent, r.trigger = true, true, GLOW_COLORS.warn, true, "missingDebuff"
         elseif group.layout == "fixed" then
             local name, icon = Suite.SpellInfo(list[1])
             r.name, r.icon, r.show, r.inactive = name, icon, true, true
@@ -1127,6 +1568,8 @@ local function evaluate(group, entry, r, now)
         end
         if present then return r end
         r.show, r.name, r.icon, r.glow = true, name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", entry.glowMissing
+        r.urgent = true
+        if r.glow then r.glowColor = GLOW_COLORS.warn end
         return r
 
     elseif kind == "icd" then
@@ -1238,6 +1681,7 @@ local function styleElement(group, element)
         element.count:SetFont(font, group.fontSize, "OUTLINE")
         element.timer:SetFont(font, group.timerSize, "OUTLINE")
         Suite.Shown(element.cooldown, group.showSwipe)
+        if element.cooldown.SetDrawEdge then element.cooldown:SetDrawEdge(false) end
         -- Border: the WoW Forever icon frame, or a flat one-pixel line around the full icon.
         local pixel = group.borderStyle == "pixel"
         if pixel and not element.pixel then
@@ -1248,8 +1692,21 @@ local function styleElement(group, element)
         end
         if element.pixel then Suite.Shown(element.pixel, pixel) end
         Suite.Shown(element.border, not pixel)
+        if not element.shade then
+            element.shade = element.overlay:CreateTexture(nil, "BACKGROUND")
+            element.shade:SetTexture(Suite.art.white)
+            element.shade:SetVertexColor(0, 0, 0, 1)
+            element.shade:Hide()
+        end
+        if not element.keybind then
+            element.keybind = element.overlay:CreateFontString(nil, "OVERLAY")
+            element.keybind:SetPoint("TOPRIGHT", -1, -1)
+            element.keybind:SetJustifyH("RIGHT")
+            element.keybind:SetTextColor(0.92, 0.90, 0.84)
+        end
+        element.keybind:SetFont(font, max(8, min(11, floor(group.size * 0.28))), "OUTLINE")
         local inset = pixel and 1 or 2
-        for _, region in ipairs({ element.texture, element.cooldown }) do
+        for _, region in ipairs({ element.texture, element.cooldown, element.shade }) do
             region:ClearAllPoints()
             region:SetPoint("TOPLEFT", inset, -inset)
             region:SetPoint("BOTTOMRIGHT", -inset, inset)
@@ -1292,6 +1749,10 @@ local function getContainer(group)
         if entry then
             entry.removed = nil
             entry.onRightClick = function() CDM.OpenGroup(container.groupId) end
+            entry.isActive = function()
+                local g = CDM.Group(container.groupId)
+                return g and g.enabled and ui.IsModuleEnabled and ui.IsModuleEnabled("cooldowns") and true or false
+            end
             -- After "reset position" in Edit Mode the group goes back into the default stack.
             entry.resetPosition = function()
                 container.defaultSpot = nil
@@ -1394,7 +1855,7 @@ end
 -- groups), so the sound still plays when the icon appears.
 local function alerts(group, entry, r, now)
     local state = stateOf(entry)
-    local glow = false
+    local glow, glowColor, pop = false, nil, false
     local tracksReady = (entry.kind == "cooldown" or entry.kind == "icd") and not r.inactive
         and (r.show or r.name ~= nil or r.icon ~= nil)
     if tracksReady then
@@ -1405,69 +1866,303 @@ local function alerts(group, entry, r, now)
             if sound ~= "" and not (CDM.SoundCombatOnly(group) and not InCombatLockdown()) then
                 Suite.PlayAlert(sound)
             end
+            if state.realCd and r.show and group.popReady ~= false then
+                pop = true
+            end
+        end
+        if ready then
+            state.realCd = nil
+        elseif (r.duration or 0) >= 2.5 and not r.gcd then
+            state.realCd = true
         end
         state.ready = ready
     else
-        state.ready = nil
+        state.ready, state.realCd = nil, nil
     end
     if r.show and not r.inactive then
-        if r.ready and (entry.kind == "cooldown" or entry.kind == "icd") and entry.glowReady then glow = true end
+        local glowMode = (entry.glowWhen and entry.glowWhen ~= "") and entry.glowWhen or (entry.glowReady and "ready" or "")
+        if glowMode == "ready" then
+            if r.ready and (entry.kind == "cooldown" or entry.kind == "icd") and r.tint == nil then
+                glow = true
+                glowColor = glowColor or GLOW_COLORS.proc
+            end
+        elseif glowMode == "active" then
+            local isActive = (entry.kind == "cooldown" and r.active)
+                or ((entry.kind == "buff" or entry.kind == "debuff" or entry.kind == "totem" or entry.kind == "summon")
+                    and r.trigger ~= "missingDebuff")
+            if isActive then
+                glow = true
+                glowColor = glowColor or group.activeColor or GLOW_COLORS.active
+                if not state.glowActive and group.popReady ~= false then pop = true end
+            end
+            state.glowActive = isActive and true or nil
+        elseif glowMode == "expiring" then
+            local thresh = (entry.expire or 0) > 0 and entry.expire or ((entry.warn or 0) > 0 and entry.warn or 3)
+            local isExpiring = r.expiration and r.expiration > now and (r.expiration - now) <= thresh
+                and (r.active or entry.kind == "buff" or entry.kind == "debuff" or entry.kind == "totem" or entry.kind == "summon")
+            if isExpiring then
+                glow = true
+                glowColor = GLOW_COLORS.warn
+                r.urgent = true
+                if not state.glowExpiring and group.popReady ~= false then pop = true end
+            end
+            state.glowExpiring = isExpiring and true or nil
+        elseif glowMode == "missing" then
+            if r.trigger == "missingDebuff" or entry.kind == "missing" then
+                glow = true
+                glowColor = GLOW_COLORS.warn
+            end
+        end
+        if glowMode ~= "active" then state.glowActive = nil end
+        if glowMode ~= "expiring" then state.glowExpiring = nil end
         local stacks = (entry.stacks or 0) > 0 and (r.count or 0) >= entry.stacks
-        if stacks and not state.stacks then Suite.PlayAlert(entry.soundStacks) end
+        if stacks and not state.stacks then
+            Suite.PlayAlert(entry.soundStacks)
+            if entry.glowStacks and group.popReady ~= false then pop = true end
+        end
         state.stacks = stacks
-        if stacks and entry.glowStacks then glow = true end
+        if stacks and entry.glowStacks then
+            glow = true
+            glowColor = glowColor or GLOW_COLORS.stacks
+            r.urgent = true
+        end
         local expiring = (entry.expire or 0) > 0 and r.expiration and r.expiration - now <= entry.expire
             and r.expiration > now
-        if expiring and not state.expiring then Suite.PlayAlert(entry.soundExpire) end
+        if expiring and not state.expiring then
+            Suite.PlayAlert(entry.soundExpire)
+            if entry.glowExpire and group.popReady ~= false then pop = true end
+        end
         state.expiring = expiring
-        if expiring and entry.glowExpire then glow = true end
+        if expiring and entry.glowExpire then
+            glow = true
+            glowColor = GLOW_COLORS.warn
+            r.urgent = true
+        end
+        if r.trigger and state.trigger ~= r.trigger and group.popReady ~= false then
+            pop = true
+        end
+        state.trigger = r.trigger
     else
-        state.stacks, state.expiring = nil, nil
+        state.stacks, state.expiring, state.trigger, state.glowActive, state.glowExpiring = nil, nil, nil, nil, nil
     end
-    return glow
+    return glow, glowColor, pop
 end
 CDM.Alerts = alerts
 
-local animating = {}
+local POP_DURATION = 0.30
+local SLIDE_DURATION = 0.20
+local PRESS_DURATION = 0.16
+local WAKE_WINDOW = 3
+local SWEEP_BEAM = "Interface\\AddOns\\ForeverUI\\Art\\Cursor\\beam-soft.tga"
+local animating, popping, sliding, pressing, sweeping = {}, {}, {}, {}, {}
 
-local function drawIcon(group, el, r, now)
+local function triggerPress(el)
+    if not el or not el.texture then return end
+    if not el.pressFlash then
+        local flash = el.overlay:CreateTexture(nil, "ARTWORK")
+        flash:SetTexture(Suite.art.white)
+        flash:SetBlendMode("ADD")
+        flash:Hide()
+        el.pressFlash = flash
+    end
+    local inset = el.pixelBorder and 1 or 2
+    el.pressFlash:ClearAllPoints()
+    el.pressFlash:SetPoint("TOPLEFT", inset, -inset)
+    el.pressFlash:SetPoint("BOTTOMRIGHT", -inset, inset)
+    el.pressFlash:SetVertexColor(1, 0.95, 0.8, 0.45)
+    el.pressFlash:Show()
+    pressing[el] = { elapsed = 0, inset = inset }
+end
+CDM.TriggerPress = triggerPress
+
+local function triggerPressForSpell(spellName)
+    if not spellName or spellName == "" then return end
+    local groups = live().groups
+    for id, container in pairs(containers) do
+        local group = groups[id]
+        if group and group.enabled and group.kind ~= "bars" and group.pressAnim ~= false and container:IsVisible() then
+            for _, el in ipairs(container.elements) do
+                if el.kind == "icon" and el:IsShown() and el.spellName == spellName then
+                    triggerPress(el)
+                end
+            end
+        end
+    end
+end
+
+local function triggerPop(el, iconPath, color)
+    if not el or not el.texture then return end
+    local pop = el.popFrame
+    if not pop then
+        pop = CreateFrame("Frame", nil, el)
+        pop:EnableMouse(false)
+        pop:SetPoint("CENTER", el, "CENTER", 0, 0)
+        pop.icon = pop:CreateTexture(nil, "ARTWORK")
+        pop.icon:SetPoint("TOPLEFT", 2, -2)
+        pop.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+        pop.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        pop.flash = pop:CreateTexture(nil, "OVERLAY")
+        pop.flash:SetTexture(Suite.art.iconFrame)
+        pop.flash:SetAllPoints(pop)
+        pop.flash:SetBlendMode("ADD")
+        pop:Hide()
+        el.popFrame = pop
+    end
+    local baseLevel = (el.overlay and el.overlay:GetFrameLevel()) or (el:GetFrameLevel() + 2)
+    pop:SetFrameLevel(baseLevel + 5)
+    pop.icon:SetTexture(iconPath or el.texture:GetTexture())
+    local c = color or GLOW_COLORS.proc
+    pop.flash:SetVertexColor(c[1], c[2], c[3], 1)
+    local base = el:GetWidth()
+    pop:SetWidth(base)
+    pop:SetHeight(el:GetHeight())
+    pop.icon:SetAlpha(0.85)
+    pop.flash:SetAlpha(0.9)
+    pop:Show()
+    popping[el] = { elapsed = 0, base = base }
+end
+CDM.TriggerPop = triggerPop
+
+local function entryFlag(entry, group, key)
+    local own = entry and entry[key]
+    if own == "on" or own == true then return true end
+    if own == "off" or own == false then return false end
+    return group[key] and true or false
+end
+
+local function sweepColor(group, entry, r)
+    local cat = r.category or (entry and entry.kind == "cooldown" and categoryOf(entry) or nil)
+    local c = cat and CDM.categoryColors[cat]
+    if c then
+        return min(1, c[1] * 0.78 + 0.25), min(1, c[2] * 0.78 + 0.25), min(1, c[3] * 0.78 + 0.25)
+    end
+    return 1.00, 0.88, 0.35
+end
+
+local function drawSweepEdge(el, s, now)
+    local p = (now - s.start) / s.duration
+    if p <= 0.002 or p >= 0.998 or not el:IsVisible() then
+        if el.cdEdge then el.cdEdge:Hide() end
+        return false
+    end
+    local tex = el.cdEdge
+    if not tex then
+        local parent = el.overlay or el
+        tex = parent:CreateTexture(nil, "BORDER")
+        tex:SetTexture(SWEEP_BEAM)
+        tex:SetBlendMode("ADD")
+        el.cdEdge = tex
+    end
+    local theta = 2 * math.pi * p
+    local c, sy = math.sin(theta), math.cos(theta)
+    local length = s.half / max(math.abs(c), math.abs(sy))
+    local rem = s.start + s.duration - now
+    local boost = rem <= WAKE_WINDOW and max(0, min(1, 1 - rem / WAKE_WINDOW)) or 0
+    local width = 5 + 2.5 * boost
+    local alpha = 0.72 + 0.28 * boost
+    local w = math.abs(c) * length + math.abs(sy) * width
+    local h = math.abs(sy) * length + math.abs(c) * width
+    local ux, uy = c * w / (2 * length), sy * h / (2 * length)
+    local vx, vy = sy * w / (2 * width), c * h / (2 * width)
+    tex:SetSize(w, h)
+    tex:ClearAllPoints()
+    tex:SetPoint("CENTER", el.overlay or el, "CENTER", c * length * 0.5, sy * length * 0.5)
+    tex:SetTexCoord(0.5 - ux + uy, 0.5 - vx - vy, 0.5 - ux - uy, 0.5 - vx + vy,
+        0.5 + ux + uy, 0.5 + vx - vy, 0.5 + ux - uy, 0.5 + vx + vy)
+    tex:SetVertexColor(s.r, s.g, s.b, alpha)
+    tex:Show()
+    return true
+end
+
+local function drawIcon(group, el, r, entry, now)
     el.texture:SetTexture(r.icon or "Interface\\Icons\\INV_Misc_QuestionMark")
     el.texture:SetDesaturated(r.desaturate and 1 or nil)
-    -- Light tints that keep the icon and the timer readable: blue = no resource, red = out of range,
-    -- grey = not usable now.
-    if r.tint == 1 then
-        el.texture:SetVertexColor(0.45, 0.55, 1)
-    elseif r.tint == 3 then
-        el.texture:SetVertexColor(1, 0.4, 0.4)
-    elseif r.tint == 2 then
-        el.texture:SetVertexColor(0.45, 0.45, 0.45)
-    else
-        el.texture:SetVertexColor(1, 1, 1)
+    local remaining = r.expiration and (r.expiration - now)
+    local dimTarget = max(0.2, min(1, group.cooldownDim or 0.55))
+    local onCooldown = not r.ready and not r.active and not r.inactive and not r.gcd and remaining and remaining > 0
+    local bright = 1
+    if onCooldown and dimTarget < 1 then
+        if remaining < WAKE_WINDOW then
+            bright = dimTarget + (1 - dimTarget) * (1 - remaining / WAKE_WINDOW)
+        else
+            bright = dimTarget
+        end
     end
+    -- Light tints that keep the icon and the timer readable: blue = no resource, red = out of range,
+    -- grey = not usable now. Multiplied by cooldown dim factor so ready skills pop against cooldowns.
+    local vr, vg, vb = 1, 1, 1
+    if r.tint == 1 then
+        vr, vg, vb = 0.45, 0.55, 1
+    elseif r.tint == 3 then
+        vr, vg, vb = 1, 0.4, 0.4
+    elseif r.tint == 2 then
+        vr, vg, vb = 0.45, 0.45, 0.45
+    end
+    el.texture:SetVertexColor(vr * bright, vg * bright, vb * bright)
+    if el.shade then
+        if bright < 0.999 then
+            el.shade:SetAlpha((1 - bright) * 0.65)
+            el.shade:Show()
+        else
+            el.shade:Hide()
+        end
+    end
+    local borderScale = 0.45 + 0.55 * bright
     local category = group.categoryBorder and r.category and CDM.categoryColors[r.category]
     if r.warn then
-        setBorder(el, 1, 0.25, 0.2)
+        setBorder(el, 1, 0.25, 0.2, 1)
+    elseif r.trigger == "interrupt" then
+        setBorder(el, GLOW_COLORS.interrupt[1], GLOW_COLORS.interrupt[2], GLOW_COLORS.interrupt[3], 1)
+    elseif r.trigger == "execute" then
+        setBorder(el, GLOW_COLORS.execute[1], GLOW_COLORS.execute[2], GLOW_COLORS.execute[3], 1)
+    elseif r.trigger == "defensive" then
+        setBorder(el, GLOW_COLORS.defensive[1], GLOW_COLORS.defensive[2], GLOW_COLORS.defensive[3], 1)
     elseif r.active then
         local c = group.activeColor
-        setBorder(el, c[1], c[2], c[3])
+        setBorder(el, c[1], c[2], c[3], c[4] or 1)
     elseif category then
-        setBorder(el, category[1], category[2], category[3])
+        setBorder(el, category[1], category[2], category[3], borderScale)
     else
-        setBorder(el, group.borderColor[1], group.borderColor[2], group.borderColor[3], group.borderColor[4])
+        setBorder(el, group.borderColor[1], group.borderColor[2], group.borderColor[3], (group.borderColor[4] or 1) * borderScale)
     end
     el:SetAlpha(r.inactive and group.inactiveAlpha or (r.others and OTHERS_ALPHA or 1))
-    if group.showSwipe then Suite.SetCooldown(el.cooldown, r.start, r.duration) end
+    local showSwipe = entryFlag(entry, group, "showSwipe")
+    if showSwipe then
+        el.cooldown:SetAlpha(r.gcd and 0.45 or 1)
+        Suite.SetCooldown(el.cooldown, r.start, r.duration)
+    else
+        Suite.SetCooldown(el.cooldown, nil, nil)
+        el.cooldown:Hide()
+    end
+    if showSwipe and onCooldown and r.start and r.duration and r.duration > 0 then
+        local sr, sg, sb = sweepColor(group, entry, r)
+        local half = max(4, (group.size - (el.pixelBorder and 2 or 4)) * 0.5)
+        local s = sweeping[el] or {}
+        s.start, s.duration, s.half, s.r, s.g, s.b = r.start, r.duration, half, sr, sg, sb
+        sweeping[el] = s
+        drawSweepEdge(el, s, now)
+    else
+        sweeping[el] = nil
+        if el.cdEdge then el.cdEdge:Hide() end
+    end
     el.count:SetText(group.showCount and r.count and r.count > 0 and r.count or "")
+    if el.keybind then
+        el.keybind:SetText(group.showKeybind and lookupKeybind(entry, r) or "")
+    end
+    el.spellName, el.entryRef = r.name, entry
     el.expiration = r.expiration
-    local remaining = r.expiration and r.expiration - now
-    el.timer:SetText(group.showTimer and remaining and Suite.FormatTime(remaining) or "")
-    -- Timer colour: the buff colour while active, else white -> yellow (10 s) -> red (3 s).
+    local showTimer = entryFlag(entry, group, "showTimer")
+    el.timer:SetText(showTimer and not r.gcd and remaining and Suite.FormatTime(remaining) or "")
+    -- Timer colour: the buff colour while active, urgent red on warn, luminous gold-white in the
+    -- last 3 s wake-up window, yellow at 10 s, else white.
     local tr, tg, tb = 1, 1, 1
     if group.timerColors and remaining then
         if r.active then
             tr, tg, tb = group.activeColor[1], group.activeColor[2], group.activeColor[3]
+        elseif r.warn then
+            tr, tg, tb = 1, 0.35, 0.25
         elseif remaining <= 3 then
-            tr, tg, tb = 1, 0.25, 0.2
+            tr, tg, tb = 1, 0.92, 0.35
         elseif remaining <= 10 then
             tr, tg, tb = 1, 0.85, 0.2
         end
@@ -1476,7 +2171,8 @@ local function drawIcon(group, el, r, now)
         el.timerShade = tr + tg * 2 + tb * 4
         el.timer:SetTextColor(tr, tg, tb)
     end
-    Suite.SetGlow(el, r.glow)
+    Suite.SetGlow(el, r.glow, r.glowColor)
+    if r.pop then triggerPop(el, r.icon, r.glowColor) end
 end
 
 local function drawBar(group, el, r, entry, now)
@@ -1493,10 +2189,11 @@ local function drawBar(group, el, r, entry, now)
         animating[el] = true
     else
         el.status:SetValue(r.inactive and 0 or 1)
-        el.time:SetText(entry.kind == "cooldown" and r.ready and L("Готово", "Ready") or "")
+        el.time:SetText(r.trigger == "missingDebuff" and L("Нет", "Missing")
+            or (entry.kind == "cooldown" and r.ready and L("Готово", "Ready") or ""))
         animating[el] = nil
     end
-    Suite.SetGlow(el.icon, r.glow)
+    Suite.SetGlow(el.icon, r.glow, r.glowColor)
 end
 
 -- Grid placement: perRow elements per line, grow along the line, wrap to the next one.
@@ -1554,9 +2251,27 @@ local function place(group, container, shownList, footprint)
             x = fromLeft and x or -x
             y = fromTop and -y or y
         end
-        el:ClearAllPoints()
-        el:SetPoint(anchor, container, anchor, x, y)
-        el:Show()
+        local doSlide = group.animateMove ~= false and not editing and not el.emptySlot and el:IsShown()
+            and el.placedAnchor == anchor and el.placedX ~= nil
+            and (math.abs(el.placedX - x) > 0.5 or math.abs(el.placedY - y) > 0.5)
+        if doSlide then
+            local sx = el.curX ~= nil and el.curX or el.placedX
+            local sy = el.curY ~= nil and el.curY or el.placedY
+            local baseLevel = (container:GetFrameLevel() or 1) + 1
+            if i < (el.placedIndex or i) then
+                el:SetFrameLevel(baseLevel + 11)
+            else
+                el:SetFrameLevel(baseLevel)
+            end
+            sliding[el] = { elapsed = 0, container = container, anchor = anchor, sx = sx, sy = sy, tx = x, ty = y, baseLevel = baseLevel }
+            el.placedAnchor, el.placedX, el.placedY, el.placedIndex = anchor, x, y, i
+        else
+            sliding[el] = nil
+            el:ClearAllPoints()
+            el:SetPoint(anchor, container, anchor, x, y)
+            el.placedAnchor, el.placedX, el.placedY, el.curX, el.curY, el.placedIndex = anchor, x, y, x, y, i
+            el:Show()
+        end
     end
 end
 
@@ -1572,6 +2287,7 @@ local function fakeState(group, entry, r, index, now)
     local cycleStart = now - shifted % period
     local t = now - cycleStart
     r.show, r.inactive, r.desaturate, r.tint, r.warn, r.active, r.glow = true, false, false, nil, false, false, false
+    r.glowColor, r.urgent, r.trigger, r.pop = nil, false, nil, false
     r.others = false
     r.start, r.duration, r.expiration, r.ready = nil, nil, nil, true
     local kind = entry.kind
@@ -1579,6 +2295,7 @@ local function fakeState(group, entry, r, index, now)
         local activeFor = (kind == "cooldown" and index % 3 == 0 and group.showActive) and 4 or 0
         if t < 3 then
             r.glow = index % 4 == 1
+            if r.glow then r.glowColor = GLOW_COLORS.proc end
         elseif t < 3 + activeFor then
             r.active = true
             r.start, r.duration, r.expiration = cycleStart + 3, activeFor, cycleStart + 3 + activeFor
@@ -1630,25 +2347,37 @@ local function drawGroup(group, now)
         end
     end
     local forced = editing or testing or (previewing and (not focusGroup or focusGroup == group.id))
-    if testing and not group.enabled then forced = false end
+    if (editing or testing) and not group.enabled then forced = false end
     if not forced and not loadAllowed(group) then
         container:Hide()
-        for _, el in ipairs(container.elements) do animating[el] = nil end
+        for _, el in ipairs(container.elements) do
+            animating[el] = nil
+            sliding[el] = nil
+            pressing[el] = nil
+            if el.popFrame then popping[el] = nil; el.popFrame:Hide() end
+            if el.pressFlash then el.pressFlash:Hide() end
+            sweeping[el] = nil
+            if el.cdEdge then el.cdEdge:Hide() end
+        end
         return
     end
     container:SetAlpha((inCombat or forced) and group.alpha or (group.oocAlpha or 1))
-    local shownList, used = {}, 0
+    local shownList, used, activeCount = {}, 0, 0
     local results = container.results
-    local sorted = autoAdapt and group.sort == "role" and group.layout ~= "fixed"
-    local order = sorted and (ROLE_ORDER[CDM.Role() or "MELEE"] or ROLE_ORDER.MELEE)
+    local useStack = (group.stackCooldowns or group.sort == "priority") and group.layout ~= "fixed"
+    local roleSort = autoAdapt and group.sort == "role" and group.layout ~= "fixed"
+    local sorted = useStack or roleSort
+    local order = roleSort and (ROLE_ORDER[CDM.Role() or "MELEE"] or ROLE_ORDER.MELEE)
     for index, entry in ipairs(group.items) do
+        local activeSpec = entryActive(entry)
+        if activeSpec then activeCount = activeCount + 1 end
         local r = results[index] or {}
         results[index] = r
         evaluate(group, entry, r, now)
         r.category = (sorted or group.categoryBorder) and entry.kind == "cooldown" and categoryOf(entry) or nil
-        -- Test mode fills in only what the current spec really has: no foreign trees, no unlearned spells.
-        if forced and not r.show and (not testing
-            or (entryActive(entry) and (entry.kind ~= "cooldown" or r.name ~= nil))) then
+        -- Edit and test modes fill in only what belongs to the current spec; test mode also skips unlearned spells.
+        if forced and not r.show and activeSpec
+            and (not testing or entry.kind ~= "cooldown" or r.name ~= nil) then
             local name, icon = Suite.SpellInfo(spellList(entry.spell)[1])
             r.show, r.inactive, r.name = true, true, r.name or name or CDM.kindNames[entry.kind]
             r.icon = r.icon or icon
@@ -1656,13 +2385,40 @@ local function drawGroup(group, now)
         if testing then
             if r.show then fakeState(group, entry, r, index, now) end
         elseif r.show then
-            local glow = alerts(group, entry, r, now)
-            r.glow = r.glow or glow
+            local alertGlow, alertColor, pop = alerts(group, entry, r, now)
+            if alertGlow then
+                r.glow = true
+                if not r.glowColor then r.glowColor = alertColor end
+            end
+            r.pop = pop
         else
             alerts(group, entry, r, now)
         end
         local el = element(container, group, index)
-        el.sortKey = ((order and (order[r.category or ""] or UNCATEGORISED_RANK)) or 0) * 1000 + index
+        if useStack then
+            if r.trigger == "interrupt" then
+                el.sortKey = 100 + index * 0.001
+            elseif r.trigger == "execute" then
+                el.sortKey = 150 + index * 0.001
+            elseif r.trigger == "defensive" then
+                el.sortKey = 200 + index * 0.001
+            elseif r.trigger == "proc" or r.trigger == "aura" then
+                el.sortKey = 300 + index * 0.001
+            elseif r.warn or entry.kind == "missing" then
+                el.sortKey = 400 + index * 0.001
+            elseif r.urgent then
+                el.sortKey = 500 + index * 0.001
+            elseif not r.inactive and (r.ready or r.active or r.gcd) then
+                el.sortKey = 10000 + ((order and (order[r.category or ""] or UNCATEGORISED_RANK)) or 0) * 100 + index
+            elseif not r.inactive then
+                local rem = r.expiration and (r.expiration - now) or 9999
+                el.sortKey = 20000 + min(max(0, rem), 9999) * 10 + index * 0.001
+            else
+                el.sortKey = 200000 + index
+            end
+        else
+            el.sortKey = ((order and (order[r.category or ""] or UNCATEGORISED_RANK)) or 0) * 1000 + index
+        end
         if el.styledFor ~= group or el.styleStamp ~= group.styleStamp then
             styleElement(group, el)
             el.styledFor, el.styleStamp = group, group.styleStamp
@@ -1670,7 +2426,7 @@ local function drawGroup(group, now)
         el.emptySlot = nil
         if r.show then
             used = used + 1
-            if group.kind == "bars" then drawBar(group, el, r, entry, now) else drawIcon(group, el, r, now) end
+            if group.kind == "bars" then drawBar(group, el, r, entry, now) else drawIcon(group, el, r, entry, now) end
             if r.expiration then hasTimers = true end
             shownList[#shownList + 1] = el
         elseif group.layout == "fixed" and group.kind == "icons" then
@@ -1678,10 +2434,22 @@ local function drawGroup(group, now)
             el.emptySlot = true
             shownList[#shownList + 1] = el
             animating[el] = nil
+            sliding[el] = nil
+            pressing[el] = nil
+            if popping[el] then popping[el] = nil; if el.popFrame then el.popFrame:Hide() end end
+            if el.pressFlash then el.pressFlash:Hide() end
+            sweeping[el] = nil
+            if el.cdEdge then el.cdEdge:Hide() end
             Suite.SetGlow(el, false)
         else
             el:Hide()
             animating[el] = nil
+            sliding[el] = nil
+            pressing[el] = nil
+            if popping[el] then popping[el] = nil; if el.popFrame then el.popFrame:Hide() end end
+            if el.pressFlash then el.pressFlash:Hide() end
+            sweeping[el] = nil
+            if el.cdEdge then el.cdEdge:Hide() end
             if el.kind == "icon" then Suite.SetGlow(el, false) else Suite.SetGlow(el.icon, false) end
         end
     end
@@ -1689,12 +2457,18 @@ local function drawGroup(group, now)
         local el = container.elements[index]
         el:Hide()
         animating[el] = nil
+        sliding[el] = nil
+        pressing[el] = nil
+        if popping[el] then popping[el] = nil; if el.popFrame then el.popFrame:Hide() end end
+        if el.pressFlash then el.pressFlash:Hide() end
+        sweeping[el] = nil
+        if el.cdEdge then el.cdEdge:Hide() end
         if el.kind == "icon" then Suite.SetGlow(el, false) elseif el.icon then Suite.SetGlow(el.icon, false) end
     end
     if sorted then table.sort(shownList, bySortKey) end
     local edit = container.editEntry
-    local pinned = not editing and edit and edit.config and type(edit.config.position) == "table"
-    place(group, container, shownList, pinned and #group.items or nil)
+    local pinned = not editing and edit and ((edit.config and type(edit.config.position) == "table") or edit.dockParent ~= nil)
+    place(group, container, shownList, pinned and activeCount or nil)
     for _, el in ipairs(shownList) do
         if el.emptySlot then el:Hide() end
     end
@@ -1714,7 +2488,7 @@ local driver = CreateFrame("Frame")
 local DEFAULT_TOP, DEFAULT_GAP, BAR_COLUMN_X = -110, 8, -230
 local function hasSavedSpot(container)
     local entry = container.editEntry
-    return entry and entry.config and type(entry.config.position) == "table"
+    return entry and ((entry.config and type(entry.config.position) == "table") or entry.dockParent ~= nil)
 end
 
 local function placeDefaults()
@@ -1781,6 +2555,77 @@ driver:SetScript("OnUpdate", function(_, elapsed)
             end
         end
     end
+    if next(sweeping) then
+        local now = GetTime()
+        for el, s in pairs(sweeping) do
+            if not drawSweepEdge(el, s, now) then sweeping[el] = nil end
+        end
+    end
+    if next(popping) then
+        for el, p in pairs(popping) do
+            p.elapsed = p.elapsed + elapsed
+            local t = p.elapsed / POP_DURATION
+            if t >= 1 or not el:IsVisible() then
+                if el.popFrame then el.popFrame:Hide() end
+                popping[el] = nil
+            else
+                local k = t < 0.3 and (t / 0.3) or (1 - (t - 0.3) / 0.7)
+                local lift = t < 0.3 and k or (k * k)
+                local size = p.base * (1 + 0.24 * lift)
+                el.popFrame:SetWidth(size)
+                el.popFrame:SetHeight(size)
+                el.popFrame.icon:SetAlpha((1 - t) * 0.85)
+                el.popFrame.flash:SetAlpha((1 - t) * (1 - t) * 0.9)
+            end
+        end
+    end
+    if next(sliding) then
+        for el, s in pairs(sliding) do
+            s.elapsed = s.elapsed + elapsed
+            local t = s.elapsed / SLIDE_DURATION
+            if t >= 1 or not el:IsShown() then
+                el:ClearAllPoints()
+                el:SetPoint(s.anchor, s.container, s.anchor, s.tx, s.ty)
+                el:SetFrameLevel(s.baseLevel)
+                el.curX, el.curY = s.tx, s.ty
+                sliding[el] = nil
+            else
+                local inv = 1 - t
+                local ease = 1 - inv * inv * inv
+                local cx = s.sx + (s.tx - s.sx) * ease
+                local cy = s.sy + (s.ty - s.sy) * ease
+                el:ClearAllPoints()
+                el:SetPoint(s.anchor, s.container, s.anchor, cx, cy)
+                el.curX, el.curY = cx, cy
+            end
+        end
+    end
+    if next(pressing) then
+        for el, p in pairs(pressing) do
+            p.elapsed = p.elapsed + elapsed
+            local t = p.elapsed / PRESS_DURATION
+            if t >= 1 or not el:IsVisible() then
+                if el.texture then
+                    el.texture:ClearAllPoints()
+                    el.texture:SetPoint("TOPLEFT", p.inset, -p.inset)
+                    el.texture:SetPoint("BOTTOMRIGHT", -p.inset, p.inset)
+                end
+                if el.pressFlash then el.pressFlash:Hide() end
+                pressing[el] = nil
+            else
+                local push = math.sin(t * math.pi)
+                local inset = p.inset + 3 * push
+                if el.texture then
+                    el.texture:ClearAllPoints()
+                    el.texture:SetPoint("TOPLEFT", inset, -inset)
+                    el.texture:SetPoint("BOTTOMRIGHT", -inset, inset)
+                end
+                if el.pressFlash then
+                    el.pressFlash:SetVertexColor(1, 0.95, 0.8, (1 - t) * 0.45)
+                end
+            end
+        end
+    end
     if dirty and elapsedSinceDraw >= 0.05 then
         elapsedSinceDraw = 0
         tickElapsed = 0
@@ -1814,6 +2659,12 @@ CDM.Apply = CDM.Rebuild
 function CDM.SetPreview(on, groupId)
     previewing, focusGroup = on and true or false, groupId
     dirty = true
+end
+
+function CDM.SetEdit(on)
+    editing = on and true or false
+    dirty = true
+    CDM.Rebuild()
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -2018,6 +2869,7 @@ local cleuNeeded = false
 local function refreshCombatLog()
     cleuNeeded = false
     for _, group in ipairs(CDM.Groups()) do
+        if group.enabled and group.executeAlert ~= false then cleuNeeded = true end
         for _, entry in ipairs(group.items) do
             if entry.kind == "icd" or entry.kind == "summon" then cleuNeeded = true end
         end
@@ -2033,8 +2885,11 @@ CDM.RefreshCombatLog = refreshCombatLog
 local icdEvents = { SPELL_AURA_APPLIED = true, SPELL_AURA_REFRESH = true, SPELL_ENERGIZE = true,
     SPELL_DAMAGE = true, SPELL_HEAL = true, SPELL_CAST_SUCCESS = true, SPELL_SUMMON = true }
 
-local function onCombatLog(_, event, sourceGUID, _, _, _, _, _, spellId, spellName)
+local function onCombatLog(_, event, sourceGUID, _, _, _, _, _, spellId, spellName, _, amount, _, _, _, _, _, critical)
     if not icdEvents[event] then return end
+    if event == "SPELL_DAMAGE" and sourceGUID == playerGUID and amount and amount > 0 and not critical then
+        recordDamage(spellName, amount)
+    end
     if sourceGUID ~= playerGUID then
         -- the pet's summons and procs count as ours too
         if not (UnitGUID("pet") and sourceGUID == UnitGUID("pet")) then return end
@@ -2070,7 +2925,12 @@ for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "SPELL_UPDATE_
     "BAG_UPDATE_COOLDOWN", "UNIT_AURA", "PLAYER_TARGET_CHANGED", "PLAYER_FOCUS_CHANGED", "UNIT_INVENTORY_CHANGED",
     "PLAYER_TOTEM_UPDATE", "UPDATE_SHAPESHIFT_FORM", "UPDATE_SHAPESHIFT_FORMS", "PLAYER_REGEN_DISABLED",
     "PLAYER_REGEN_ENABLED", "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE", "ZONE_CHANGED_NEW_AREA",
-    "UNIT_PET", "BAG_UPDATE", "ACTIONBAR_UPDATE_COOLDOWN", "PLAYER_LOGOUT" }) do
+    "UNIT_PET", "BAG_UPDATE", "ACTIONBAR_UPDATE_COOLDOWN", "PLAYER_LOGOUT",
+    "UNIT_HEALTH", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_STOP", "UNIT_SPELLCAST_FAILED",
+    "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_CHANNEL_START",
+    "UNIT_SPELLCAST_CHANNEL_STOP", "UNIT_SPELLCAST_INTERRUPTIBLE", "UNIT_SPELLCAST_NOT_INTERRUPTIBLE",
+    "UNIT_SPELLCAST_SENT", "UPDATE_BINDINGS", "ACTIONBAR_SLOT_CHANGED", "UPDATE_BONUS_ACTIONBAR",
+    "PLAYER_EQUIPMENT_CHANGED" }) do
     events:RegisterEvent(event)
 end
 events:SetScript("OnEvent", function(_, event, ...)
@@ -2078,7 +2938,20 @@ events:SetScript("OnEvent", function(_, event, ...)
         onCombatLog(...)
         return
     end
-    if event == "UNIT_AURA" then
+    if event == "UNIT_SPELLCAST_SENT" then
+        local unit, spellName = ...
+        if unit == "player" and spellName then triggerPressForSpell(spellName) end
+        return
+    elseif event == "UPDATE_BINDINGS" or event == "ACTIONBAR_SLOT_CHANGED" or event == "UPDATE_BONUS_ACTIONBAR" then
+        keybindDirty = true
+    elseif event == "PLAYER_EQUIPMENT_CHANGED" then
+        tooltipCacheStamp = tooltipCacheStamp + 1
+    elseif event == "UNIT_HEALTH" then
+        local unit = ...
+        if unit ~= "player" and unit ~= "target" then return end
+    elseif event:sub(1, 14) == "UNIT_SPELLCAST" then
+        if ... ~= "target" then return end
+    elseif event == "UNIT_AURA" then
         local unit = ...
         if not watched[unit] then return end
         auraDirty[unit] = true
@@ -2104,6 +2977,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         CDM.UpdateMode()
     elseif event == "PLAYER_ENTERING_WORLD" then
         playerGUID = UnitGUID("player")
+        keybindDirty = true
         for unit in pairs(watched) do auraDirty[unit] = true end
         if Suite.ready then CDM.UpdateMode() end
     elseif event == "ZONE_CHANGED_NEW_AREA" then

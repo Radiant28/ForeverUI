@@ -32,14 +32,46 @@ local function updateTimer(bar)
     end
 end
 
--- Bright tail that trails the spark back over the filled part. It is cut at the bar's start, keeping its brightest
--- end at the fill edge, and follows the spark: the client hides the spark when the cast ends or fails.
+-- Per-cast record for /fuicast: how often the spark was drawn and why it was not.
+local function note(state, active, reason)
+    local cast = state.cast
+    if active and not state.wasActive then
+        cast = { frames = 0, shown = 0, hooks = 0, reasons = {} }
+        state.cast = cast
+    end
+    state.wasActive = active
+    if not (active and cast) then return end
+    cast.frames = cast.frames + 1
+    if reason then
+        cast.reasons[reason] = (cast.reasons[reason] or 0) + 1
+    else
+        cast.shown = cast.shown + 1
+    end
+end
+
+-- Our own spark on the fill edge plus a bright tail that trails it back over the filled part. The client's spark is
+-- not used: on Nozdor it is often hidden or off the edge mid-cast. The tail is cut at the bar's start, keeping its
+-- brightest end at the spark. Both show only while the bar casts or channels.
 local function updateGlow(bar, state, progress)
-    local glow = state.glow
-    local length = settings.castGlowLength or 60
+    local glow, spark = state.glow, state.edge
     local edge = bar:GetWidth() * progress
+    local active = bar.casting or bar.channeling
+    local reason = not active and "no cast" or edge < 1 and "at start" or nil
+    note(state, active, reason)
+    if reason then
+        spark:Hide()
+        glow:Hide()
+        return
+    end
+    -- Kept whole inside the bar: centred on a full (or freshly opened channel) bar, half of it would flash past the
+    -- right end.
+    local half = spark:GetWidth() / 2
+    spark:ClearAllPoints()
+    spark:SetPoint("CENTER", bar, "LEFT", math.max(half, math.min(edge, bar:GetWidth() - half)), 0)
+    spark:Show()
+    local length = settings.castGlowLength or 60
     local reach = math.min(length, edge)
-    if length <= 0 or reach < 1 or not (bar.casting or bar.channeling) or (state.spark and not state.spark:IsShown()) then
+    if length <= 0 or reach < 1 then
         glow:Hide()
         return
     end
@@ -74,10 +106,14 @@ local function updateColor(bar)
     if not state.restore then return end
     local fill = midArt .. (bar.channeling and "uicastingbar-chanel" or "uicastingbar-normal")
     rememberNativeColor(bar, state)
+    local fillTex = bar:GetStatusBarTexture()
     if state.fillPath ~= fill then
-        bar:SetStatusBarTexture(fill)
-        bar:GetStatusBarTexture():SetDrawLayer("ARTWORK", 0)
+        bar:SetStatusBarTexture(fill, "BORDER")
+        fillTex = bar:GetStatusBarTexture()
         state.fillPath = fill
+    end
+    if fillTex:GetDrawLayer() ~= "BORDER" then
+        fillTex:SetDrawLayer("BORDER")
     end
     updateFillCoords(bar)
     if bar.casting or bar.channeling then
@@ -89,9 +125,10 @@ local function updateColor(bar)
             bar:SetStatusBarColor(tint("castFillColor", { 1, 1, 1 }))
         end
         state.appliedColor = { bar:GetStatusBarColor() }
-        -- The spark's warm gold, shaded by the bar's tint so a grey uninterruptible cast gets a grey tail.
+        -- Near-white, so it still lifts the bright yellow fill (a gold tail saturates into it and is lost); shaded by
+        -- the bar's tint so a grey uninterruptible cast gets a grey tail.
         local r, g, b = bar:GetStatusBarColor()
-        state.glow:SetVertexColor(r, g * 0.93, b * 0.6, (settings.castGlowAlpha or 70) / 100)
+        state.glow:SetVertexColor(r, g * 0.97, b * 0.85, (settings.castGlowAlpha or 70) / 100)
     end
 end
 
@@ -136,6 +173,7 @@ local function enableAlternative(bar, state)
     local borderAlpha = state.border and state.border:GetAlpha()
     local shieldAlpha = state.shield and state.shield:GetAlpha()
     local sparkArt = state.spark and rememberArt(state.spark)
+    local sparkAlpha = state.spark and state.spark:GetAlpha()
     local flashArt = state.flash and rememberArt(state.flash)
     local flashBounds = state.flash and rememberBounds(state.flash)
     local icon = state.icon
@@ -160,7 +198,10 @@ local function enableAlternative(bar, state)
         spellBounds()
         if state.border then state.border:SetAlpha(borderAlpha) end
         if state.shield then state.shield:SetAlpha(shieldAlpha) end
-        if sparkArt then sparkArt() end
+        if sparkArt then
+            sparkArt()
+            state.spark:SetAlpha(sparkAlpha)
+        end
         if flashArt then
             flashArt()
             flashBounds()
@@ -171,10 +212,13 @@ local function enableAlternative(bar, state)
         end
         for _, region in ipairs(state.regions) do region:Hide() end
         state.glow:Hide()
+        state.edge:Hide()
     end
 
     if state.border then state.border:SetAlpha(0) end
     if state.shield then state.shield:SetAlpha(0) end
+    -- Our spark (state.edge) replaces it; the client keeps moving and toggling its own, unseen.
+    if state.spark then state.spark:SetAlpha(0) end
     spell:SetDrawLayer("OVERLAY", 1)
     for _, region in ipairs(state.regions) do region:Show() end
 end
@@ -228,13 +272,8 @@ local function layout(bar, state)
         state.icon:SetSize(iconSize, iconSize)
         if settings.castIcon then state.icon:Show() else state.icon:Hide() end
     end
-    if state.spark then
-        state.spark:SetTexture(midArt .. "uicastingbar-Edge")
-        state.spark:SetTexCoord(0, 1, 0, 1)
-        state.spark:SetSize(settings.castSparkWidth or 14, bar:GetHeight() + 5)
-        -- Above the fill (ARTWORK 0), the tail and the border: the client may keep its spark on a lower layer.
-        state.spark:SetDrawLayer("OVERLAY", 0)
-    end
+    -- Exactly the bar's height: anything taller would stick out past the bar's border.
+    state.edge:SetSize(settings.castSparkWidth or 14, bar:GetHeight())
     if state.flash then
         state.flash:SetTexture(midArt .. "uicastingbarborder-atlas")
         state.flash:SetTexCoord(0, 428 / 512, 0.9375, 1)
@@ -279,7 +318,7 @@ local function skin(bar)
     state.midTrack:SetTexture(midArt .. "uicastingbar-backgrounds")
     state.midTrack:SetTexCoord(0, 420 / 512, 59 / 128, 83 / 128)
     state.midTrack:SetAllPoints(bar)
-    state.progressBorder = bar:CreateTexture(nil, "ARTWORK", nil, 2)
+    state.progressBorder = bar:CreateTexture(nil, "ARTWORK", nil, 3)
     state.progressBorder:SetTexture(midArt .. "uicastingbarborder-atlas")
     state.progressBorder:SetTexCoord(0, 428 / 512, 0, 0.0625)
     state.progressBorder:SetAllPoints(bar)
@@ -288,15 +327,22 @@ local function skin(bar)
     state.glowLoaded = state.glow:SetTexture(midArt .. "uicastingbar-Glow") and true or false
     state.glow:SetBlendMode("ADD")
     state.glow:Hide()
+    -- Own spark on the fill edge: over the fill (BORDER) and alongside the tail (ARTWORK ADD), under progressBorder.
+    -- Cropped to columns 9-23 of 32 and rows 4-60 of 64: removes empty margins while keeping the fade-to-zero edge.
+    state.edge = bar:CreateTexture(nil, "ARTWORK", nil, 2)
+    state.edge:SetTexture(midArt .. "uicastingbar-Edge")
+    state.edge:SetTexCoord(9 / 32, 23 / 32, 4 / 64, 60 / 64)
+    state.edge:SetBlendMode("ADD")
+    state.edge:Hide()
     state.timer = bar:CreateFontString(nil, "OVERLAY", nil, 2)
     state.regions = { state.header, state.midTrack, state.progressBorder, state.timer }
     for _, region in ipairs(state.regions) do region:Hide() end
 
-    if state.spark then
-        hooksecurefunc(state.spark, "Hide", function() state.glow:Hide() end)
-        hooksecurefunc(state.spark, "Show", function() updateFillCoords(bar) end)
-    end
-    bar:HookScript("OnValueChanged", updateFillCoords)
+    bar:HookScript("OnValueChanged", function(self)
+        local cast = state.cast
+        if cast then cast.hooks = cast.hooks + 1 end
+        updateFillCoords(self)
+    end)
     bar:HookScript("OnUpdate", updateTimer)
     bar:HookScript("OnShow", function(self)
         updateColor(self)
@@ -318,6 +364,15 @@ end
 local function skinArena()
     for index = 1, 5 do skin(_G["ArenaEnemyFrame" .. index .. "CastingBar"]) end
 end
+
+-- Fill, spark and tail are redrawn every frame by our own driver, so they do not depend on the client still running
+-- the bar's OnValueChanged hook (another addon's SetScript would silently drop it and freeze them mid-cast).
+local driver = CreateFrame("Frame")
+driver:SetScript("OnUpdate", function()
+    for bar, state in pairs(bars) do
+        if state.restore and bar:IsVisible() then updateFillCoords(bar) end
+    end
+end)
 
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
@@ -350,7 +405,7 @@ events:SetScript("OnEvent", function(self, event, addon)
     end
 end)
 
--- /fuicast: spark and tail of the player's cast bar (layers, visibility, whether the tail texture loaded).
+-- /fuicast: sparks and tail of the player's cast bar (layers, visibility, whether the tail texture loaded).
 local function describe(region)
     if not region then return "none" end
     local layer, sub = region:GetDrawLayer()
@@ -366,10 +421,20 @@ local function report()
     end
     ui.Print(("cast bar: skin %s, casting %s, channeling %s"):format(tostring(state.restore ~= nil),
         tostring(bar.casting), tostring(bar.channeling)))
-    ui.Print("spark: " .. describe(state.spark) .. ", texture " .. tostring(state.spark and state.spark:GetTexture()))
+    ui.Print("client spark: " .. describe(state.spark) .. ", alpha " .. tostring(state.spark and state.spark:GetAlpha()))
+    local minimum, maximum = bar:GetMinMaxValues()
+    ui.Print(("own spark: %s, value %s of %s..%s, width %s"):format(describe(state.edge), tostring(bar:GetValue()),
+        tostring(minimum), tostring(maximum), tostring(bar:GetWidth())))
     ui.Print("fill: " .. describe(bar:GetStatusBarTexture()))
     ui.Print(("tail: %s, texture loaded %s, length %s, alpha %s"):format(describe(state.glow),
         tostring(state.glowLoaded), tostring(settings.castGlowLength), tostring(settings.castGlowAlpha)))
+    local cast = state.cast
+    if cast then
+        local reasons = {}
+        for reason, count in pairs(cast.reasons) do reasons[#reasons + 1] = reason .. " " .. count end
+        ui.Print(("last cast: %d frames, spark drawn %d, hidden %s, client value hooks %d"):format(cast.frames,
+            cast.shown, #reasons > 0 and table.concat(reasons, ", ") or "never", cast.hooks))
+    end
 end
 
 SLASH_FOREVERUICAST1 = "/fuicast"

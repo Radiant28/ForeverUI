@@ -1,6 +1,6 @@
 -- Plates over the top edge of the screen (2026-12-01). The 3.3.5 client hides a nameplate as soon as the point
--- over the unit's head leaves the top of the screen (/wfn edge: the plate frame was clamped on screen and was
--- hidden all the same), and it has no CVar to keep it. So:
+-- over the unit's head leaves the top of the screen (a debug watch showed: the plate frame was clamped on screen
+-- and was hidden all the same), and it has no CVar to keep it. So:
 --  * the target gets its own plate pinned under the top edge, where its plate was last seen, filled from the
 --    "target" unit (health, name, raid mark, cast); it goes as soon as the client shows the real plate again,
 --    the target changes or dies (edgeTarget);
@@ -316,7 +316,7 @@ end
 function E.ScanDebuffs(frame, now)
     local db = wfn.db
     local size, gap = db.auraSize or 16, db.auraGap or 2
-    local limit = math.max(1, math.min(12, math.floor(tonumber(db.auraCount) or 8)))
+    local limit = math.max(1, math.min(16, math.floor(tonumber(db.auraCount) or 16)))
     local width = frame.width or db.widthEnemy
     local perRow = math.max(1, math.floor((width + gap) / (size + gap)))
     local outline = db.auraTimerOutline
@@ -598,7 +598,6 @@ function E.TickTarget(now, top)
             E.PlaceTarget(x, E.TargetScale(), barTop)
         else
             E.DrawTarget(now, x, E.TargetScale(), barTop)
-            E.NoteShown(now, turned and "turned away from it" or "its plate went over the top edge", last.goneSince)
         end
         return
     end
@@ -623,7 +622,6 @@ function E.TickTarget(now, top)
         end
         if namesakes > 0 and ((not shown and suspects > 0 and waited < E.SETTLE_WAIT) or bright > 0) then
             ready = false
-            if waited >= E.SETTLE_WAIT then E.NoteWithheld(namesakes) end
         end
         if not ready then
             E.HideTarget()
@@ -634,29 +632,10 @@ function E.TickTarget(now, top)
             E.PlaceTarget(E.MiddleX(), scale)
         else
             E.DrawTarget(now, E.MiddleX(), scale)
-            E.NoteShown(now, "no plate since it was targeted")
         end
         return
     end
     E.HideTarget()
-end
-
--- For /wfn edge: ours held back because a namesake plate is bright (once per target).
-function E.NoteWithheld(namesakes)
-    local edge = wfn.edge
-    if not (edge and edge.on and edge.Log) or E.withheldGUID == E.pickedGUID then return end
-    E.withheldGUID = E.pickedGUID
-    edge.Log(("%s: own plate withheld, plates with this name on screen %d, bright (target-like) %d"):format(
-        UnitName("target") or "?", namesakes, wfn.targetMatches or 0))
-end
-
--- For /wfn edge: how long ours took to come up, and why (2026-12-02, delay reports): from the moment the real
--- plate went (`since`), or from the moment the target was picked.
-function E.NoteShown(now, why, since)
-    local edge = wfn.edge
-    if not (edge and edge.on and edge.Log and E.target and E.target:IsShown()) then return end
-    edge.Log(("%s: own plate shown %.2f s after %s (%s)"):format(UnitName("target") or "?",
-        now - (since or E.pickedAt or now), since and "the real plate went" or "it was targeted", why))
 end
 
 -- Our plate is always target size (the user's choice, 2026-12-01): the plate frame's scale times "Target scale",
@@ -747,12 +726,3 @@ E.driver:SetScript("OnUpdate", function(_, delta)
 end)
 E.driver:RegisterEvent("PLAYER_REGEN_ENABLED")
 E.driver:SetScript("OnEvent", function() E.ClearMarkers() end)
-
--- For /wfn: what the edge plates do now.
-function E.Report()
-    local count = 0
-    for _ in pairs(E.markers) do count = count + 1 end
-    wfn.Print(("top edge: target plate %s, markers %d, last target top %s"):format(
-        E.target and E.target:IsShown() and L("показана", "shown") or L("нет", "none"), count,
-        tostring(E.last.top and math.floor(E.last.top + 0.5) or "-")))
-end

@@ -1336,6 +1336,7 @@ function RF.RosterPending() return sched.rosterDue ~= nil end
 -- member changed are read again, and pets are hung under their owners once.
 function RF.RosterPass()
     sched.rosterDue, sched.rosterLatest = nil, nil
+    RF.rosterSerial = RF.rosterSerial + 1
     local started = perfStart()
     RF.MarkNamesStale()
     if not InCombatLockdown() then RF.Scan() end
@@ -2401,6 +2402,46 @@ function RF.ClientBadge(frame, kind)
             return value
         end
     end
+    if kind == "leader" then return RF.FindClientLeader(frame) end
+end
+
+-- A leader icon of the client under another name: a texture of the button (or of its direct child frames,
+-- ForeverUI's layer left out) showing the crown or assistant file. Found once and kept; while not found, looked
+-- for again at most once per roster pass (the client may set the picture later).
+RF.rosterSerial = 0
+function RF.IsLeaderPicture(texture)
+    if type(texture) ~= "string" then return false end
+    local lower = texture:lower()
+    return lower:find("leadericon", 1, true) ~= nil or lower:find("assistanticon", 1, true) ~= nil
+end
+
+function RF.FindClientLeader(frame)
+    local found = frame.foreverClientLeader
+    if found then return found end
+    if frame.foreverLeaderScan == RF.rosterSerial or not frame.GetRegions then return nil end
+    frame.foreverLeaderScan = RF.rosterSerial
+    local deco = decos[frame]
+    local function look(...)
+        for i = 1, select("#", ...) do
+            local region = select(i, ...)
+            if type(region) == "table" and region.GetTexture and region.SetAlpha and region.IsShown
+                and (not deco or (region ~= deco.leader and region ~= deco.ready))
+                and RF.IsLeaderPicture(region:GetTexture()) then
+                return region
+            end
+        end
+    end
+    found = look(frame:GetRegions())
+    if not found and frame.GetChildren then
+        for _, child in ipairs({ frame:GetChildren() }) do
+            if not (deco and child == deco.layer) and child.GetRegions then
+                found = look(child:GetRegions())
+                if found then break end
+            end
+        end
+    end
+    frame.foreverClientLeader = found
+    return found
 end
 
 function RF.ReadRanks()
@@ -2416,12 +2457,24 @@ function RF.ReadRanks()
         return
     end
     if (GetNumPartyMembers and GetNumPartyMembers() or 0) == 0 then return end
-    for i = 1, 5 do
-        local unit = groupTokens[i]   -- player, party1..4
-        local guid = UnitExists(unit) and UnitGUID(unit)
-        local leader = UnitIsPartyLeader and UnitIsPartyLeader(unit)
-        if unit == "player" and not leader and IsPartyLeader then leader = IsPartyLeader() end
-        if guid and leader then ranks[guid] = 2 end
+    -- A party has one leader: GetPartyLeaderIndex (0 = the player, if IsPartyLeader agrees), else the first
+    -- member UnitIsPartyLeader names. Never one crown per member that API says yes for (a second crown in game).
+    local unit = RF.PartyLeaderUnit()
+    local guid = unit and UnitExists(unit) and UnitGUID(unit)
+    if guid then ranks[guid] = 2 end
+end
+
+function RF.PartyLeaderUnit()
+    if GetPartyLeaderIndex then
+        local index = tonumber(GetPartyLeaderIndex())
+        if index and index > 0 then return "party" .. index end
+        if IsPartyLeader and IsPartyLeader() then return "player" end
+    end
+    if UnitIsPartyLeader then
+        for i = 1, 5 do
+            local unit = groupTokens[i]   -- player, party1..4
+            if UnitExists(unit) and UnitIsPartyLeader(unit) then return unit end
+        end
     end
 end
 
@@ -2480,6 +2533,7 @@ local function clientBadgeShown(deco, kind, settings)
     if not icon.foreverBadgeHooked and icon.Show then
         -- The client shows its icon: ours steps back on the next pass.
         icon.foreverBadgeHooked = true
+        deco.badgeLayoutDirty = true   -- an icon found late takes the place from the settings too (out of combat)
         hooksecurefunc(icon, "Show", function()
             if kind == "ready" then deco.readyDirty = true else deco.leaderDirty = true end
             RF.MarkDirty()
@@ -2491,7 +2545,15 @@ local function clientBadgeShown(deco, kind, settings)
         icon.foreverBadgeAlpha = alpha
         icon:SetAlpha(alpha)
     end
-    return icon:IsShown() and true or false
+    local shown = icon:IsShown() and true or false
+    if shown and kind == "leader" and not RF.clientLeaderSeen then
+        -- The client draws the leader itself: ForeverUI draws no crown of its own on any button from now on
+        -- (the two could disagree on who leads: two crowns).
+        RF.clientLeaderSeen = true
+        for _, other in ipairs(ordered) do other.leaderDirty = true end
+        RF.MarkDirty()
+    end
+    return shown
 end
 
 local function drawBadge(region, texture, cacheKey, deco)
@@ -2528,7 +2590,7 @@ function RF.DrawLeader(deco, settings)
     if settings.rfEnabled and settings.rfLeader and (rank == 2 or (rank == 1 and settings.rfLeaderAssist)) then
         texture = RF.leaderTextures[rank]
     end
-    if not deco.preview and clientBadgeShown(deco, "leader", settings) then texture = nil end
+    if not deco.preview and (clientBadgeShown(deco, "leader", settings) or RF.clientLeaderSeen) then texture = nil end
     drawBadge(deco.leader, texture, "leaderShown", deco)
 end
 
@@ -2618,6 +2680,32 @@ function RF.TickReady(now)
     if left < RF.READY_FADE then RF.FadeReady(floor(left / RF.READY_FADE * 20 + 0.5) / 20) end
 end
 
+-- /fuiraid: who leads by each API and which buttons carry a crown (ForeverUI's own, the client's). ASCII only.
+function RF.DescribeLeaders()
+    local says = {}
+    if UnitIsPartyLeader then
+        for i = 1, 5 do
+            local unit = groupTokens[i]
+            if UnitExists(unit) and UnitIsPartyLeader(unit) then says[#says + 1] = unit end
+        end
+    end
+    local own, client = {}, {}
+    for _, deco in ipairs(ordered) do
+        if deco.frame:IsVisible() then
+            local label = (deco.frame:GetName() or "?") .. "(" .. tostring(deco.unit) .. ")"
+            if deco.leader:IsShown() then own[#own + 1] = label end
+            local icon = RF.ClientBadge(deco.frame, "leader")
+            if icon and icon:IsShown() then client[#client + 1] = label end
+        end
+    end
+    return ("Leaders: GetPartyLeaderIndex=%s IsPartyLeader=%s UnitIsPartyLeader=%s chosen=%s; own crowns: %s; "
+        .. "client crowns: %s; client draws=%s"):format(
+        tostring(GetPartyLeaderIndex and GetPartyLeaderIndex()), tostring(IsPartyLeader and IsPartyLeader()),
+        #says > 0 and table.concat(says, ",") or "-", tostring((RF.PartyLeaderUnit())),
+        #own > 0 and table.concat(own, " ") or "-", #client > 0 and table.concat(client, " ") or "-",
+        tostring(RF.clientLeaderSeen and true or false))
+end
+
 -- /fuiraid: the client's badges on the buttons and ForeverUI's own. ASCII only.
 function RF.DescribeBadges()
     local fields, counts = {}, { leader = 0, ready = 0, ownLeader = 0, ownReady = 0, leaderShown = 0, readyShown = 0 }
@@ -2630,10 +2718,11 @@ function RF.DescribeBadges()
                 for _, name in ipairs(RF.clientBadgeFields[kind]) do
                     if deco.frame[name] == icon then fields[kind] = name end
                 end
+                fields[kind] = fields[kind] or "picture"   -- found by its file (RF.FindClientLeader)
             end
         end
-        if deco.leader:IsShown() then counts.ownLeader = counts.ownLeader + 1 end
-        if deco.ready:IsShown() then counts.ownReady = counts.ownReady + 1 end
+        if deco.leader:IsVisible() then counts.ownLeader = counts.ownLeader + 1 end
+        if deco.ready:IsVisible() then counts.ownReady = counts.ownReady + 1 end
     end
     local check = RF.readyCheck
     return ("Badges: client leader=%s (%d buttons, %d shown) ready=%s (%d buttons, %d shown); own leader %d ready %d; "
@@ -4292,6 +4381,7 @@ SlashCmdList.FOREVERUIRAID = function(input)
     end
     -- Leader and ready check icons: does the client draw them itself (then ForeverUI only places them)?
     ui.Print(RF.DescribeBadges())
+    ui.Print(RF.DescribeLeaders())
     -- The client's role icons as ForeverUI reads them (what rfHideDamagerIcon decides on), first 6. ASCII only.
     local roleLines = 0
     for _, d in ipairs(ordered) do

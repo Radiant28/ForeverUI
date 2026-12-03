@@ -252,5 +252,33 @@ settings.meterRowGap = 0
 ui.CombatMeter.Apply()
 check(near(rowSpacing(damage), math.max(settings.meterRowHeight, settings.meterTextSize)), "no gap between bars")
 
+-- DPS divides by each player's active time and ranks by the rate; the damage mode ranks by the total.
+local stub = ui.CombatMeterData
+local segment = { {
+    A = { name = "Alpha", class = "MAGE", total = 1000, spells = {}, activity = { time = 10 } },
+    B = { name = "Bravo", class = "ROGUE", total = 600, spells = {}, activity = { time = 3 } },
+}, {} }
+stub.GetSegment = function() return segment end
+stub.GetDuration = function() return 100 end
+stub.ActorTime = function(actor) return actor.activity and actor.activity.time end
+settings.meterSecondary = "none"
+RAID_CLASS_COLORS = RAID_CLASS_COLORS or {}
+local function tick()
+    for _, f in ipairs(frames) do
+        local update = f.scripts.OnUpdate
+        if update and f.name == nil and not f.parent then update(f, 1) end
+    end
+end
+damage.config.collapsed = nil
+damage.config.mode = 2
+tick()
+check(damage.rows[1].name.text == "1. Bravo" and damage.rows[2].name.text == "2. Alpha", "DPS ranks by the rate")
+check(damage.rows[1].value.text == "200" and damage.rows[2].value.text == "100",
+    "DPS divides by the active time, not the fight time")
+check(near(damage.rows[2].fill.w * 2, damage.rows[1].fill.w), "DPS bars follow the rate")
+damage.config.mode = 1
+tick()
+check(damage.rows[1].name.text == "1. Alpha" and damage.rows[1].value.text == "1k", "damage ranks by the total")
+
 if failures > 0 then error(failures .. " check(s) failed") end
 print("CombatMeterDock: all checks passed")

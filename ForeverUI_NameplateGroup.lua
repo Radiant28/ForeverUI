@@ -88,15 +88,3 @@ function wfn.DrawGroupGlow(view, name, player)
     end
     if not glow:IsShown() then glow:Show() end
 end
-
--- /wfn group: who glows and in which colour.
-function wfn.PrintGroupRoster()
-    local count = 0
-    for name, tag in pairs(roster) do
-        local r, g, b = Colour(tag)
-        DEFAULT_CHAT_FRAME:AddMessage(string.format("|cff33ff99ForeverUI|r %s: |cff%02x%02x%02x%s|r", tag,
-            r * 255, g * 255, b * 255, name))
-        count = count + 1
-    end
-    if count == 0 then DEFAULT_CHAT_FRAME:AddMessage("|cff33ff99ForeverUI|r: no party or raid members") end
-end

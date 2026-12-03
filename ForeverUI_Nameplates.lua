@@ -20,7 +20,7 @@ local NAME_INSET, NAME_HEIGHT = 2, 16
 -- Names may run past the bar by this share of its width, so long names are not cut to the bar.
 local NAME_SPILL = 0.3
 -- Aura icons per plate: cfg.auraCount (1..AURA_MAX, normalised by wfn.NormalizeStyle); slots are made on demand.
-local AURA_MAX = 12
+local AURA_MAX = 16
 local INTERVAL = 0.05
 local CROWD_INTERVAL = 0.2
 local random = math.random
@@ -89,10 +89,10 @@ local defaults = {
     targetScale = 1.15, nonTargetScale = 0.80, targetAlpha = 1,
     nonTargetAlpha = 0.65, outOfCombatAlpha = 0.5, fadeDistance = true,
     nearDepth = 20, farDepth = 75,
-    headlineOutOfCombat = false, hideFullHealthOutOfCombat = false, combatOnlyEngaged = true, combatNearDepth = 40,
+    headlineOutOfCombat = false, hideFullHealthOutOfCombat = false, combatOnlyEngaged = true, combatOtherAlpha = 0.25,
     crowdSaver = true, crowdThreshold = 15,
     hideFriendlyInDungeons = true, hideTotems = false, hideMinions = true,
-    stacking = true, stackForever = true, stackNearestFirst = true, stackBehindAlpha = 0.7, verticalSpacing = 0.90, maxDistance = 41,
+    stacking = true, stackForever = false, stackNearestFirst = true, stackBehindAlpha = 0.7, verticalSpacing = 0.90, maxDistance = 41,
     edgeFade = true, edgeFadeInner = 150, edgeFadeOuter = 175,
     -- Over the top edge (ForeverUI_NameplateEdge.lua): the target's own plate and markers of the pack.
     edgeTarget = true, edgeMarkers = true,
@@ -113,7 +113,7 @@ local defaults = {
     classColourEnemy = true, classColourFriend = true, friendlyNameOnly = true, friendlyNPCNameOnly = true, clickFollowsPlate = true,
     npcTitles = true, playerGuilds = true, subtitleSize = 10, nameReactionColour = true,
     clickWidth = 160, clickHeight = 20, clickShowZone = false, clickExtendDown = 40,
-    friendlyClickOffInCombat = true,
+    hideFriendsInCombat = true,
     hoverGlow = true, hoverGlowStrength = 0.45, hoverGlowColour = {1, 1, 1}, hoverAlpha = 1, hoverScale = 1.08,
     groupNameGlow = true, groupNameGlowStrength = 0.8,
 }
@@ -136,6 +136,10 @@ local function LoadConfig()
         cfg.castHeightEnemy, cfg.castHeightFriend = cfg.castHeightEnemy or cfg.castHeight, cfg.castHeightFriend or cfg.castHeight
         cfg.castSplit = true
     end
+    -- "Allies not clickable in combat" became "hide ally plates in combat" (2026-12-03, the user's choice): a player
+    -- who had turned the old one off keeps allies in combat.
+    if cfg.hideFriendsInCombat == nil and cfg.friendlyClickOffInCombat == false then cfg.hideFriendsInCombat = false end
+    cfg.friendlyClickOffInCombat = nil
     for key, value in pairs(defaults) do
         if type(value) == "table" then
             if type(cfg[key]) ~= "table" then cfg[key] = {} end
@@ -155,7 +159,9 @@ local function LoadConfig()
     cfg.nearDepth = Clamp(cfg.nearDepth, 0, 500, defaults.nearDepth)
     cfg.farDepth = Clamp(cfg.farDepth, cfg.nearDepth + 1, 501, max(defaults.farDepth, cfg.nearDepth + 1))
     cfg.verticalSpacing = Clamp(cfg.verticalSpacing, 0.5, 2, defaults.verticalSpacing)
-    cfg.combatNearDepth = Clamp(cfg.combatNearDepth, 5, 200, defaults.combatNearDepth)
+    cfg.combatOtherAlpha = Clamp(cfg.combatOtherAlpha, 0.05, 0.8, defaults.combatOtherAlpha)
+    -- The combat radius went with the hiding of distant mobs (2026-12-02): they are dimmed now (combatOtherAlpha).
+    cfg.combatNearDepth = nil
     -- Players now always stay in combat and friendly NPCs follow the distance rule.
     cfg.combatKeepFriends = nil
     if type(cfg.classCache) ~= "table" then cfg.classCache = {} end
@@ -167,6 +173,8 @@ local function LoadConfig()
     cfg.modelGapCache, cfg.modelLower = nil, nil
     -- Removed 2026-11-28 with the other-faction investigation (client behaviour): faction cache and plate dumps.
     cfg.factionCache, cfg.platesDump, cfg.whyDump = nil, nil, nil
+    -- The /wfn debug commands were removed 2026-12-03 at the user's request; their saved reports go.
+    cfg.eliteDump, cfg.edgeLog = nil, nil
     cfg.crowdThreshold = Clamp(cfg.crowdThreshold, 5, 60, defaults.crowdThreshold)
     cfg.subtitleSize = Clamp(cfg.subtitleSize, 6, 18, defaults.subtitleSize)
     cfg.edgeFadeInner = Clamp(cfg.edgeFadeInner, 10, 190, defaults.edgeFadeInner)
@@ -545,7 +553,7 @@ local function MakeAuraSlot(view, i)
 end
 
 local function AuraCount()
-    local count = tonumber(cfg.auraCount) or 8
+    local count = tonumber(cfg.auraCount) or 16
     return max(1, min(AURA_MAX, floor(count)))
 end
 
@@ -894,7 +902,9 @@ local function CreateResizer()
         local width, height = self:GetAttribute("plateWidth"), self:GetAttribute("plateHeight")
         if not width or not height then return end
         for _, plate in pairs(newtable(self:GetFrameRef("WorldFrame"):GetChildren())) do
-            if plate:IsShown() and plate:IsProtected() then
+            -- A plate shrunk out of combat (an ally for the fight, a plate hidden by a filter) stays shrunk: its
+            -- secure OnShow gives it the size back when the client reuses the frame for another unit.
+            if plate:IsShown() and plate:IsProtected() and plate:GetWidth() > 1 then
                 plate:SetWidth(width)
                 plate:SetHeight(height)
             end
@@ -906,7 +916,9 @@ local function CreateResizer()
     resizer:SetAttribute("UIPanelLayout-enabled", true)
 end
 
--- Resizes protected plates in combat through the secure handler.
+-- Resizes protected plates in combat through the secure handler: on a new plate frame (AddPlate) and on a
+-- settings change. Until 2026-12-02 it also gave the full size back to allies shrunk for the fight (allyClicks),
+-- so after the first new frame in combat allies were clickable again; plates narrower than 1 px are skipped now.
 local function ResizeInCombat()
     if not resizer or not ToggleFrame or not resizer:GetAttribute("plateWidth") then return end
     ToggleFrame(resizer)
@@ -1031,7 +1043,43 @@ local function HidePlate(plate)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Allies are not clickable in combat (`friendlyClickOffInCombat`). Plates are protected in combat and
+-- Ally plates are hidden for the fight (`hideFriendsInCombat`, 2026-12-03, the user's choice): shrinking their click
+-- areas could not hold, since the secure OnShow gives a plate shown again in combat its size back. The client's own
+-- switch, CVar `nameplateShowFriends`, is turned off out of the lockdown only: on PLAYER_REGEN_DISABLED (just before
+-- it) and every scan while my group fights and I do not (wfn.UpdateGroupCombat); it is turned back after the fight.
+-- `cfg.friendsHiddenWas` keeps the player's value while ForeverUI holds it off, saved, so a /reload in combat
+-- restores it at the next chance. If the player has friendly plates off already, nothing changes; if they turn
+-- them on during the fight (Shift+V), ForeverUI does not turn them off again until the next fight.
+-- Fallback: on a client without that CVar the old shrinking of ally click areas (allyClicks below) runs instead.
+---------------------------------------------------------------------------------------------------
+wfn.friends = {}
+
+function wfn.friends.Fallback()
+    return cfg.hideFriendsInCombat and GetCVar("nameplateShowFriends") == nil
+end
+
+function wfn.friends.Hide()
+    if cfg.friendsHiddenWas or InCombatLockdown() then return end
+    local value = GetCVar("nameplateShowFriends")
+    if value == nil or tostring(value) == "0" then return end
+    cfg.friendsHiddenWas = tostring(value)
+    SetCVar("nameplateShowFriends", "0")
+end
+
+function wfn.friends.Show()
+    if not cfg.friendsHiddenWas or InCombatLockdown() then return end
+    if GetCVar("nameplateShowFriends") ~= nil then SetCVar("nameplateShowFriends", cfg.friendsHiddenWas) end
+    cfg.friendsHiddenWas = nil
+end
+
+-- Out of the lockdown: hidden while I or my group fight, shown otherwise.
+function wfn.friends.Update(inCombat)
+    if InCombatLockdown() then return end
+    if cfg.hideFriendsInCombat and (inCombat or wfn.groupCombat) then wfn.friends.Hide() else wfn.friends.Show() end
+end
+
+---------------------------------------------------------------------------------------------------
+-- Fallback for a client without `nameplateShowFriends` (wfn.friends.Fallback): allies are not clickable in combat. Plates are protected in combat and
 -- secure code cannot tell an ally from an enemy, so:
 --  * PLAYER_REGEN_DISABLED fires just before the lockdown: the clickbox of every shown ally plate
 --    (green or blue native bar) shrinks to CLICK_OFF there (`view.clickOff`).
@@ -1071,15 +1119,23 @@ function allyClicks.Wrap(view, plate)
     end
 end
 
+-- On PLAYER_REGEN_DISABLED and, while my group fights and I am not locked down (wfn.UpdateGroupCombat), every scan:
+-- allies shown later in the group's fight are shrunk too, and a dropped frame the client reused for an enemy (its
+-- secure OnShow gave the size back) is fitted again.
 function allyClicks.Drop()
-    if not cfg.clickFollowsPlate or not cfg.friendlyClickOffInCombat or InCombatLockdown() then return end
+    if not cfg.clickFollowsPlate or not wfn.friends.Fallback() or InCombatLockdown() then return end
     for plate, view in pairs(visible) do
         if allyClicks.Friendly(view) then
-            allyClicks.Wrap(view, plate)
-            if view.showWrapped then
-                plate:SetSize(allyClicks.OFF, allyClicks.OFF)
-                view.clickOff = true
+            -- Also when something gave a dropped plate its size back (ApplyClickSize after a settings change).
+            if not view.clickOff or plate:GetWidth() > allyClicks.OFF + 0.01 then
+                allyClicks.Wrap(view, plate)
+                if view.showWrapped then
+                    plate:SetSize(allyClicks.OFF, allyClicks.OFF)
+                    view.clickOff = true
+                end
             end
+        elseif view.clickOff then
+            view.clickOff = nil
         end
     end
 end
@@ -1087,7 +1143,7 @@ end
 -- Plates hidden by a filter (2026-12-02, after RefinedBlizzPlates): out of combat their frame shrinks to OFF, so
 -- an invisible plate cannot take a click; FitClickbox gives the size back once the plate is drawn again.
 -- `view.clickHidden`: "fixed" for filters that stay for the unit (totems, pets, friendly NPCs in dungeons),
--- "temp" for those that can end in combat (full health, far from me).
+-- "temp" for those that can end in combat (full health).
 function allyClicks.Hide(view, plate, fixed)
     if not cfg.clickFollowsPlate or view.clickOff or InCombatLockdown() then return end
     view.clickHidden = fixed and "fixed" or "temp"
@@ -1220,7 +1276,7 @@ local function AddPlate(plate)
     if cfg.clickFollowsPlate then
         if InCombatLockdown() then ResizeInCombat() else SizePlate(view, plate) end
     end
-    if cfg.friendlyClickOffInCombat then allyClicks.Wrap(view, plate) end
+    if wfn.friends.Fallback() then allyClicks.Wrap(view, plate) end
     ShowClickZone(view, plate)
     plate:HookScript("OnShow", ShowPlate)
     plate:HookScript("OnHide", HidePlate)
@@ -1354,7 +1410,8 @@ local function TrackCombat(subevent, sourceGUID, sourceName, sourceFlags, destGU
         if destName then engagedName[destName] = nil end
         return
     end
-    if not UnitAffectingCombat("player") then return end
+    -- My fight or my group's (wfn.groupCombat, updated every scan): a mob my party fights is kept while I stand by.
+    if not UnitAffectingCombat("player") and not wfn.groupCombat then return end
     local foeGUID, foeName
     if Ours(sourceFlags) and Foe(destFlags) then foeGUID, foeName = destGUID, destName
     elseif Ours(destFlags) and Foe(sourceFlags) then foeGUID, foeName = sourceGUID, sourceName end
@@ -1394,20 +1451,6 @@ local function ClassBar(r, g, b)
         if abs(color.r - r) < 0.02 and abs(color.g - g) < 0.02 and abs(color.b - b) < 0.02 then return true end
     end
     return false
-end
-
--- In combat a mob nobody of us fights stays near me and fades out further away. The plate depth is the
--- distance from the camera (3.3.5 plates have no unit token to measure from the player); a plate without
--- depth counts as near. Returns the opacity factor: 1 near, 0 beyond the fade band.
-local COMBAT_FADE_BAND = 8
-local function CombatFade(view)
-    local depth = view.GetEffectiveDepth and view:GetEffectiveDepth()
-    if not depth or depth <= 0 then return 1 end
-    local near = cfg.combatNearDepth
-    if depth <= near then return 1 end
-    if depth >= near + COMBAT_FADE_BAND then return 0 end
-    local t = (depth - near) / COMBAT_FADE_BAND
-    return 1 - t * t * (3 - 2 * t)
 end
 
 local function LearnFromEvent(event, ...)
@@ -1654,72 +1697,6 @@ local function DrawSubtitle(view, title, headline, castShown)
     if not subtitle:IsShown() then subtitle:Show() end
 end
 
--- /wfn class: what the client reports for each visible friendly player plate.
-function wfn.DebugClasses()
-    local found = false
-    for plate, view in pairs(visible) do
-        local r, g, b = view.nativeHealth:GetStatusBarColor()
-        if view.infoActive and r < 0.01 and g < 0.01 and b > 0.99 then
-            found = true
-            local guid = NativePlateGUID(plate)
-            local api = NozdorAction and NozdorAction.GetNameplateClass and select(2, pcall(NozdorAction.GetNameplateClass, plate))
-            local native = guid and type(NozdorActionNative) == "function" and select(2, pcall(NozdorActionNative, "unitinfo", guid))
-            wfn.Print(("%s — guid %s, kind %s, NozdorAction %s, unitinfo %s, class %s"):format(view.identityName or "?",
-                tostring(guid), tostring(view.kind), tostring(api), tostring(native), tostring(view.playerClass)))
-        end
-    end
-    if not found then wfn.Print(ui.russian and "Нет видимых плашек союзных игроков" or "No friendly player plates visible") end
-end
-
--- /wfn elite: the client's own elite icon on the plate and the drawn dragon, for the target or, without one,
--- the plates the addon takes for elite. Printed and kept in ForeverUI_NameplatesDB.eliteDump (read after /reload).
-local function DescribeRegion(region)
-    if not region then return { missing = true } end
-    local info = { shown = not not region:IsShown(), visible = region.IsVisible and not not region:IsVisible() or nil,
-        alpha = region:GetAlpha(), texture = tostring(region:GetTexture()),
-        width = region:GetWidth(), height = region:GetHeight() }
-    if region.GetTexCoord then info.coords = table.concat({ region:GetTexCoord() }, ", ") end
-    if region.GetDrawLayer then info.layer = tostring((region:GetDrawLayer())) end
-    if region.GetPoint then
-        local point, relative, relativePoint, x, y = region:GetPoint(1)
-        info.point = ("%s %s %s %s %s"):format(tostring(point), tostring(relative and (relative.GetName and relative:GetName()
-            or relative:GetObjectType())), tostring(relativePoint), tostring(x), tostring(y))
-    end
-    return info
-end
-
-local function RegionLine(label, info)
-    if info.missing then return label .. ": -" end
-    return ("%s: shown %s, visible %s, alpha %.2f, %s [%s], %.0fx%.0f, %s, %s"):format(label, tostring(info.shown),
-        tostring(info.visible), info.alpha or -1, info.texture, info.coords or "", info.width or 0, info.height or 0,
-        info.layer or "?", info.point or "?")
-end
-
-function wfn.DebugElite()
-    local plates = {}
-    for _, view in pairs(visible) do
-        local name = view.identityName
-        if view.infoActive and (view.infoTarget or (not plates.target and name
-            and (eliteByName[name] or view.nativeElite:IsShown()))) and #plates < 5 then
-            if view.infoTarget then plates = { target = true } end
-            local entry = { name = name, target = view.infoTarget or nil, unit = view.infoUnit,
-                classification = tostring(view.classification), cached = tostring(name and eliteByName[name]),
-                option = cfg.showEliteDragon, boss = not not view.nativeBoss:IsShown(),
-                native = DescribeRegion(view.nativeElite), dragon = DescribeRegion(view.dragon) }
-            plates[#plates + 1] = entry
-            wfn.Print(("%s%s — classification %s, cache %s, option %s, boss icon %s"):format(tostring(name),
-                entry.target and " [target]" or "", entry.classification, entry.cached, tostring(entry.option), tostring(entry.boss)))
-            wfn.Print(RegionLine(ui.russian and "  значок клиента" or "  client icon", entry.native))
-            wfn.Print(RegionLine(ui.russian and "  дракон" or "  dragon", entry.dragon))
-        end
-    end
-    plates.target = nil
-    cfg.eliteDump = { time = date and date("%Y-%m-%d %H:%M:%S") or nil, plates = plates }
-    if #plates == 0 then
-        wfn.Print(ui.russian and "Нет плашки цели и элитных плашек на экране" or "No target plate and no elite plates visible")
-    end
-end
-
 -- One GUID belongs to one plate (2026-12-02). A plate that wrongly took a unit's GUID (the target's alpha seen a
 -- frame late, a guessed model hover) kept it until it hid, and combat text for that unit went to it.
 function wfn.ClaimGUID(owner, guid)
@@ -1799,7 +1776,7 @@ end
 -- Only the drawing changes: the client still picks the plate under the cursor itself.
 local PRIORITY_STRATA = { target = "LOW", hover = "LOW" }
 
-local function UpdatePerspective(view, plate, target, engaged, blend, combatFade, hovered)
+local function UpdatePerspective(view, plate, target, engaged, blend, combatDim, hovered)
     local depth = view:GetEffectiveDepth()
     local t = depth and depth > 0 and min(1, max(0, (depth - cfg.nearDepth) / (cfg.farDepth - cfg.nearDepth))) or 0
     t = t * t * (3 - 2 * t)
@@ -1813,7 +1790,8 @@ local function UpdatePerspective(view, plate, target, engaged, blend, combatFade
     local scale = target and cfg.targetScale or base
     local alpha = target and cfg.targetAlpha or (cfg.fadeDistance and 1 + (cfg.nonTargetAlpha - 1) * t or 1)
     if not target and not engaged then alpha = min(alpha, cfg.outOfCombatAlpha) end
-    if combatFade and not target then alpha = alpha * combatFade end
+    -- A mob nobody of us fights in combat: at most `combatOtherAlpha` (SyncPlate), never hidden.
+    if combatDim and not target then alpha = min(alpha, combatDim) end
     if cfg.edgeFade and not target then alpha = alpha * EdgeFade(view) end
     -- Plates lifted over a nearer one in the column (see StackPlates) are drawn fainter.
     if view.stackBehind and not target then alpha = alpha * cfg.stackBehindAlpha end
@@ -2029,18 +2007,18 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     view.previewing = not not preview
     local team = friendly and (kind == "player" or blue)
     local class = (kind == "player" or team) and PlayerClass(view, unit, plate) or nil
-    -- In combat players always stay, and so do the mobs fighting me or my group; the other mobs stay
-    -- near me and fade out further away (CombatFade).
-    local combatFade
-    if cfg.combatOnlyEngaged and inCombat and not preview and not target then
+    -- In my or my group's combat players and the mobs fighting me or my group stay as they are; every other mob
+    -- is dimmed to `combatOtherAlpha`, still seen and clickable (2026-12-02, the user's request: they used to fade
+    -- out with the camera distance and vanish beyond `combatNearDepth`, both removed).
+    local combatDim
+    if cfg.combatOnlyEngaged and (inCombat or wfn.groupCombat) and not preview and not target then
         local player = kind == "player" or blue
             or (kind == "unknown" and (classByName[name] ~= nil or ClassBar(r, g, b)))
-        if not player and not Engaged(view, unit, threat, value, high) then combatFade = CombatFade(view) end
+        if not player and not Engaged(view, unit, threat, value, high) then combatDim = cfg.combatOtherAlpha end
     end
     if not preview and not target and ((cfg.hideTotems and kind == "totem") or (cfg.hideMinions and kind == "minion")
         or (cfg.hideFriendlyInDungeons and inDungeon and friendlyNPC)
-        or (cfg.hideFullHealthOutOfCombat and npc and idle)
-        or (combatFade and combatFade <= 0)) then
+        or (cfg.hideFullHealthOutOfCombat and npc and idle)) then
         MuteNativeDetails(view, true)
         view.infoActive, view.boxAt = nil, nil
         view:Hide()
@@ -2050,10 +2028,10 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         return
     end
 
-    -- The client highlights only the plate under the cursor, so the highlight alone marks it, even when
-    -- two plates share a name and `hover` stays unmatched. That plate is also the one a click reaches.
-    local hovered = not target and (unit == "mouseover" or not not view.nativeHover:IsShown())
-    UpdatePerspective(view, plate, target, engaged, blend, combatFade, hovered)
+    -- The hovered plate: the mouseover unit's plate, or a client highlight whose name is the mouseover unit's
+    -- (wfn.HoverSource; a highlight left on a hidden or reused plate lights nothing, 2026-12-02).
+    local hovered = not target and wfn.HoverSource(view, unit, guessed, name) ~= nil
+    UpdatePerspective(view, plate, target, engaged, blend, combatDim, hovered)
     SnapChrome(view, friendly)
     view.infoActive, view.infoUnit, view.infoFriendly, view.infoTarget = true, unit, friendly, target
     -- Friendly players can show the name alone, coloured by class when class colours are on.
@@ -2378,6 +2356,77 @@ function wfn.MatchWorldHover(name, guid, target)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- Stuck hover (2026-12-02, the user's report: "rarely after a /reload or a new zone, and by itself, a name stays
+-- lit as if the cursor were on it"). Up to then the client's plate highlight alone marked a hovered plate. The
+-- client shows that highlight on the plate under the cursor, but a plate hidden while highlighted (loading screen,
+-- unit out of range or dead) can come back, as the same reused frame, with the highlight still shown. So now:
+--  * the highlight counts only while a mouseover unit of the plate's name exists (the client sets the mouseover
+--    for the plate under the cursor; `wfn.hoverName`, set by every scan);
+--  * after a loading screen (PLAYER_ENTERING_WORLD: login, /reload, every zone change through a loading screen)
+--    no plate is hovered until the cursor moves (`wfn.hoverWake`): a mouseover kept from before the loading
+--    screen, or a unit that walked under a cursor nobody touched, is no hover.
+-- wfn.HoverSource returns where the hover comes from: "mouseover" (the plate of the mouseover unit), "guess" (the
+-- cursor on the unit's model, wfn.MatchWorldHover), "highlight" (the client highlight of a plate with the
+-- mouseover's name, when the scan did not single it out, e.g. two plates of one name), or nil.
+---------------------------------------------------------------------------------------------------
+function wfn.HoverSource(view, unit, guessed, name)
+    if unit == "mouseover" then return guessed and "guess" or "mouseover" end
+    if name and wfn.hoverName == name and view.nativeHover:IsShown() then return "highlight" end
+end
+
+function wfn.HoverSleep()
+    local x, y = GetCursorPosition()
+    wfn.hoverWake = { x or 0, y or 0 }
+end
+
+function wfn.HoverAwake()
+    local wake = wfn.hoverWake
+    if not wake then return true end
+    local x, y = GetCursorPosition()
+    if x and y and abs(x - wake[1]) + abs(y - wake[2]) > 2 then
+        wfn.hoverWake = nil
+        return true
+    end
+    return false
+end
+
+---------------------------------------------------------------------------------------------------
+-- Group combat (2026-12-02, the user's report: plates reacted to combat only when I myself started it, not when
+-- my group did). `wfn.groupCombat`: I or a party/raid member in sight (UnitIsVisible: a member fighting elsewhere
+-- does not count) is in combat. It drives what used to follow my own combat only:
+--  * the "dim mobs nobody fights in combat" filter (combatOnlyEngaged, SyncPlate) and the combat log memory of mobs
+--    fighting us (TrackCombat), cleared when the group's fight is over;
+--  * ally plates hidden for the fight (hideFriendsInCombat, wfn.friends); on a client without the CVar, allies'
+--    click areas instead (allyClicks): while the group fights and I am not locked down, ally plates
+--    are shrunk every scan (allyClicks.Drop), and they get their size back when the fight is over.
+-- Threat (ReadThreat) and the edge markers still follow my own combat: they are about me.
+---------------------------------------------------------------------------------------------------
+function wfn.GroupInCombat()
+    if UnitAffectingCombat("player") then return true end
+    local seen = UnitIsVisible
+    local raid = GetNumRaidMembers()
+    local prefix, count = raid > 0 and "raid" or "party", raid > 0 and raid or GetNumPartyMembers()
+    for i = 1, count do
+        local unit = prefix .. i
+        if (not seen or seen(unit)) and UnitAffectingCombat(unit) then return true end
+    end
+    return false
+end
+
+function wfn.UpdateGroupCombat(inCombat)
+    local fighting = wfn.GroupInCombat()
+    if fighting ~= wfn.groupCombat then
+        wfn.groupCombat = fighting
+        if not fighting then
+            if not inCombat then wipe(engagedGUID); wipe(engagedName) end
+            if not InCombatLockdown() then allyClicks.Restore() end
+        end
+    end
+    if fighting and not InCombatLockdown() then allyClicks.Drop() end
+    wfn.friends.Update(inCombat)
+end
+
+---------------------------------------------------------------------------------------------------
 -- Draw order of overlapping plates (2026-11-29). Where plate frames overlap, the plate lower on screen is
 -- drawn on top, like the front tab of a stack.
 --  * Depth: plates sorted by the bottom of their real frame; each one is one deeper than the deepest
@@ -2453,22 +2502,6 @@ function wfn.tabs.Update()
     end
 end
 
--- /wfn tabs: draw order, client frame levels, the client's highlight and the frame under the cursor.
-function wfn.tabs.Report()
-    local focus = GetMouseFocus and GetMouseFocus()
-    local focusName = focus and known[focus] and known[focus].nativeName:GetText()
-        or focus and focus.GetName and focus:GetName() or tostring(focus)
-    wfn.Print(("tabs: combat %s, mouse focus %s"):format(tostring(InCombatLockdown() and true or false), tostring(focusName)))
-    for i, e in ipairs(wfn.tabs.list) do
-        local plate, view = e.plate, e.view
-        wfn.Print(("  #%d %s%s: depth %d, slot %.0f, plate level %d, view level %d, bottom %.0f, mouse %s, highlight %s"):format(
-            i, tostring(view.nativeName:GetText()), view.priority and " [" .. view.priority .. "]" or "",
-            e.depth or -1, view.stackHeight or 0, plate:GetFrameLevel(), view:GetFrameLevel(), e.b,
-            tostring(plate.IsMouseEnabled and plate:IsMouseEnabled() and true or false),
-            tostring(view.nativeHover:IsShown() and true or false)))
-    end
-end
-
 local function ScanWorldFrame(_, delta)
     -- The client moves plates every frame, so the clamp that carries offsets runs every frame too.
     if clickRevision ~= wfn.revision and not clickPending then ApplyClickSize() end
@@ -2478,7 +2511,6 @@ local function ScanWorldFrame(_, delta)
     if next(draining) ~= nil then DrainHealth(delta) end
     elapsed = elapsed + delta
     if elapsed < INTERVAL then return end
-    local profileStart = wfn.profile and wfn.Clock()
     local blend = 1 - exp(-12 * elapsed)
     elapsed = 0
     local count = world:GetNumChildren()
@@ -2488,8 +2520,11 @@ local function ScanWorldFrame(_, delta)
     end
 
     local targetGUID, hoverGUID = UnitGUID("target"), UnitGUID("mouseover")
+    -- After a loading screen the mouseover lights nothing until the cursor moves (wfn.HoverAwake).
+    if hoverGUID and not wfn.HoverAwake() then hoverGUID = nil end
     local targetName = targetGUID and UnitName("target")
     local hoverName = hoverGUID and UnitName("mouseover")
+    wfn.hoverName = hoverName
     local target, hover, targetCount, hoverCount, shown = nil, nil, 0, 0, 0
     local scanTime = GetTime()
     if targetGUID ~= wfn.lastTargetGUID then wfn.lastTargetGUID, wfn.targetSince = targetGUID, scanTime end
@@ -2521,13 +2556,15 @@ local function ScanWorldFrame(_, delta)
     elseif hover and target == hover then
         target = nil
     end
-    -- For /wfn edge: the plate recognised as the target this scan and how many plates matched its name.
+    -- For the top edge (ForeverUI_NameplateEdge.lua): the plate recognised as the target this scan and how many
+    -- plates matched its name.
     -- targetScanGUID: the target this scan looked for, so the edge module (every frame) does not take the old
     -- target's plate for the new one in the frames before the next scan (2026-12-02).
     wfn.targetView, wfn.targetMatches, wfn.targetScanGUID = target, targetCount, targetGUID or false
 
     for _, token in ipairs(learnTokens) do LearnUnit(token) end
     local now, playerLevel, inCombat = GetTime(), UnitLevel("player"), UnitAffectingCombat("player")
+    wfn.UpdateGroupCombat(inCombat)
     scanBudget = SCAN_BUDGET
     LearnTitle("target", now); LearnTitle("mouseover", now); LearnTitle("focus", now)
     local _, instanceType = IsInInstance()
@@ -2538,7 +2575,6 @@ local function ScanWorldFrame(_, delta)
     -- Crowd saver: with many plates on screen, quiet ones (no unit, no cast, no threat, not the old
     -- target) refresh every CROWD_INTERVAL instead of every scan, spread over time so no frame spikes.
     local crowded = cfg.crowdSaver and shown > cfg.crowdThreshold
-    local styled = 0
     for plate, view in pairs(visible) do
         local unit = view == target and "target" or view == hover and "mouseover" or nil
         local guid = unit == "target" and targetGUID or unit == "mouseover" and hoverGUID or nil
@@ -2553,10 +2589,8 @@ local function ScanWorldFrame(_, delta)
             SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDungeon, now, viewBlend,
                 unit == "mouseover" and wfn.hoverGuessed)
         end
-        if view.infoActive then styled = styled + 1 end
     end
     wfn.tabs.Update()
-    if profileStart then wfn.RecordPerf(profileStart, styled) end
 end
 
 driver:RegisterEvent("PLAYER_LOGIN")
@@ -2568,6 +2602,8 @@ driver:SetScript("OnEvent", function(self, event, unit, ...)
         -- Switched off in the setup wizard or on the General page (account-wide, applies after /reload).
         if ui.Settings and ui.Settings().nameplatesEnabled == false then return end
         LoadConfig()
+        -- A /reload or a crash during a fight left ally plates hidden: show them again (out of combat).
+        wfn.friends.Update(false)
         wfn.CreateOptions(ApplyCVars, defaults)
         wfn.RegisterSlash()
         ApplyCVars()
@@ -2580,6 +2616,7 @@ driver:SetScript("OnEvent", function(self, event, unit, ...)
         self:RegisterEvent("PLAYER_TALENT_UPDATE")
         self:RegisterEvent("PARTY_MEMBERS_CHANGED")
         self:RegisterEvent("RAID_ROSTER_UPDATE")
+        self:RegisterEvent("PLAYER_ENTERING_WORLD")
         -- Learnt classes persist between sessions; the cache table becomes the live lookup.
         for name, class in pairs(cfg.classCache) do if RAID_CLASS_COLORS[class] then classByName[name] = class end end
         cfg.classCache = classByName
@@ -2610,17 +2647,23 @@ driver:SetScript("OnEvent", function(self, event, unit, ...)
         RefreshPixelSize()
         wfn.Changed()
     elseif event == "PLAYER_REGEN_ENABLED" then
-        wipe(engagedGUID); wipe(engagedName)
+        -- While my group still fights, the memory and the dropped allies stay (wfn.UpdateGroupCombat ends them).
+        local groupFights = wfn.GroupInCombat()
+        if not groupFights then wipe(engagedGUID); wipe(engagedName) end
         if pendingCVars then ApplyCVars() end
         if clickPending then ApplyClickSize() end
-        allyClicks.Restore()
+        if not groupFights then allyClicks.Restore(); wfn.friends.Show() end
     elseif event == "PLAYER_REGEN_DISABLED" then
+        -- Just before the lockdown, while the CVar can still change.
+        if cfg.hideFriendsInCombat then wfn.friends.Hide() end
         allyClicks.Unhide()
         allyClicks.Drop()
     elseif event == "SPELLS_CHANGED" or event == "PLAYER_TALENT_UPDATE" then
         wfn.ResetInterrupt()
     elseif event == "PARTY_MEMBERS_CHANGED" or event == "RAID_ROSTER_UPDATE" then
         RememberRoster()
+    elseif event == "PLAYER_ENTERING_WORLD" then
+        wfn.HoverSleep()
     elseif unit and auraRevision[unit] then
         auraRevision[unit] = auraRevision[unit] + 1
     end

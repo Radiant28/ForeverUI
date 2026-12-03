@@ -1,6 +1,6 @@
 -- ForeverUI quick key binding for the action bars (LibKeyBound style): hover a slot and press a key,
--- a mouse button (middle, 4, 5) or turn the wheel, with Shift/Ctrl/Alt. Backspace or Delete clears
--- the slot, Esc leaves. Every change goes through SetBinding and is saved with SaveBindings to the
+-- a mouse button (middle, 4, 5) or turn the wheel, with Shift/Ctrl/Alt. Esc clears the hovered
+-- slot (or leaves when not hovering). Every change goes through SetBinding and is saved with SaveBindings to the
 -- character or account set. Key bindings are protected: the mode is closed when combat starts.
 -- Opened from the game menu (button under "ForeverUI"), /fuibind, or KeyBinder.Toggle().
 local _, ui = ...
@@ -82,8 +82,8 @@ panel.text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 panel.text:SetPoint("TOP", panel.title, "BOTTOM", 0, -6)
 panel.text:SetWidth(440)
 panel.text:SetText(L("Наведите курсор на ячейку и нажмите клавишу, кнопку мыши или колесо (можно с Shift/Ctrl/Alt).\n"
-    .. "Backspace или Delete — снять назначение, Esc — выход", "Hover a slot and press a key, a mouse button or the "
-    .. "wheel (Shift/Ctrl/Alt allowed).\nBackspace or Delete clears the slot, Esc leaves"))
+    .. "Esc — снять назначение с ячейки", "Hover a slot and press a key, a mouse button or the "
+    .. "wheel (Shift/Ctrl/Alt allowed).\nEsc clears the hovered slot"))
 panel.character = CreateFrame("CheckButton", "ForeverStockUIKeyBinderCharacter", panel, "UICheckButtonTemplate")
 panel.character:SetWidth(22)
 panel.character:SetHeight(22)
@@ -145,15 +145,15 @@ end
 
 binder:SetScript("OnKeyDown", function(self, key)
     if key == "ESCAPE" then
-        KB.Stop()
+        if hovered then
+            KB.Bind(hovered, nil)
+        else
+            KB.Stop()
+        end
         return
     end
     if ignoredKeys[key] or not hovered then return end
-    if key == "BACKSPACE" or key == "DELETE" then
-        KB.Bind(hovered, nil)
-    else
-        KB.Bind(hovered, key)
-    end
+    KB.Bind(hovered, key)
 end)
 binder:SetScript("OnMouseWheel", function(_, delta)
     if hovered then KB.Bind(hovered, delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN") end

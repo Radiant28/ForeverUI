@@ -250,7 +250,10 @@ local WINDOWS = {
         -- Postal's Refresh button sat under the close button: it joins the header, left of it.
         headerButtons = { "PostalRefreshButton" } },
     { "OpenMailFrame", "Письмо", "Open mail", rect = { 11, -12, -32, 76 } },
-    { "TradeFrame", "Обмен", "Trade", rect = { 11, -12, -21, 49 } },
+    -- Nozdor's trade window carries the metal chrome (the rect is for a client without it). The partner's ring
+    -- goes, the names stand over their columns (skinTrade); the header sits 10 px lower than in other windows, so
+    -- the band between it and the money row is narrower (the ring's rim still clears the money inset at y 69).
+    { "TradeFrame", "Обмен", "Trade", rect = { 11, -12, -21, 49 }, trade = true, raise = GENERIC_RAISE - 10 },
     { "ClassTrainerFrame", "Тренер", "Trainer", rect = { 11, -12, -32, 76 } },
     { "TaxiFrame", "Полёты", "Flight map", rect = { 11, -12, -32, 76 } },
     { "PetStableFrame", "Стойла", "Stable", rect = { 11, -12, -32, 76 } },
@@ -297,7 +300,7 @@ for _, w in ipairs(WINDOWS) do
         unit = w.unit, portraits = w.portraits, refresh = w.refresh, refreshFrames = w.refreshFrames,
         portrait = w.portrait, portraitScale = w.portraitScale, portraitWhole = w.portraitWhole, tabs = w.tabs,
         icons = w.icons, tabsOver = w.tabsOver, tabOverlap = w.tabOverlap, raise = w.raise, under = w.under, leftOut = w.leftOut, guildCells = w.guildCells, merchantCells = w.merchantCells,
-        icon = w.icon, hide = w.hide, clearRing = w.clearRing }
+        icon = w.icon, hide = w.hide, clearRing = w.clearRing, trade = w.trade }
     if w.slots then
         recipe.slots = {}
         for _, suffix in ipairs(SLOT_SUFFIXES) do recipe.slots[#recipe.slots + 1] = w.slots .. suffix end
@@ -517,6 +520,8 @@ local function restore(st)
         for _, p in ipairs(st.titlePoints) do title:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
         st.titleMoved = nil
     end
+    for _, undo in ipairs(st.undo or {}) do undo() end
+    st.undo = {}
     st.chrome:Hide()
     st.ground:Hide()
 end
@@ -1319,6 +1324,211 @@ local function placeOldTitle(st, recipe, name, level, s)
         -(HEADER_CENTER * s + TITLE_NUDGE) + (tonumber(option("foreverWindowTitleY", 0)) or 0))
 end
 
+-- Trade window (recipe.trade). Nozdor's TradeFrame is laid out like the retail one: the partner's portrait sits in
+-- a second ring of the client's metal in the middle of the header, and the names are texts of the metal chrome
+-- (tree of 2026-12-02). The new chrome has one ring only, in its top-left corner, so the partner's ring and
+-- portrait go, and the header holds both names instead, each centred over its own column of items: the stock name
+-- texts (the client keeps them up to date) rise above the chrome; the copies on the client's metal are hidden. The
+-- own name keeps clear of the ring. The client's rock ground on the window itself lay over the warm stone (the dark
+-- band under the header): it goes too. While the trade button is locked the client writes a bare countdown on it
+-- ("3", "2", "1"): the button's label is put in front of it. names: text, item of its column, fallback centre x
+-- from the chrome's left edge (the dump: items at 26 and 195, 153 wide; chrome at 14).
+-- The partner's portrait (unit "NPC" while trading) is as large as the own one in the corner ring (RING_SIZE, the
+-- rim RING_RIM), in the bronze ring of the minimap's day and night disc (Art/Forever/Minimap-DayNight.tga, ring
+-- 0..40 of 128 x 64), at the corner ring's height, over the partner's column the way the own ring sits over the own
+-- column (the user's wish, 2026-12-02): as far right of the partner's items' left edge as the own ring's centre is
+-- right of the own items' left edge. Each name is centred over its column, right of its ring (nameGap from the rim);
+-- the partner's ends before the close button. partner: the entry that gets the ring; left: fallback left edge of
+-- the column's items from the chrome's left (items at 26 and 195, chrome at 14).
+local TRADE = {
+    names = { { "TradeFramePlayerNameText", "TradePlayerItem1", 88.5, left = 12 },
+        { "TradeFrameRecipientNameText", "TradeRecipientItem1", 257.5, left = 181, partner = true } },
+    button = "TradeFrameTradeButton",
+    nameGap = 4,          -- display px between the ring's rim and the own name
+    ringArt = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Minimap-DayNight",
+    closeGap = 4,         -- display px between the partner's name and the close button
+    -- The day and night ring and the portrait in it, larger than the corner ring's sizes: at 1.0 the partner's
+    -- face looked smaller than the own one (checked in game, 2026-12-02).
+    ringScale = 1.15,
+    unit = "NPC",
+}
+local tradeTexts, countFixing = {}, false
+
+-- Frames holding the partner's ring: beside the client's metal chrome, with a piece of its metal and a portrait.
+local function twinRings(st)
+    local found, seen = {}, {}
+    local function look(parent)
+        if not parent or not parent.GetChildren then return end
+        for _, child in ipairs({ parent:GetChildren() }) do
+            if child ~= st.border and child ~= st.chrome and child ~= st.titleHolder and not seen[child]
+                and child.GetRegions then
+                seen[child] = true
+                local metal, picture = false, false
+                for _, region in ipairs({ child:GetRegions() }) do
+                    if isTexture(region) then
+                        local path = texPath(region)
+                        if path:find("uiframemetal") then metal = true end
+                        if path:find("^portrait%d") then picture = true end
+                    end
+                end
+                if metal and picture then found[#found + 1] = child end
+            end
+        end
+    end
+    if st.border then look(st.border:GetParent()) end
+    look(st.window)
+    return found
+end
+
+local function tradeLabel()
+    return ui.L and ui.L("Обменять", "Trade") or "Trade"
+end
+
+local function skinTrade(st, lift, level, s)
+    local window, chrome, border = st.window, st.chrome, st.border
+    if border then
+        for _, region in ipairs({ border:GetRegions() }) do
+            if region.GetObjectType and region:GetObjectType() == "FontString" and hasLetters(region) then
+                fade(st, region)
+            end
+        end
+    end
+    for _, frame in ipairs(twinRings(st)) do fade(st, frame) end
+    for _, region in ipairs({ window:GetRegions() }) do
+        if isTexture(region) and not st.own[region] and texPath(region):find("ui%-background%-rock") then
+            fade(st, region)
+        end
+    end
+
+    st.titleHolder:SetFrameLevel(level + 1)
+    lift(st.titleHolder, 0)
+    local y = -(HEADER_CENTER * s + TITLE_NUDGE) + (tonumber(option("foreverWindowTitleY", 0)) or 0)
+    local c = CORNERS.TopLeftRing
+    local clear = (st.ring and (RING_X + RING_RIM - c[5]) * s or 0) + TRADE.nameGap
+    local chromeLeft = chrome:GetLeft()
+
+    -- The partner's small ring: a frame of our own above the chrome (it goes with the chrome: st.own).
+    local ring = st.partnerRing
+    if not ring then
+        ring = CreateFrame("Frame", nil, st.titleHolder)
+        ring.portrait = ring:CreateTexture(nil, "ARTWORK")
+        ring.portrait:SetPoint("CENTER", ring, "CENTER")
+        ring.rim = ring:CreateTexture(nil, "OVERLAY")
+        ring.rim:SetTexture(TRADE.ringArt)
+        ring.rim:SetTexCoord(0, 40 / 128, 0, 40 / 64)
+        ring.rim:SetAllPoints(ring)
+        st.partnerRing = ring
+        st.own[ring] = true
+        -- The client fills the window anew for every trade: the partner's portrait follows.
+        if hooksecurefunc and type(TradeFrame_Update) == "function" then
+            hooksecurefunc("TradeFrame_Update", function()
+                if st.active and st.partnerRing and SetPortraitTexture then
+                    SetPortraitTexture(st.partnerRing.portrait, TRADE.unit)
+                end
+            end)
+        end
+    end
+    -- The same sizes and height as the own portrait in the corner ring.
+    local ringSide, pictureSide = 2 * RING_RIM * s * TRADE.ringScale, RING_SIZE * s * TRADE.ringScale
+    local ringY = -(RING_Y - c[6]) * s
+    ring:SetWidth(ringSide)
+    ring:SetHeight(ringSide)
+    ring.portrait:SetWidth(pictureSide)
+    ring.portrait:SetHeight(pictureSide)
+    -- The partner's name ends before the close button (a long name with the large ring would reach it).
+    local chromeW = chrome:GetWidth() or 0
+    local right = chromeW > 0 and (chromeW + CLOSE_X - CLOSE_SIZE * s - TRADE.closeGap) or nil
+    if SetPortraitTexture then SetPortraitTexture(ring.portrait, TRADE.unit) end
+    -- The ring over the partner's column as the corner ring over the own one.
+    local function columnLeft(entry)
+        local item = _G[entry[2]]
+        local l = item and item.GetLeft and item:GetLeft()
+        if l and chromeLeft then return l - chromeLeft end
+        return entry.left
+    end
+    local ownRingX = (RING_X - c[5]) * s
+    local ringX = columnLeft(TRADE.names[2]) + ownRingX - columnLeft(TRADE.names[1])
+    ring:ClearAllPoints()
+    ring:SetPoint("CENTER", chrome, "TOPLEFT", ringX, ringY)
+    ring:Show()
+    lift(ring, 1)
+
+    for _, entry in ipairs(TRADE.names) do
+        local text, item = _G[entry[1]], _G[entry[2]]
+        if text and text.GetNumPoints and text.SetParent then
+            if not st.moved[text] then
+                local points = {}
+                for i = 1, text:GetNumPoints() do points[i] = { text:GetPoint(i) } end
+                st.moved[text] = points
+            end
+            if st.parents[text] == nil then st.parents[text] = text:GetParent() end
+            text:SetParent(st.titleHolder)
+            local alpha = text.GetAlpha and text:GetAlpha() or 1
+            if alpha < 1 then
+                if st.alpha[text] == nil then st.alpha[text] = alpha end
+                text:SetAlpha(1)
+            end
+            local x = entry[3]
+            local l = item and item.GetLeft and item:GetLeft()
+            local r = item and item.GetRight and item:GetRight()
+            if l and r and chromeLeft then x = (l + r) / 2 - chromeLeft end
+            -- The name centred over its column: the own one right of the corner ring, the partner's right of its
+            -- ring and before the close button (the ring wins when both cannot be kept).
+            local function put()
+                local half = (text.GetStringWidth and text:GetStringWidth() or 0) / 2
+                local low = clear + half
+                if entry.partner then low = ringX + ringSide / 2 + TRADE.nameGap + half end
+                local cx = math.max(x, low)
+                if entry.partner and right then cx = math.max(math.min(cx, right - half), low) end
+                text:ClearAllPoints()
+                text:SetPoint("CENTER", chrome, "TOPLEFT", cx, y)
+            end
+            put()
+            pin(st, text, put)
+            -- A longer name (a new partner) could reach under the ring: placed again when the text changes.
+            local hooked = tradeTexts[text] ~= nil
+            tradeTexts[text] = { st = st, put = put }
+            if not hooked and hooksecurefunc and text.SetText then
+                hooksecurefunc(text, "SetText", function(self)
+                    local t = tradeTexts[self]
+                    if t and t.st.active and t.st.pins and t.st.pins[self] then t.put() end
+                end)
+            end
+        end
+    end
+
+    local button = _G[TRADE.button]
+    local label = button and button.GetFontString and button:GetFontString()
+    if not label then return end
+    local function fix()
+        if countFixing or not st.active then return end
+        local t = label:GetText()
+        local n = type(t) == "string" and t:match("^%s*(%d+)%s*$")
+        if n then
+            countFixing = true
+            label:SetText(tradeLabel() .. " (" .. n .. ")")
+            countFixing = false
+        end
+    end
+    if not st.countHooked and hooksecurefunc then
+        st.countHooked = true
+        if label.SetText then hooksecurefunc(label, "SetText", fix) end
+        if button.SetText then hooksecurefunc(button, "SetText", fix) end
+    end
+    fix()
+    -- Skin off: a countdown with the label in front goes back to the bare number the client wrote.
+    st.undo = st.undo or {}
+    st.undo[#st.undo + 1] = function()
+        local t = label:GetText()
+        local n = type(t) == "string" and t:match("%((%d+)%)$")
+        if n then
+            countFixing = true
+            label:SetText(n)
+            countFixing = false
+        end
+    end
+end
+
 -- Strata order: a frame in a lower stratum than the chrome is drawn under it whatever its level (the map's close
 -- and size buttons stay in their stratum when the maximized map moves up).
 local STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7,
@@ -1639,7 +1849,9 @@ local function applyWindow(window, recipe)
     local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
     if metal then
         st.metalTitle = metalTitle(border)
-        if recipe.generic and st.metalTitle and st.metalTitle.GetNumPoints then
+        if recipe.trade then
+            -- The trade window: no title in the middle, the two names over their columns (skinTrade).
+        elseif recipe.generic and st.metalTitle and st.metalTitle.GetNumPoints then
             -- Other metal windows: the title goes to the very centre of the header band (the map's sat at the
             -- band's bottom, off to one side); the character window keeps its tuned shift.
             local title = st.metalTitle
@@ -1706,6 +1918,8 @@ local function applyWindow(window, recipe)
 
     chrome:Show()
     place(st)
+    -- After the chrome is shown and laid out: the names are centred from the chrome's measured left edge.
+    if recipe.trade then skinTrade(st, lift, level, s) end
     st.lastSize = { window:GetWidth() or 0, window:GetHeight() or 0 }
     st.ownUnit = st.wantPlayer and "player" or nil
     if st.clientPortrait then

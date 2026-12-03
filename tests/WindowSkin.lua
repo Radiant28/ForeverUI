@@ -36,6 +36,8 @@ local function region(kind, parent)
     function r:GetBottom() return self.bottom end
     function r:GetDrawLayer() return self.layer or "ARTWORK" end
     function r:GetText() return self.text end
+    function r:SetText(t) self.text = t end
+    function r:GetRight() return self.right end
     function r:GetCenter() return 0, self.centerY end
     function r:GetObjectType() return self.kind end
     function r:SetAlpha(a) self.alpha = a end
@@ -916,6 +918,125 @@ do
         "hidden client portrait recovered with player portrait")
 end
 
+-- Trade window on Nozdor (tree of 2026-12-02): metal chrome in an unnamed holder, its own copies of both names, the
+-- partner's portrait in a second metal ring beside it, the client's rock on the window, a countdown on the trade button.
+local trade = CreateFrame("Frame", "TradeFrame", UIParent)
+trade.w, trade.h, trade.level, trade.left = 384, 512, 10, 0
+local tradeRock = region("Texture", trade)
+tradeRock.texture = "Interface\\FrameXML\\Custom_CompactRaidFrames\\Media\\FrameGeneral\\UI-Background-Rock"
+local ownName = region("FontString", trade); ownName.text = "Zerotwo"; _G.TradeFramePlayerNameText = ownName
+ownName.points = { { "TOP", trade, "TOPLEFT", 125, -17 } }
+local ownWidth = 120                     -- a long name: it would reach under the ring
+function ownName:GetStringWidth() return ownWidth end
+local partnerName = region("FontString", trade); partnerName.text = "Рин"; _G.TradeFrameRecipientNameText = partnerName
+partnerName.points = { { "TOP", trade, "TOPLEFT", 285, -17 } }
+partnerName.alpha = 0                    -- the client may keep it transparent: it is shown in the header
+local partnerWidth = 20
+function partnerName:GetStringWidth() return partnerWidth end
+local tradeHolder = CreateFrame("Frame", nil, trade)
+local tradeMetal = CreateFrame("Frame", nil, tradeHolder)
+local tradeCorner = region("Texture", tradeMetal); tradeCorner.texture = "Interface\\FrameGeneral\\UIFrameMetal2x"
+local ownPortrait = region("Texture", tradeMetal); ownPortrait.texture = "Portrait1"
+local ownCopy = region("FontString", tradeMetal); ownCopy.text = "Zerotwo"
+local partnerCopy = region("FontString", tradeMetal); partnerCopy.text = "Рин"
+local twinRing = CreateFrame("Frame", nil, tradeHolder)
+local twinCorner = region("Texture", twinRing); twinCorner.texture = "Interface\\FrameGeneral\\UIFrameMetal2x"
+local twinPortrait = region("Texture", twinRing); twinPortrait.texture = "Portrait1"
+local ownItem = CreateFrame("Frame", "TradePlayerItem1", trade)
+local partnerItem = CreateFrame("Frame", "TradeRecipientItem1", trade)
+CreateFrame("Button", "TradeFrameCloseButton", trade)
+local tradeButton = CreateFrame("Button", "TradeFrameTradeButton", trade)
+tradeButton.h = 22
+local tradeLabel = region("FontString", tradeButton); tradeLabel.text = "3"
+function tradeButton:GetFontString() return tradeLabel end
+function tradeButton:SetText(t) tradeLabel:SetText(t) end
+function tradeButton:GetNormalTexture() return nil end
+local tbLeft = region("Texture", tradeButton); _G.TradeFrameTradeButtonLeft = tbLeft
+local tbRight = region("Texture", tradeButton); _G.TradeFrameTradeButtonRight = tbRight
+local tbMiddle = region("Texture", tradeButton)
+for _, t in ipairs({ tbLeft, tbRight, tbMiddle }) do t.texture = "Interface\\Buttons\\UI-Panel-Button-Disabled" end
+tbLeft.w, tbRight.w = 12, 12
+local tbGlow = region("Texture", tradeButton); tbGlow.texture = "Interface\\Buttons\\UI-Panel-Button-Highlight"
+tbGlow.layer = "HIGHLIGHT"
+function tradeButton:GetHighlightTexture() return tbGlow end
+function TradeFrame_Update() end
+trade.shown = true
+fire("ADDON_LOADED", "Blizzard_Anything")
+local trs = WS.skins[trade]
+assert(trs and trs.active and tradeCorner.alpha == 0, "trade window skinned on its metal chrome")
+assert(trs.ring and trs.clientPortrait == ownPortrait, "own portrait in the ring")
+assert(twinRing.alpha == 0, "partner's ring and portrait hidden")
+assert(ownCopy.alpha == 0 and partnerCopy.alpha == 0, "client's copies of the names hidden")
+assert(tradeRock.alpha == 0 and trs.ground.shown, "client rock gone, warm stone under the window")
+assert(trs.chrome.points[1][5] == (db.foreverWindowOutsetTop or 0) + 2, "trade header 10 px lower than the others")
+-- Names in the header band, above the chrome, each over its own column; the own name clear of the ring.
+assert(ownName.parent == trs.titleHolder and partnerName.parent == trs.titleHolder, "names above the chrome")
+assert(trs.titleHolder.level > trs.chrome.level, "title holder over the chrome")
+local op, pp = ownName.points[1], partnerName.points[1]
+assert(op[1] == "CENTER" and op[2] == trs.chrome and op[3] == "TOPLEFT" and near(op[5], -16.5), "own name in the band")
+assert(near(op[4], 57.5 + 4 + 60), "long own name pushed clear of the ring: " .. tostring(op[4]))
+-- Partner: the ring (59 px, as the corner ring's rim) over the partner's column as the corner ring over the own one;
+-- the name (20 px) centred over the column, right of the ring.
+assert(near(pp[4], 257.5) and near(pp[5], -16.5), "partner name over the partner's column (fallback place)")
+local pr = trs.partnerRing
+assert(pr and pr.shown and near(pr.w, 59 * 1.15) and near(pr.portrait.w, select(2, WS.Layout(343, 467, 0.5, true)).portrait.w * 1.15),
+    "partner's portrait a little larger than the own one's sizes (1.15)")
+assert(pr.points[1][2] == trs.chrome and near(pr.points[1][4], 181 + 28 - 12) and near(pr.points[1][5], -26),
+    "ring over the partner's column like the corner ring over the own one, at its height (fallback place)")
+assert(pr.portrait.portraitUnit == "NPC" and pr.rim.texture:find("Minimap%-DayNight"), "partner portrait in a bronze ring")
+assert(pr.level > trs.chrome.level, "small ring above the chrome")
+assert(partnerName.alpha == 1, "partner name visible")
+-- Measured columns: centred over the items, from the chrome's left edge.
+ownWidth = 20
+trs.chrome.left = 14
+ownItem.left, ownItem.right = 40, 193
+partnerItem.left, partnerItem.right = 195, 348
+WS.Apply()
+assert(near(ownName.points[1][4], 102.5) and near(partnerName.points[1][4], 257.5), "names centred over the measured columns")
+assert(near(trs.partnerRing.points[1][4], (195 - 14) + 28 - (40 - 14)), "partner ring from the measured column edges")
+-- A long partner name with the large ring: it ends before the close button.
+partnerWidth = 85
+trs.chrome.w = 343
+WS.Apply()
+local px = partnerName.points[1][4]
+assert(px + 42.5 <= 343 - 2 - 28 - 4 + 0.001 and px - 42.5 >= 183 + 29.5 * 1.15 + 4 - 0.001,
+    "long partner name right of its ring, before the close button")
+partnerWidth = 20
+trs.chrome.w = 0
+-- A longer name arrives: placed again clear of the ring.
+ownWidth = 150
+ownName:SetText("Оченьдлинноеимя")
+assert(near(ownName.points[1][4], 61.5 + 75), "name placed again when it changes")
+-- The client re-anchors a name: put back at once.
+partnerName:SetPoint("TOP", trade, "TOPLEFT", 285, -17)
+assert(#partnerName.points == 1 and partnerName.points[1][2] == trs.chrome, "name pinned in the band")
+-- Countdown on the locked trade button: the label goes in front of the number.
+assert(tradeLabel.text == "Trade (3)", "countdown at apply: " .. tostring(tradeLabel.text))
+tradeButton:SetText("2")
+assert(tradeLabel.text == "Trade (2)", "countdown with the label")
+tradeLabel:SetText("1")
+assert(tradeLabel.text == "Trade (1)", "countdown set on the label itself")
+-- Skin off: names, copies, partner ring, rock and the bare countdown come back.
+db.skinTradeFrame = false
+WS.Apply()
+assert(not trs.active and tradeCorner.alpha == 1, "trade skin off")
+assert(twinRing.alpha == 1 and ownCopy.alpha == 1 and partnerCopy.alpha == 1 and tradeRock.alpha == 1, "client art back")
+assert(ownName.parent == trade and ownName.points[1][1] == "TOP" and ownName.points[1][4] == 125, "own name back")
+assert(partnerName.parent == trade and partnerName.alpha == 0, "partner name back as the client had it")
+assert(tradeLabel.text == "1", "bare countdown back")
+assert(not trs.partnerRing.shown, "partner ring goes with the chrome")
+tradeLabel:SetText("Обменять")
+assert(tradeLabel.text == "Обменять", "client label untouched")
+tradeButton:SetText("3")
+assert(tradeLabel.text == "3", "skin off: the countdown is not touched")
+db.skinTradeFrame = nil
+WS.Apply()
+assert(trs.active and ownName.parent == trs.titleHolder and twinRing.alpha == 0, "trade skin on again")
+assert(trs.partnerRing.shown, "partner ring back")
+-- A new trade: the client fills the window again, the partner's portrait is drawn anew.
+trs.partnerRing.portrait.portraitUnit = nil
+TradeFrame_Update()
+assert(trs.partnerRing.portrait.portraitUnit == "NPC", "partner portrait follows the client's update")
 
 -- SkinExtras.lua: stock panel buttons get the WoW Forever button; other buttons are left alone.
 assert(loadfile("SkinExtras.lua"))("ForeverUI", ui)
@@ -935,6 +1056,21 @@ ui.SkinExtras.SkinButton(panelButton)
 ui.SkinExtras.SkinButton(otherButton)
 assert(panelNormal.texture:find("Panel%-Button") and panelHighlight.blend == "ADD", "panel button reskinned")
 assert(otherNormal.texture == "Interface\\Buttons\\UI-Quickslot2", "other buttons untouched")
+-- The 3.3.5 three-part template (the trade window's buttons): each piece gets its slice in the client's state.
+ui.SkinExtras.SkinButton(tradeButton)
+assert(tbLeft.texture:find("Panel%-Button") and tbMiddle.texture:find("Panel%-Button") and tbRight.texture:find("Panel%-Button"),
+    "three-part button: WoW Forever pieces")
+assert(near(tbLeft.coords[2], 20 / 256) and near(tbMiddle.coords[1], 20 / 256) and near(tbRight.coords[1], 236 / 256),
+    "left cap, middle and right cap slices")
+assert(near(tbLeft.coords[3], 2 / 4), "disabled state row (locked trade button)")
+tbLeft:SetTexture("Interface\\Buttons\\UI-Panel-Button-Up")
+tbMiddle:SetTexture("Interface\\Buttons\\UI-Panel-Button-Up")
+assert(tbLeft.texture:find("Panel%-Button") and near(tbLeft.coords[3], 0) and near(tbMiddle.coords[1], 20 / 256),
+    "client enables it: the up row, slices kept")
+tbRight:SetTexture("Interface\\Buttons\\UI-Panel-Button-Down")
+assert(near(tbRight.coords[3], 1 / 4) and near(tbRight.coords[1], 236 / 256), "pressed: the down row")
+assert(tbLeft.w == 9 and tbRight.w == 9, "caps as wide as on the options buttons")
+assert(tbGlow.texture:find("Panel%-Button") and tbGlow.blend == "ADD", "WoW Forever glow")
 db.characterSkin = true
 fire("PLAYER_LOGIN")
 assert(db.characterSkin == nil, "old warm tint switch dropped")

@@ -1,9 +1,7 @@
--- Options page of the Cooldown Manager. List page (spec.layout = "list") like the raid frames: the parts of the
--- module on the left (quick start, role, modes, sounds; tracker groups and their settings; spells of a group),
--- the settings of the chosen part on the right. The module settings (auto-adaptation, role, mode, common
--- sound) are schema options on the "cdm" part of the active suite profile (spec.db). Groups and entries are
--- lists, so their blocks edit the chosen group / entry through access objects; every block shares the chosen
--- group and entry, and the edited group is drawn on screen as a live preview while the page is open.
+-- Options page of the Cooldown Manager. Simplified list page (spec.layout = "list") with five
+-- beginner-friendly items: general mode/sound + quick actions, group look/size, combat cues,
+-- group list, and spell list with quick per-entry toggles. The edited group is shown on screen
+-- as a live preview while the page is open.
 local _, ui = ...
 local L, W, S = ui.L, ui.Widgets, ui.Style
 
@@ -15,17 +13,6 @@ local function cdmData()
     if cdm and suite and suite.ready then return cdm.Data() end
 end
 
-local growValues = {
-    { "RIGHT", L("Вправо", "Right") }, { "LEFT", L("Влево", "Left") },
-    { "DOWN", L("Вниз", "Down") }, { "UP", L("Вверх", "Up") },
-    { "CENTER", L("От центра", "From the centre") },
-}
-local wrapValues = {
-    { "DOWN", L("Новый ряд ниже", "Next row below") }, { "UP", L("Новый ряд выше", "Next row above") },
-    { "RIGHT", L("Новый столбец справа", "Next column right") }, { "LEFT", L("Новый столбец слева", "Next column left") },
-}
-
-local classOrder = { "WARRIOR", "PALADIN", "HUNTER", "ROGUE", "PRIEST", "DEATHKNIGHT", "SHAMAN", "MAGE", "WARLOCK", "DRUID" }
 local classFallback = {
     WARRIOR = L("Воин", "Warrior"), PALADIN = L("Паладин", "Paladin"), HUNTER = L("Охотник", "Hunter"),
     ROGUE = L("Разбойник", "Rogue"), PRIEST = L("Жрец", "Priest"), DEATHKNIGHT = L("Рыцарь смерти", "Death Knight"),
@@ -35,118 +22,96 @@ local function className(class)
     local names = LOCALIZED_CLASS_NAMES_MALE
     return names and names[class] or classFallback[class] or class
 end
-local function classValues()
-    local values = { { "", L("Любой", "Any") } }
-    for _, class in ipairs(classOrder) do values[#values + 1] = { class, className(class) } end
-    return values
-end
--- Tree choices for a class ("" = the player's class); "#1".."#3" when the names are unknown.
-local function treeValues(class)
-    local values = { { 0, L("Любая", "Any") } }
-    local names = CDM().TreeNames(class)
-    for i = 1, 3 do values[#values + 1] = { i, names[i] or ("#" .. i) } end
-    return values
-end
 local function treeName(class, tree)
     return tree and tree > 0 and CDM().TreeNames(class)[tree] or L("без талантов", "no talents")
 end
-
--- Sound lists: the common one, a group's ("" follows the common sound) and an entry's ("" follows the group);
--- "none" mutes a group or an entry.
 local function soundItems() return ui.Suite and ui.Suite.SoundItems() or { { "", L("Без звука", "None") } } end
-local function soundsWithMute(inherit)
-    return function()
-        local items = soundItems()
-        items[1] = { "", inherit }
-        table.insert(items, 2, { "none", L("Без звука (выключить)", "Off (mute)") })
-        return items
-    end
-end
+local inheritToggleValues = {
+    { "", L("Как у группы", "As the group") },
+    { "on", L("Показывать", "Show") },
+    { "off", L("Скрыть", "Hide") },
+}
+local glowWhenValues = {
+    { "", L("Нет", "Off") },
+    { "ready", L("Когда готово", "When ready") },
+    { "active", L("Когда активно", "When active") },
+    { "expiring", L("Когда заканчивается", "When expiring") },
+    { "missing", L("Когда отсутствует", "When missing") },
+    { "aura", L("По ауре / стакам", "By aura / stacks") },
+}
 
 -- Hints by setting key: what the option is for. hinted() makes a grid attach them as tooltips.
 local hints = {
-    name = L("Имя группы в списке и в режиме редактирования.", "Name of the group in the list and in Edit Mode."),
-    kind = L("Иконки — для перезарядок и баффов, полосы — для ДоТов и длительностей с названием.",
-        "Icons suit cooldowns and buffs, bars suit DoTs and durations with a name."),
     enabled = L("Выключенная группа не показывается нигде, но её настройки сохраняются.",
         "A disabled group is shown nowhere, its settings are kept."),
-    layout = L("«Сжатие» убирает скрытые элементы без дыр. «Фиксированные слоты» держат каждое место за своим "
-        .. "элементом (сортировка по роли при этом не действует).",
-        "“Dynamic” closes the gaps of hidden entries. “Fixed slots” keep every cell for its entry (the role "
-        .. "sort does not apply then)."),
-    sort = L("«По роли» ставит вперёд важное для вашей роли (пункт «Роль и адаптация»), внутри категории — порядок "
-        .. "списка. «Как в списке» — строго ваш порядок.",
-        "“By role” puts first what matters for your role (the “Role and adaptation” item), list order inside a "
-        .. "category. “As listed” keeps exactly your order."),
-    cdShow = L("Показывать перезарядки всегда, только готовые или только те, что откатываются. Активный бафф "
-        .. "заклинания виден в любом случае.",
-        "Show cooldowns always, only when ready or only while recharging. The spell's active buff shows anyway."),
+    sort = L("«По роли» ставит вперёд важное для вашей роли. «Как в списке» — строго ваш порядок.",
+        "“By role” puts key skills first. “As listed” keeps your order."),
+    stackCooldowns = L("Переносит способности на перезарядке в правый конец ряда, а срочные и готовые держит слева. "
+        .. "Когда скилл откатился, он возвращается на своё место по порядку.",
+        "Moves skills on cooldown to the right tail of the row while keeping ready and urgent skills on the left."),
+    showKeybind = L("Показывает назначенную клавишу в правом верхнем углу иконки.",
+        "Shows the bound key in the top-right corner of the icon."),
+    animateMove = L("Плавное скольжение иконок при смене позиции в стеке.",
+        "Smoothly slides icons when their position in the stack changes."),
+    pressAnim = L("Короткое тактильное нажатие и вспышка на иконке, когда вы применяете заклинание.",
+        "A brief tactile push and flash on the icon when you cast the spell."),
+    showGCD = L("Показывает полупрозрачную тёмную спираль общего ГКД (~1,5 с) без цифр в центре.",
+        "Shows a translucent dark global cooldown sweep (~1.5 s) without centre numbers."),
+    executeAlert = L("Подсвечивает добивающие способности алым свечением, когда здоровья цели хватает на убийство.",
+        "Highlights lethal finisher skills in crimson when the target's health is within lethal damage."),
     size = L("Сторона иконки в пикселях.", "Side of an icon in pixels."),
-    spacing = L("Расстояние между элементами.", "Distance between elements."),
+    barWidth = L("Ширина полосы прогресса в пикселях.", "Width of a progress bar in pixels."),
+    barHeight = L("Высота полосы прогресса в пикселях.", "Height of a progress bar in pixels."),
     perRow = L("Сколько элементов в ряду до переноса.", "How many elements fit a row before it wraps."),
-    grow = L("Куда растёт ряд. «От центра» центрирует каждый ряд — удобно под персонажем.",
-        "Where a row grows. “From the centre” centres every row — handy under the character."),
-    wrap = L("Куда уходит следующий ряд (или столбец при росте вверх и вниз).",
-        "Where the next row goes (or column when growing up or down)."),
+    spacing = L("Расстояние между элементами.", "Distance between elements."),
+    timerSize = L("Размер цифр таймера.", "Size of the timer numbers."),
+    showSwipe = L("Тёмная спираль перезарядки поверх иконки.", "The dark sweep over the icon while it recharges."),
+    showTimer = L("Цифры оставшегося времени на иконке.", "Remaining time as numbers on the icon."),
     alpha = L("Прозрачность группы в бою.", "Opacity of the group in combat."),
     oocAlpha = L("Прозрачность группы вне боя: уменьшите, чтобы панели не отвлекали.",
         "Opacity of the group out of combat: lower it to keep the panels out of the way."),
-    inactiveAlpha = L("Прозрачность неактивных элементов (фиксированные слоты, предпросмотр).",
-        "Opacity of inactive elements (fixed slots, preview)."),
-    fontSize = L("Размер цифр стаков и зарядов, у полос — названий.", "Size of stack and charge numbers, of names on bars."),
-    timerSize = L("Размер цифр таймера.", "Size of the timer numbers."),
-    showTimer = L("Цифры оставшегося времени на иконке.", "Remaining time as numbers on the icon."),
-    timerColors = L("Белый > жёлтый (10 с) > красный (последние 3 с); у активного баффа — цвет «Активно».",
-        "White > yellow (10 s) > red (last 3 s); the “Active” colour while the buff is up."),
-    showSwipe = L("Затемнение-спираль поверх иконки на время перезарядки.", "The dark sweep over the icon while it recharges."),
-    showCount = L("Число стаков баффа, зарядов или предметов.", "Number of buff stacks, charges or items."),
-    desaturate = L("Иконка на перезарядке становится серой: готовые видны с первого взгляда.",
-        "An icon on cooldown turns grey: the ready ones stand out at a glance."),
-    showGCD = L("Показывать спираль общей перезарядки (1,5 с).", "Show the global cooldown sweep (1.5 s)."),
-    showActive = L("Пока на вас висит бафф самого заклинания, иконка яркая, с рамкой «Активно» и считает время "
-        .. "баффа; потом идёт перезарядка.",
-        "While the spell's own buff is on you the icon is bright, has the “Active” border and counts the buff "
-        .. "down; the cooldown follows."),
-    activeColor = L("Цвет рамки и таймера активного эффекта.", "Colour of the border and timer of an active effect."),
-    rangeTint = L("Лёгкий красный оттенок, когда цель вне радиуса заклинания. Синий оттенок — не хватает "
-        .. "ресурса, серый — сейчас неприменимо.",
-        "A light red tint when the target is out of the spell's range. Blue means not enough resource, grey "
-        .. "means not usable now."),
-    borderStyle = L("Рамка WoW Forever или плоская линия в 1 пиксель.", "The WoW Forever frame or a flat one-pixel line."),
-    categoryBorder = L("Красит рамку по категории: бурст, защита, контроль, утилити, рейдовые.",
-        "Colours the border by category: offensive, defensive, control, utility, raid."),
-    borderColor = L("Обычный цвет рамки иконок.", "Normal colour of the icon border."),
-    when = L("Дополнительное условие показа группы.", "An extra condition for showing the group."),
-    group = L("Показывать группу только соло, в группе или в рейде.", "Show the group only solo, in a party or in a raid."),
-    talentGroup = L("Только для основного или дополнительного набора талантов.", "Only for the primary or secondary talent spec."),
-    class = L("Только для этого класса (для профилей, общих для нескольких персонажей).",
-        "Only for this class (for profiles shared by several characters)."),
-    tree = L("Только для этой ветки талантов.", "Only for this talent tree."),
-    form = L("Только в этой стойке или форме.", "Only in this stance or form."),
-    -- entries
+    cooldownDim = L("Яркость иконки на перезарядке (1 — как у готовой). За 3 секунды до готовности иконка плавно "
+        .. "просыпается, а цифры таймера всегда остаются на полной яркости.",
+        "Brightness of an icon on cooldown (1 = same as ready). In the last 3 seconds it smoothly wakes up while "
+        .. "the timer numbers stay at full opacity."),
+    popReady = L("Короткий импульс масштаба и вспышка на самой иконке при откате КД (длиннее ГКД), проке, наборе "
+        .. "стаков или срабатывании боевого триггера.",
+        "A brief scale pulse and flash on the icon itself when a real cooldown finishes, a proc lands or a combat "
+        .. "trigger fires."),
+    interruptAlert = L("Когда враждебная цель читает прерываемое заклинание и способность прерывания готова и в "
+        .. "радиусе, иконка получает фиолетовое свечение и импульс.",
+        "When a hostile target casts an interruptible spell and your interrupt is ready and in range, its icon gets "
+        .. "a violet glow and pop."),
+    defensiveAlert = L("В бою, когда ваше здоровье падает ниже порога, готовые защитные КД получают голубое свечение "
+        .. "и импульс.",
+        "In combat, when your health drops below the threshold, ready defensive cooldowns get a sky-blue glow and pop."),
+    defensiveHp = L("Процент здоровья игрока в бою, при котором подсвечиваются защитные способности.",
+        "Player health percentage in combat at which defensive cooldowns highlight."),
+    timerColors = L("Белый > жёлтый (10 с) > ярко-золотой (последние 3 с); у активного баффа — цвет «Активно», у "
+        .. "истекающего дебаффа — красный.",
+        "White > yellow (10 s) > bright gold (last 3 s); the “Active” colour while the buff is up, red when warning."),
+    rangeTint = L("Лёгкий красный оттенок, когда цель вне радиуса заклинания, синий — не хватает ресурса.",
+        "A light red tint when the target is out of range, blue when out of resource."),
     spell = L("ID или название; несколько вариантов через запятую; item:ID — предмет, slot:13 — аксессуар.",
         "An id or a name; several alternatives separated by commas; item:ID — an item, slot:13 — a trinket."),
-    category = L("Для чего перезарядка: от этого зависят порядок по роли, цвет рамки и скрытие в режимах. "
-        .. "«Авто» берёт категорию из встроенной базы.",
-        "What the cooldown is for: it drives the role order, the border colour and hiding in modes. “Auto” "
-        .. "takes the category from the built-in table."),
-    activeAura = L("Бафф, который считается «активным эффектом» этого заклинания, если он называется иначе.",
-        "The buff that counts as this spell's “active effect” when it has another name."),
-    hideUnknown = L("Неизученное заклинание (не взятый талант) не занимает место в сетке.",
-        "A spell you have not learned (a talent not taken) takes no cell in the grid."),
-    requires = L("Показывать, только если изучено это заклинание или взят этот талант.",
-        "Show only while this spell is learned or this talent is taken."),
-    spec = L("Элемент виден только с этой веткой талантов. Добавленное вами получает текущую ветку; «Любая» — "
-        .. "для всех.",
-        "The entry shows only with this talent tree. What you add gets the current tree; “Any” — for all."),
-    procAura = L("Подсветить иконку, пока на вас этот бафф-прок.", "Glow the icon while this proc buff is on you."),
-    glowUsable = L("Подсветка, когда заклинание можно применить (например, по проку).",
-        "Glow when the spell can be used (for instance on a proc)."),
-    glowReady = L("Подсветка готового заклинания — для главных бурстов.", "Glow when ready — for the main bursts."),
+    unit = L("На ком отслеживать бафф или дебафф.", "Which unit to track the buff or debuff on."),
+    glowWhen = L("Условие свечения иконки: когда заклинание готово, активно (идёт бафф/ДоТа), скоро закончится, "
+        .. "отсутствует или активна указанная аура/стаки.",
+        "Condition for the icon glow: when ready, active, expiring soon, missing or matching an aura/stacks."),
+    condAura = L("ID или название баффа (на вас) / дебаффа (на цели), чьи стаки и наличие проверяются и выводятся на иконку.",
+        "ID or name of the buff (on you) / debuff (on target) whose stacks and presence show on this icon."),
+    condUnit = L("Где искать указанную ауру: на игроке (бафф) или на цели (дебафф).",
+        "Where to check the aura: on player (buff) or on target (debuff)."),
+    condStacks = L("Сколько стаков ауры нужно для подсветки (0 — достаточно самого наличия ауры, >0 — от X стаков и выше).",
+        "Minimum stacks required to glow (0 = aura present, >0 = X stacks or more)."),
+    executeGlow = L("Подсвечивать этот скилл, когда здоровья цели хватает для моментального убийства.",
+        "Highlight this spell when target health is low enough to kill in one hit."),
     warn = L("За сколько секунд до спадания рамка становится красной.", "How many seconds before fading the border turns red."),
-    mine = L("Учитывать только эффекты, наложенные вами.", "Count only effects you applied."),
-    duration = L("Длительность внутренней перезарядки или жизни призванного существа.",
-        "Length of the internal cooldown or of the summon's life."),
+    showMissing = L("Показывает иконку с красной подсветкой, когда именно вашего дебаффа нет на враждебной цели "
+        .. "(чужой дебафф не считается).",
+        "Shows the icon with a red glow when your own debuff is missing on a hostile target (other players' copies "
+        .. "do not count)."),
+    onlyCombat = L("Показывать это заклинание только во время боя.", "Show this entry only while in combat."),
 }
 local function hinted(grid)
     local add = grid.Add
@@ -162,8 +127,7 @@ local function tagged(access, path)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Shared state of the page: the chosen group and entry, and the refresh of every block. A page rebuilt for a
--- new window width starts a new block list (shared.page).
+-- Shared state of the page: the chosen group and entry, and the refresh of every block.
 ---------------------------------------------------------------------------------------------------
 local shared = { group = nil, item = nil, add = { spell = "", kind = "cooldown" }, notes = {} }
 local blocks = {}
@@ -232,7 +196,6 @@ local function g(key, default)
     if default == nil then default = CDM().groupDefaults[key] end
     return tagged(SU().Access(selectedGroup, key, default, changed), key)
 end
-local function gl(path, default) return tagged(SU().Access(selectedGroup, path, default, changed), path) end
 local function it(key, default)
     if default == nil then default = CDM().itemDefaults[key] end
     return tagged(SU().Access(selectedItem, key, default, itemChanged), key)
@@ -262,8 +225,7 @@ local function describeItem(entry)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Pickers: every group item starts with the group it edits, every entry item with the group and the entry,
--- so the chosen one is always in sight and can be switched without going back to the list.
+-- Group picker and group section builder
 ---------------------------------------------------------------------------------------------------
 local function groupPicker(grid)
     grid:Add({ "select", L("Группа", "Group"), tooltip = L("Какую группу трекеров редактирует этот пункт. Выбор "
@@ -278,29 +240,13 @@ local function groupPicker(grid)
         set = function(id) if id ~= 0 then selectGroup(id, nil) end end,
     }, true)
 end
-local function itemPicker(grid)
-    grid:Add({ "select", L("Элемент", "Entry"), values = function()
-        local group, values = selectedGroup(), {}
-        for index, entry in ipairs(group and group.items or {}) do values[#values + 1] = { index, (describeItem(entry)) } end
-        if #values == 0 then values[1] = { 0, L("Нет элементов", "No entries") } end
-        return values
-    end }, {
-        get = function() return shared.item or 0 end,
-        set = function(index)
-            shared.item = index ~= 0 and index or nil
-            refreshAll()
-        end,
-    }, true, hasGroup)
-end
 
--- A block of the chosen group's settings: picker + rows from fill(grid).
-local function groupSection(fill, withItem)
+local function groupSection(fill)
     return function(parent, width, _, page)
         local cdm, su = CDM(), SU()
         if not (cdm and su and ui.Suite) then return su and su.Unavailable(parent, width) or 20 end
         local grid = hinted(su.Grid(parent, 0, 0, width, width >= 470 and 2 or 1))
         groupPicker(grid)
-        if withItem then itemPicker(grid) end
         fill(grid, cdm)
         addBlock(parent, page, function() grid:Refresh() end)
         grid:Refresh()
@@ -309,88 +255,126 @@ local function groupSection(fill, withItem)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Overview: what the module does by itself, the state now, test mode and the tree layout
+-- 1. Overview: quick actions and status
 ---------------------------------------------------------------------------------------------------
 local function buildOverview(parent, width, _, page)
     local cdm, su = CDM(), SU()
     if not (cdm and su and ui.Suite) then return su and su.Unavailable(parent, width) or 20 end
     local grid = su.Grid(parent, 0, 0, width, width >= 470 and 2 or 1)
-    grid:Text(L("Ничего настраивать не нужно: панели сами берут набор вашего класса и ветки талантов, прячут "
-        .. "неизученное и смыкаются без дыр. При смене талантов набор, порядок и позиции меняются сами. Слева — "
-        .. "роль, режимы и звуки, ниже — группы трекеров и их заклинания. Точка у пункта — в нём что-то отличается "
-        .. "от значений по умолчанию. ПКМ по группе в режиме редактирования открывает её здесь.",
-        "Nothing has to be set up: the panels take the set of your class and talent tree, hide what is not "
-        .. "learned and close the gaps. When talents change, the set, the order and the positions follow. On the "
-        .. "left: role, modes and sounds, then the tracker groups and their spells. A dot marks an item with "
-        .. "something changed from the defaults. Right click a group in Edit Mode to open it here."))
-    local testRow = grid:Add({ "button", L("Тест / разблокировать панели", "Test / unlock panels"),
+    grid:Text(L("Панели сами подстраиваются под класс, ветку талантов и роль — ничего настраивать с нуля не нужно. "
+        .. "Нажмите «Тест / двигать панели», чтобы перетащить группы мышью, или настройте размер и боевую индикацию "
+        .. "в пунктах ниже.",
+        "Panels adapt to your class, talent tree and role automatically. Click “Test / move panels” to drag groups "
+        .. "with the mouse, or tune size and combat cues in the items below."))
+    local testRow = grid:Add({ "button", L("Тест / двигать панели", "Test / move panels"),
         func = function() cdm.SetTest(not cdm.IsTesting()) end,
-        tooltip = L("Показывает заклинания текущей ветки с ненастоящими таймерами (готово > активно > перезарядка). "
-            .. "Пока тест идёт, группы перетаскиваются мышью, место запоминается для этой ветки. Выход: эта кнопка, "
-            .. "кнопка режима на экране, /fcdm test или начало боя.",
-            "Shows the spells of the current tree with fake timers (ready > active > cooldown). While the test "
-            .. "runs the groups are dragged with the mouse and the spot is remembered for this tree. Leave with "
-            .. "this button, the mode button on screen, /fcdm test or by entering combat.") })
+        tooltip = L("Показывает заклинания текущей ветки с учебными таймерами и разрешает перетаскивать группы мышью. "
+            .. "Выход: эта кнопка, кнопка режима на экране или вход в бой.",
+            "Shows your spec spells with fake timers and lets you drag groups with the mouse. Leave with this "
+            .. "button, the mode button on screen or by entering combat.") })
     grid:Add({ "button", L("Режим редактирования", "Edit Mode"), func = function()
         if ui.EditMode and ui.EditMode.Open then
             if ForeverUIOptions then ForeverUIOptions:Hide() end
             ui.EditMode.Open()
         end
     end })
-    grid:Add({ "button", L("Сбросить раскладку этой ветки", "Reset the layout of this tree"),
+    grid:Add({ "button", L("Сбросить раскладку ветки", "Reset spec layout"),
         func = function()
-            su.Confirm(L("Вернуть заводскую раскладку текущей ветки талантов? Её элементы (и добавленные вами) "
-                .. "заменятся стандартными, позиции групп сбросятся. Другие ветки и свои группы не изменятся.",
-                "Restore the factory layout of the current talent tree? Its entries (yours too) are replaced by the "
-                .. "defaults and the group positions are reset. Other trees and your own groups stay."), function()
-                local addedGroups, addedItems = cdm.ResetSpec()
-                shared.notes.reset = (L("Ветка сброшена: групп %d, элементов %d.", "Tree reset: %d groups, %d entries."))
-                    :format(addedGroups or 0, addedItems or 0)
-                refreshAll()
-            end)
-        end,
-        tooltip = L("Заводская раскладка только для текущей ветки талантов.",
-            "Factory layout for the current talent tree only.") })
-    -- The state line goes last and keeps room for three lines, so a long one never runs into a control.
-    local status = grid:Text(" \n \n ")
+            su.Confirm(L("Вернуть заводскую раскладку текущей ветки талантов? Её элементы и позиции групп сбросятся.",
+                "Restore the factory layout of the current talent tree? Its entries and group positions will reset."),
+                function()
+                    local addedGroups, addedItems = cdm.ResetSpec()
+                    shared.notes.reset = (L("Ветка сброшена: групп %d, элементов %d.", "Tree reset: %d groups, %d entries."))
+                        :format(addedGroups or 0, addedItems or 0)
+                    refreshAll()
+                end)
+        end })
+    local status = grid:Text(" \n ")
     addBlock(parent, page, function()
         local class, tree = cdm.CurrentSpec()
         local mode = cdm.ActiveMode()
         local modeText = cdm.modeNames[mode] or mode
         local db = cdmData()
         if db and db.mode == "auto" then modeText = cdm.modeNames.auto .. " > " .. modeText end
-        local text = (L("Сейчас: %s (%s), роль: %s, режим: %s.", "Now: %s (%s), role: %s, mode: %s.")):format(
-            className(class or ""), treeName(class, tree), cdm.roleNames[cdm.Role() or ""] or "?", modeText)
+        local text = (L("Сейчас: %s (%s), режим: %s.", "Now: %s (%s), mode: %s.")):format(
+            className(class or ""), treeName(class, tree), modeText)
         if shared.notes.reset then text = text .. " " .. shared.notes.reset end
         status.label:SetText("|cffd9b873" .. text .. "|r")
-        testRow.button:SetText(cdm.IsTesting() and L("Закончить тест", "Finish the test")
-            or L("Тест / разблокировать панели", "Test / unlock panels"))
+        testRow.button:SetText(cdm.IsTesting() and L("Закончить тест", "Finish test")
+            or L("Тест / двигать панели", "Test / move panels"))
         grid:Refresh()
     end)
     parent.refreshBlock()
     return grid:Height()
 end
 
--- Mode per kind of zone while the mode is "Auto" (nested table autoModes, so not schema keys).
-local function buildZoneModes(parent, width, _, page)
-    local cdm, su = CDM(), SU()
-    if not (cdm and su and ui.Suite) then return su and su.Unavailable(parent, width) or 20 end
-    local grid = su.Grid(parent, 0, 0, width, width >= 470 and 2 or 1)
-    for _, zone in ipairs({ { "none", L("Авто: открытый мир", "Auto: open world") },
-        { "party", L("Авто: подземелье", "Auto: dungeon") }, { "raid", L("Авто: рейд", "Auto: raid") },
-        { "pvp", L("Авто: поле боя", "Auto: battleground") }, { "arena", L("Авто: арена", "Auto: arena") } }) do
-        grid:Add({ "select", zone[2], values = cdm.modes,
-            tooltip = L("Какой режим включать в этой зоне, когда выбран режим «Авто».",
-                "Which mode to use in this kind of zone while the mode is “Auto”.") },
-            su.Access(cdmData, { "autoModes", zone[1] }, cdm.autoModeDefaults[zone[1]], settingsChanged))
-    end
-    addBlock(parent, page, function() grid:Refresh() end)
-    grid:Refresh()
-    return grid:Height()
+---------------------------------------------------------------------------------------------------
+-- 2. Look and size
+---------------------------------------------------------------------------------------------------
+local function fillLook(grid)
+    grid:Add({ "toggle", L("Группа включена", "Group enabled") }, g("enabled"), false, hasGroup)
+    grid:Add({ "select", L("Порядок иконок", "Icon order"), values = {
+        { "manual", L("Как в списке", "As listed") },
+        { "role", L("По роли: важное вперёд", "By role: key ones first") } }, tooltip = hints.sort }, {
+        get = function()
+            local group = selectedGroup()
+            if not group then return "manual" end
+            return group.sort == "role" and "role" or "manual"
+        end,
+        set = function(value)
+            local group = selectedGroup()
+            if not group then return end
+            group.sort = value
+            changed()
+        end,
+    }, false, isIcons)
+    grid:Add({ "toggle", L("Уводить КД в конец ряда", "Move cooldowns to tail") }, g("stackCooldowns"), false, isIcons)
+    grid:Add({ "toggle", L("Клавиша на иконке", "Keybind on icon") }, g("showKeybind"), false, isIcons)
+    grid:Add({ "range", L("Размер иконки", "Icon size"), min = 12, max = 96, step = 1 }, g("size"), false, isIcons)
+    grid:Add({ "range", L("Ширина полосы", "Bar width"), min = 60, max = 500, step = 1 }, g("barWidth"), false, isBars)
+    grid:Add({ "range", L("Высота полосы", "Bar height"), min = 8, max = 60, step = 1 }, g("barHeight"), false, isBars)
+    grid:Add({ "range", L("Элементов в ряду", "Per row"), min = 1, max = 40, step = 1 }, g("perRow"), false, hasGroup)
+    grid:Add({ "range", L("Отступ", "Spacing"), min = 0, max = 40, step = 1 }, g("spacing"), false, hasGroup)
+    grid:Add({ "range", L("Размер цифр таймера", "Timer font size"), min = 7, max = 30, step = 1 }, g("timerSize"), false, hasGroup)
+    grid:Add({ "toggle", L("Спираль перезарядки", "Cooldown spiral") }, g("showSwipe"), false, isIcons)
+    grid:Add({ "toggle", L("Цифры таймера", "Timer numbers") }, g("showTimer"), false, isIcons)
+    grid:Add({ "range", L("Прозрачность в бою", "Opacity in combat"), min = 0.1, max = 1, step = 0.05 }, g("alpha"), false, hasGroup)
+    grid:Add({ "range", L("Прозрачность вне боя", "Opacity out of combat"), min = 0, max = 1, step = 0.05 },
+        g("oocAlpha"), false, hasGroup)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Tracker groups: buttons two per row above the list, so the block fits a narrow page (as the raid indicators)
+-- 3. Combat cues
+---------------------------------------------------------------------------------------------------
+local function fillCombat(grid)
+    grid:Text(L("Готово — яркая иконка. На КД — приглушена и просыпается за 3 с. Прок — золото, сейв — голубой, "
+        .. "прерывание — фиолетовый, добивание — алый, истекает — красный.",
+        "Ready — bright icon. On CD — dimmed and wakes up over 3 s. Proc — gold, defensive — blue, interrupt — "
+        .. "violet, lethal — crimson, expiring — red."))
+    grid:Add({ "range", L("Яркость на перезарядке", "Cooldown brightness"), min = 0.2, max = 1, step = 0.05 },
+        g("cooldownDim"), false, isIcons)
+    grid:Add({ "toggle", L("Импульс и вспышка при событии", "Pop and flash on ready/trigger") },
+        g("popReady"), false, isIcons)
+    grid:Add({ "toggle", L("Плавный переезд иконок", "Smooth icon sliding") }, g("animateMove"), false, isIcons)
+    grid:Add({ "toggle", L("Анимация нажатия скилла", "Skill press animation") }, g("pressAnim"), false, isIcons)
+    grid:Add({ "toggle", L("Полупрозрачная спираль ГКД", "Translucent GCD spiral") }, g("showGCD"), false, isIcons)
+    grid:Add({ "toggle", L("Подсветка добивания цели", "Highlight lethal finisher") }, g("executeAlert"), false, hasGroup)
+    grid:Add({ "toggle", L("Подсветка прерывания по касту цели", "Highlight interrupt on target cast") },
+        g("interruptAlert"), false, hasGroup)
+    grid:Add({ "toggle", L("Подсветка сейвов при низком HP", "Highlight defensives on low HP") },
+        g("defensiveAlert"), false, hasGroup)
+    grid:Add({ "range", L("Порог HP для сейвов", "Defensive HP threshold"), min = 10, max = 80, step = 5,
+        suffix = "%" }, g("defensiveHp"), false, function()
+            local group = selectedGroup()
+            return group and group.defensiveAlert ~= false
+        end)
+    grid:Add({ "toggle", L("Цвет таймера по времени", "Timer colour by time left") }, g("timerColors"), false, isIcons)
+    grid:Add({ "toggle", L("Оттенок «вне радиуса / нет ресурса»", "Out-of-range / no-resource tint") },
+        g("rangeTint"), false, isIcons)
+end
+
+---------------------------------------------------------------------------------------------------
+-- 4. Group list
 ---------------------------------------------------------------------------------------------------
 local function buildGroups(parent, width, _, page)
     local cdm, su = CDM(), SU()
@@ -405,8 +389,8 @@ local function buildGroups(parent, width, _, page)
         count = count + 1
         return b
     end
-    button(L("+ Сетка иконок", "+ Icon grid"), function() selectGroup(cdm.CreateGroup(nil, "icons"), nil) end)
-    button(L("+ Список полос", "+ Bar list"), function() selectGroup(cdm.CreateGroup(nil, "bars"), nil) end)
+    button(L("+ Иконки", "+ Icons"), function() selectGroup(cdm.CreateGroup(nil, "icons"), nil) end)
+    button(L("+ Полосы", "+ Bars"), function() selectGroup(cdm.CreateGroup(nil, "bars"), nil) end)
     local rename = button(L("Переименовать", "Rename"), function()
         local group = selectedGroup()
         if not group then return end
@@ -415,29 +399,7 @@ local function buildGroups(parent, width, _, page)
             changed()
         end)
     end)
-    local duplicate = button(L("Дублировать", "Duplicate"), function()
-        local group = selectedGroup()
-        if group then selectGroup(cdm.DuplicateGroup(group.id), nil) end
-    end)
-    local up = button(L("Выше", "Move up"), function()
-        local group = selectedGroup()
-        if group then cdm.MoveGroup(group.id, -1) end
-        changed()
-    end)
-    local down = button(L("Ниже", "Move down"), function()
-        local group = selectedGroup()
-        if group then cdm.MoveGroup(group.id, 1) end
-        changed()
-    end)
-    button(L("Вернуть удалённое", "Restore deleted"), function()
-        local addedGroups, addedItems = cdm.RestoreDefaults("missing")
-        shared.item = nil
-        shared.notes.restore = (addedGroups + addedItems > 0)
-            and (L("Восстановлено: групп %d, элементов %d.", "Restored: %d groups, %d entries.")):format(addedGroups, addedItems)
-            or L("Всё стандартное на месте.", "All defaults are in place.")
-        refreshAll()
-    end)
-    local delete = button(L("Удалить группу", "Delete group"), function()
+    local delete = button(L("Удалить", "Delete"), function()
         local group = selectedGroup()
         if not group then return end
         su.Confirm((L("Удалить группу «%s»?", "Delete the group “%s”?")):format(group.name or "?"), function()
@@ -446,37 +408,59 @@ local function buildGroups(parent, width, _, page)
         end)
     end)
     delete.text:SetTextColor(W.rgba(S.danger))
-    local reset = button(L("Сбросить к стандартным", "Reset to defaults"), function()
-        su.Confirm(L("Заменить все группы трекеров стандартным набором вашего класса? Свои группы и изменения "
-            .. "пропадут.", "Replace all tracker groups with the default set of your class? Your own groups and changes "
-            .. "will be lost."), function()
+    local reset = button(L("Сбросить всё", "Reset all"), function()
+        su.Confirm(L("Заменить все группы стандартным набором вашего класса? Свои группы и изменения пропадут.",
+            "Replace all groups with your class defaults? Your own groups and changes will be lost."), function()
             cdm.RestoreDefaults("all")
-            shared.notes.restore = nil
             selectGroup(nil, nil)
         end)
     end)
     reset.text:SetTextColor(W.rgba(S.danger))
-    local y = -math.ceil(count / 2) * 30
-    local note = W.Text(parent, W.fonts.small)
-    note:SetPoint("TOPLEFT", 0, y - 2)
-    note:SetWidth(listWidth)
-    note:SetJustifyH("LEFT")
-    y = y - 20
+    local y = -math.ceil(count / 2) * 30 - 4
 
     local list = su.List(parent, listWidth, 8, 24, function(_, group) selectGroup(group.id, nil) end)
     list:SetPoint("TOPLEFT", 0, y)
+    for _, row in ipairs(list.rows) do
+        local cb = CreateFrame("Button", nil, row)
+        cb:SetWidth(18)
+        cb:SetHeight(18)
+        cb:SetPoint("LEFT", 4, 0)
+        cb.box = cb:CreateTexture(nil, "ARTWORK")
+        W.ApplyUV(cb.box, W.UV.checkBox)
+        cb.box:SetAllPoints(cb)
+        cb.box:SetVertexColor(0.92, 0.88, 0.82)
+        cb.mark = cb:CreateTexture(nil, "OVERLAY")
+        W.ApplyUV(cb.mark, W.UV.checkMark)
+        cb.mark:SetSize(16, 16)
+        cb.mark:SetPoint("CENTER", cb, "CENTER", 0, 0)
+        cb:SetScript("OnClick", function(self)
+            local group = self.group
+            if not group then return end
+            group.enabled = not group.enabled
+            PlaySound(group.enabled and "igMainMenuOptionCheckBoxOn" or "igMainMenuOptionCheckBoxOff")
+            changed()
+            if ui.RefreshEditLayout then ui.RefreshEditLayout() end
+        end)
+        row.toggle = cb
+        row.icon:ClearAllPoints()
+        row.icon:SetPoint("LEFT", cb, "RIGHT", 4, 0)
+    end
     y = y - (8 * 24 + 4) - 8
-    local hint = W.Description(parent, L("Стандартные элементы меняются вместе с классом и веткой талантов. Группа, "
-        .. "выбранная здесь, редактируется в пунктах ниже и показана на экране, пока окно открыто.", "Default entries "
-        .. "follow your class and talent tree. The group chosen here is edited in the items below and shown on "
-        .. "screen while the window is open."), listWidth)
+    local hint = W.Description(parent, L("Выберите группу в списке, чтобы настроить её вид, боевую индикацию или "
+        .. "заклинания.", "Pick a group in the list to edit its look, combat cues or spells."), listWidth)
     hint:SetPoint("TOPLEFT", 0, y)
     y = y - math.ceil(hint:GetHeight() or 0) - 4
 
     local function render(row, group)
+        if row.toggle then
+            row.toggle.group = group
+            W.SetVisible(row.toggle.mark, group.enabled)
+        end
         row.text:SetText(group.name or "?")
+        row.text:SetTextColor(W.rgba(group.enabled and S.text or S.muted))
         row.icon:SetTexture(group.kind == "bars" and "Interface\\Icons\\INV_Misc_PocketWatch_01"
             or "Interface\\Icons\\Spell_Nature_TimeStop")
+        row.icon:SetDesaturated(not group.enabled)
         row.sub:SetText((group.enabled and "" or L("выкл, ", "off, ")) .. #(group.items or {}))
     end
     addBlock(parent, page, function()
@@ -485,8 +469,7 @@ local function buildGroups(parent, width, _, page)
         for i, entry in ipairs(groups) do if group and entry.id == group.id then index = i end end
         list:SetItems(groups, render)
         list:Select(index)
-        note:SetText(shared.notes.restore and ("|cffd9b873" .. shared.notes.restore .. "|r") or "")
-        for _, b in ipairs({ rename, duplicate, up, down, delete }) do
+        for _, b in ipairs({ rename, delete }) do
             if group then b:Enable() else b:Disable() end
         end
     end)
@@ -495,145 +478,7 @@ local function buildGroups(parent, width, _, page)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Group settings
----------------------------------------------------------------------------------------------------
-local function fillLook(grid)
-    grid:Add({ "text", L("Название", "Name") }, g("name", ""), false, hasGroup)
-    grid:Add({ "toggle", L("Группа включена", "Group enabled") }, g("enabled"), false, hasGroup)
-    grid:Add({ "select", L("Тип отображения", "Display type"), values = {
-        { "icons", L("Сетка / ряд иконок", "Icon grid / row") }, { "bars", L("Список полос", "Bar list") } } },
-        g("kind"), false, hasGroup)
-    grid:Add({ "select", L("Компоновка", "Layout"), values = {
-        { "dynamic", L("Сжатие без пустых мест", "Dynamic, no gaps") }, { "fixed", L("Фиксированные слоты", "Fixed slots") } } },
-        g("layout"), false, hasGroup)
-    grid:Add({ "select", L("Порядок элементов", "Order of entries"), values = {
-        { "manual", L("Как в списке", "As listed") }, { "role", L("По роли: важное вперёд", "By role: key ones first") } } },
-        g("sort"), false, isIcons)
-    grid:Add({ "select", L("Перезарядки показывать", "Show cooldowns"), values = {
-        { "always", L("Всегда", "Always") }, { "ready", L("Только готовые", "Only when ready") },
-        { "cooldown", L("Только на перезарядке", "Only on cooldown") } } }, g("cdShow"), false, hasGroup)
-    grid:Add({ "range", L("Размер иконки", "Icon size"), min = 12, max = 96, step = 1 }, g("size"), false, isIcons)
-    grid:Add({ "range", L("Отступ", "Spacing"), min = 0, max = 40, step = 1 }, g("spacing"), false, hasGroup)
-    grid:Add({ "range", L("Элементов в ряду", "Per row"), min = 1, max = 40, step = 1 }, g("perRow"), false, hasGroup)
-    grid:Add({ "select", L("Направление роста", "Growth"), values = growValues }, g("grow"), false, hasGroup)
-    grid:Add({ "select", L("Перенос", "Wrap"), values = wrapValues }, g("wrap"), false, hasGroup)
-end
-
-local function fillDisplay(grid)
-    grid:Add({ "range", L("Прозрачность в бою", "Opacity in combat"), min = 0.1, max = 1, step = 0.05 }, g("alpha"), false, hasGroup)
-    grid:Add({ "range", L("Прозрачность вне боя", "Opacity out of combat"), min = 0, max = 1, step = 0.05 },
-        g("oocAlpha"), false, hasGroup)
-    grid:Add({ "range", L("Прозрачность неактивных", "Inactive opacity"), min = 0, max = 1, step = 0.05 },
-        g("inactiveAlpha"), false, hasGroup)
-    grid:Add({ "range", L("Шрифт: стаки и названия", "Font: stacks and names"), min = 7, max = 24, step = 1 },
-        g("fontSize"), false, hasGroup)
-    grid:Add({ "range", L("Шрифт таймера", "Timer font"), min = 7, max = 30, step = 1 }, g("timerSize"), false, hasGroup)
-    grid:Add({ "toggle", L("Цифры таймера", "Timer numbers") }, g("showTimer"), false, hasGroup)
-    grid:Add({ "toggle", L("Спираль перезарядки", "Cooldown spiral") }, g("showSwipe"), false, isIcons)
-    grid:Add({ "toggle", L("Счётчик стаков и зарядов", "Stack and charge count") }, g("showCount"), false, hasGroup)
-    grid:Add({ "toggle", L("Серые на перезарядке", "Desaturate on cooldown") }, g("desaturate"), false, hasGroup)
-    grid:Add({ "toggle", L("Показывать ГКД", "Show the GCD") }, g("showGCD"), false, hasGroup)
-end
-
-local function fillStates(grid)
-    grid:Text(L("Готово — яркая иконка. Активно — цветная рамка и отсчёт баффа. Перезарядка — серая иконка, спираль и "
-        .. "таймер (жёлтый с 10 с, красный с 3 с). Синий оттенок — нет ресурса, красный — цель далеко.",
-        "Ready — a bright icon. Active — a coloured border and the buff countdown. Cooldown — a grey icon, the sweep "
-        .. "and a timer (yellow from 10 s, red from 3 s). Blue tint — no resource, red tint — target out of range."))
-    grid:Add({ "toggle", L("Активный эффект на иконке", "Active effect on the icon") }, g("showActive"), false, isIcons)
-    grid:Add({ "color", L("Цвет «Активно»", "“Active” colour"), alpha = true }, g("activeColor"), false, isIcons)
-    grid:Add({ "toggle", L("Цвет таймера по времени", "Timer colour by time left") }, g("timerColors"), false, isIcons)
-    grid:Add({ "toggle", L("Оттенок «вне радиуса»", "Out-of-range tint") }, g("rangeTint"), false, isIcons)
-    grid:Add({ "select", L("Стиль рамки", "Border style"), values = {
-        { "forever", L("Рамка WoW Forever", "WoW Forever frame") }, { "pixel", L("Линия 1 пиксель", "One-pixel line") } } },
-        g("borderStyle"), false, isIcons)
-    grid:Add({ "toggle", L("Рамка цветом категории", "Border coloured by category") }, g("categoryBorder"), false, isIcons)
-    grid:Add({ "color", L("Цвет рамки иконок", "Icon border colour"), alpha = true }, g("borderColor"), false, hasGroup)
-end
-
-local function fillBars(grid)
-    grid:Text(L("Только для групп со списком полос (тип отображения).", "Only for groups shown as a bar list (display type)."))
-    grid:Add({ "range", L("Ширина полосы", "Bar width"), min = 60, max = 500, step = 1 }, g("barWidth"), false, isBars)
-    grid:Add({ "range", L("Высота полосы", "Bar height"), min = 8, max = 60, step = 1 }, g("barHeight"), false, isBars)
-    grid:Add({ "select", L("Формат полосы", "Bar format"), values = {
-        { "full", L("Иконка + название + таймер", "Icon + name + timer") },
-        { "icon", L("Иконка + таймер", "Icon + timer") },
-        { "bar", L("Только полоса с названием", "Bar with name only") } } }, g("barFormat"), false, isBars)
-    grid:Add({ "media", L("Текстура полосы", "Bar texture"), kind = "statusbar", ignoreGlobal = true },
-        g("barTexture"), false, isBars)
-    grid:Add({ "color", L("Цвет заполнения", "Fill colour"), alpha = true }, g("barColor"), false, isBars)
-    grid:Add({ "color", L("Фон полосы", "Bar background"), alpha = true }, g("barBackground"), false, isBars)
-end
-
-local function fillGroupSound(grid, cdm)
-    grid:Text(L("Звук, когда перезарядка заклинания или предмета этой группы закончилась. «Как для всех» — общий звук "
-        .. "(пункт «Звук для всех»), «Без звука (выключить)» глушит группу. Свой звук элемента важнее. Свои файлы — "
-        .. "через LibSharedMedia.",
-        "A sound when a spell or item of this group is ready again. “As for all” — the common sound (the “Sound for "
-        .. "all” item), “Off (mute)” silences the group. An entry's own sound wins. Own files — through LibSharedMedia."))
-    grid:Add({ "select", L("Звук группы", "Group sound"), values = soundsWithMute(L("Как для всех", "As for all")) },
-        g("soundReady"), false, hasGroup)
-    grid:Add({ "toggle", L("Звуки только в бою", "Sounds in combat only") }, g("soundCombatOnly"), false, hasGroup)
-    grid:Add({ "button", L("Прослушать звук группы", "Play the group sound"), func = function()
-        local group = selectedGroup()
-        if group then ui.Suite.PlayAlert(cdm.ReadySound(group, nil)) end
-    end }, nil, false, hasGroup)
-    grid:Header(L("В каких режимах видна группа", "Modes that show the group"))
-    for _, mode in ipairs(cdm.modes) do
-        local key = mode[1]
-        grid:Add({ "toggle", mode[2], tooltip = L("Показывать эту группу в этом режиме панелей.",
-            "Show this group in this panel mode.") }, {
-            get = function()
-                local group = selectedGroup()
-                return group and cdm.ModeShows(group, key) or false
-            end,
-            set = function(value)
-                local group = selectedGroup()
-                if not group then return end
-                if type(group.modes) ~= "table" then group.modes = {} end
-                group.modes[key] = value and true or false
-                changed()
-            end,
-        }, false, hasGroup)
-    end
-end
-
-local function fillLoad(grid)
-    grid:Add({ "select", L("Показывать", "Show"), values = {
-        { "always", L("Всегда", "Always") }, { "combat", L("Только в бою", "In combat") },
-        { "ooc", L("Только вне боя", "Out of combat") }, { "target", L("Есть цель", "With a target") },
-        { "hostile", L("Цель — противник", "Hostile target") } } }, gl({ "load", "when" }, "always"), false, hasGroup)
-    grid:Add({ "select", L("Группа игрока", "Player group"), values = {
-        { "any", L("Неважно", "Any") }, { "solo", L("Соло", "Solo") }, { "group", L("В группе или рейде", "Party or raid") },
-        { "party", L("Только группа", "Party only") }, { "raid", L("Только рейд", "Raid only") } } },
-        gl({ "load", "group" }, "any"), false, hasGroup)
-    grid:Add({ "select", L("Набор талантов", "Talent spec"), values = {
-        { 0, L("Любой", "Any") }, { 1, L("Основной", "Primary") }, { 2, L("Дополнительный", "Secondary") } } },
-        gl({ "load", "talentGroup" }, 0), false, hasGroup)
-    grid:Add({ "select", L("Класс", "Class"), values = classValues }, gl({ "load", "class" }, ""), false, hasGroup)
-    grid:Add({ "select", L("Ветка талантов", "Talent tree"), values = function()
-        local group = selectedGroup()
-        return treeValues(group and group.load and group.load.class or "")
-    end }, gl({ "load", "tree" }, 0), false, hasGroup)
-    grid:Add({ "select", L("Стойка / форма", "Stance / form"), values = function()
-        local values = { { 0, L("Любая", "Any") }, { 1, L("Без формы", "No form") } }
-        for i = 1, (GetNumShapeshiftForms and GetNumShapeshiftForms()) or 0 do
-            local _, name = GetShapeshiftFormInfo(i)
-            values[#values + 1] = { i + 1, name or ("#" .. i) }
-        end
-        return values
-    end }, gl({ "load", "form" }, 0), false, hasGroup)
-    grid:Header(L("Где показывать", "Where to show"))
-    grid:Add({ "toggle", L("В открытом мире", "Open world") }, gl({ "load", "zone", "none" }, true), false, hasGroup)
-    grid:Add({ "toggle", L("В подземельях", "Dungeons") }, gl({ "load", "zone", "party" }, true), false, hasGroup)
-    grid:Add({ "toggle", L("В рейдах", "Raids") }, gl({ "load", "zone", "raid" }, true), false, hasGroup)
-    grid:Add({ "toggle", L("На полях боя", "Battlegrounds") }, gl({ "load", "zone", "pvp" }, true), false, hasGroup)
-    grid:Add({ "toggle", L("На арене", "Arena") }, gl({ "load", "zone", "arena" }, true), false, hasGroup)
-end
-
----------------------------------------------------------------------------------------------------
--- Spells of the group: add form, live preview of what is being added, the entry list. Stacked from top to
--- bottom so it fits a narrow page.
+-- 5. Spells of the group + compact selected entry settings
 ---------------------------------------------------------------------------------------------------
 local function buildSpells(parent, width, _, page)
     local cdm, su = CDM(), SU()
@@ -654,7 +499,6 @@ local function buildSpells(parent, width, _, page)
             if child.GetText and child.SetAutoFocus then return child end
         end
     end
-    -- read the box directly: the text counts even without pressing Enter
     local function addText()
         local box = addBox()
         local text = box and box:GetText() or shared.add.spell
@@ -680,7 +524,6 @@ local function buildSpells(parent, width, _, page)
     book:SetPoint("TOPLEFT", halfWidth + gap, y)
     y = y - 30
 
-    -- Live preview of what is being added: icon, name, category and whether the spell is learned.
     local preview = CreateFrame("Frame", nil, parent)
     preview:SetWidth(listWidth)
     preview:SetHeight(22)
@@ -726,12 +569,12 @@ local function buildSpells(parent, width, _, page)
     if box and box.HookScript then box:HookScript("OnTextChanged", updatePreview) end
     y = y - 28
 
-    local itemList = su.List(parent, listWidth, 9, 24, function(index)
+    local itemList = su.List(parent, listWidth, 8, 24, function(index)
         shared.item = index
         refreshAll()
     end)
     itemList:SetPoint("TOPLEFT", 0, y)
-    y = y - (9 * 24 + 4) - 8
+    y = y - (8 * 24 + 4) - 8
 
     local thirdWidth = math.floor((listWidth - gap * 2) / 3)
     local function move(delta)
@@ -753,21 +596,56 @@ local function buildSpells(parent, width, _, page)
     end, 24)
     remove:SetPoint("TOPLEFT", (thirdWidth + gap) * 2, y)
     remove.text:SetTextColor(W.rgba(S.danger))
-    y = y - 30
-    local hint = W.Description(parent, L("Несколько вариантов через запятую: «1459, 23028» — сработает любой. "
-        .. "Неизученное скрывается само. Добавленное запоминается за текущей веткой талантов; серые в списке сейчас "
-        .. "не показываются. Настройки выбранного элемента — в следующих пунктах.",
-        "Several alternatives separated by commas: “1459, 23028” — any of them counts. Unlearned spells hide "
-        .. "themselves. What you add is kept for the current talent tree; grey ones in the list are not shown now. "
-        .. "The chosen entry is set up in the next items."), listWidth)
-    hint:SetPoint("TOPLEFT", 0, y)
-    y = y - math.ceil(hint:GetHeight() or 0) - 4
+    y = y - 34
+
+    local entryGrid = hinted(su.Grid(parent, 0, y, width, width >= 470 and 2 or 1))
+    entryGrid:Header(L("Выбранное заклинание", "Selected spell"))
+    entryGrid:Add({ "select", L("На ком отслеживать", "Track on"), values = {
+        { "player", L("Игрок", "Player") }, { "target", L("Цель", "Target") },
+        { "focus", L("Фокус", "Focus") } } }, it("unit"), false, itemKind("buff", "debuff"))
+    entryGrid:Add({ "select", L("Свечение", "Glow"), values = glowWhenValues, tooltip = hints.glowWhen }, {
+        get = function()
+            local entry = selectedItem()
+            if not entry then return "" end
+            if entry.glowWhen and entry.glowWhen ~= "" then return entry.glowWhen end
+            return entry.glowReady and "ready" or ""
+        end,
+        set = function(value)
+            local entry = selectedItem()
+            if not entry then return end
+            entry.glowWhen = value or ""
+            entry.glowReady = value == "ready"
+            itemChanged()
+        end,
+    }, false, hasItem)
+    local isCondAura = function()
+        local entry = selectedItem()
+        return entry and entry.glowWhen == "aura"
+    end
+    entryGrid:Add({ "text", L("Аура условия (ID или имя)", "Condition aura (ID or name)"), spellDrop = true },
+        it("condAura"), false, isCondAura)
+    entryGrid:Add({ "select", L("Где искать ауру", "Aura unit"), values = {
+        { "player", L("Бафф на игроке", "Player buff") },
+        { "target", L("Дебафф на цели", "Target debuff") } } }, it("condUnit"), false, isCondAura)
+    entryGrid:Add({ "range", L("Стаков ауры (>= X, 0 = любая)", "Aura stacks (>= X, 0 = any)"), min = 0, max = 20, step = 1 },
+        it("condStacks"), false, isCondAura)
+    entryGrid:Add({ "toggle", L("Подсвечивать на добивание", "Highlight when lethal") },
+        it("executeGlow"), false, itemKind("cooldown"))
+    entryGrid:Add({ "range", L("Предупреждать за, с", "Warn before fade, s"), min = 0, max = 15, step = 0.5 },
+        it("warn"), false, itemKind("debuff", "buff"))
+    entryGrid:Add({ "toggle", L("Показывать при отсутствии на цели", "Show when missing on target") },
+        it("showMissing"), false, itemKind("debuff"))
+    entryGrid:Add({ "select", L("Спираль перезарядки", "Cooldown spiral"), values = inheritToggleValues },
+        it("showSwipe"), false, function() return hasItem() and isIcons() end)
+    entryGrid:Add({ "select", L("Цифры таймера", "Timer numbers"), values = inheritToggleValues },
+        it("showTimer"), false, function() return hasItem() and isIcons() end)
+    entryGrid:Add({ "toggle", L("Только в бою", "Only in combat") }, it("onlyCombat"), false, hasItem)
+    y = y - entryGrid:Height()
 
     local function render(row, entry)
         local text, icon = describeItem(entry)
         row.icon:SetTexture(icon)
         row.text:SetText(text)
-        -- entries of another class or tree are dimmed: they are not shown now
         local active = cdm.EntryActive(entry)
         row.text:SetTextColor(W.rgba(active and S.text or S.muted))
         row.icon:SetDesaturated(not active)
@@ -781,6 +659,7 @@ local function buildSpells(parent, width, _, page)
         itemList:SetItems(items, render)
         itemList:Select(shared.item)
         form:Refresh()
+        entryGrid:Refresh()
         updatePreview()
         for _, b in ipairs({ addButton, book }) do
             if group then b:Enable() else b:Disable() end
@@ -795,75 +674,7 @@ local function buildSpells(parent, width, _, page)
 end
 
 ---------------------------------------------------------------------------------------------------
--- The chosen entry
----------------------------------------------------------------------------------------------------
-local function fillEntry(grid, cdm)
-    local categoryValues = { { "", L("Авто (из базы)", "Auto (built-in table)") }, { "none", L("Без категории", "None") } }
-    for _, entry in ipairs(cdm.categories) do categoryValues[#categoryValues + 1] = { entry[1], entry[2] } end
-    grid:Add({ "select", L("Тип отслеживания", "Tracking type"), values = cdm.kinds }, it("kind"), false, hasItem)
-    grid:Add({ "text", L("Заклинание / предмет", "Spell / item"), spellDrop = { items = true } },
-        tagged(SU().Access(selectedItem, "spell", "", function(key, value)
-            local entry = selectedItem()
-            if entry then entry.spell = tonumber(value) or value end
-            itemChanged(key)
-        end), "spell"), false, hasItem)
-    grid:Add({ "text", L("Своя подпись (полосы)", "Custom label (bars)") }, it("label", ""), false, hasItem)
-    grid:Add({ "select", L("Юнит", "Unit"), values = {
-        { "player", L("Игрок", "Player") }, { "target", L("Цель", "Target") }, { "focus", L("Фокус", "Focus") },
-        { "pet", L("Питомец", "Pet") } } }, it("unit"), false, itemKind("buff", "debuff"))
-    grid:Add({ "toggle", L("Только мои", "Mine only") }, it("mine"), false, itemKind("buff", "debuff"))
-    grid:Add({ "select", L("Чего не хватает", "What is missing"), values = cdm.missingTypes }, it("missingType"),
-        false, itemKind("missing"))
-    grid:Add({ "range", L("Длительность, с (ICD, призыв)", "Duration, s (ICD, summon)"), min = 1, max = 600, step = 1 },
-        it("duration"), false, itemKind("icd", "summon"))
-    grid:Add({ "range", L("Предупреждение до спадания, с", "Warn before it fades, s"), min = 0, max = 15, step = 0.5 },
-        it("warn"), false, itemKind("debuff"))
-    grid:Add({ "select", L("Категория", "Category"), values = categoryValues }, it("category", ""), false, itemKind("cooldown"))
-    grid:Add({ "toggle", L("Показывать активный эффект", "Show the active effect") }, it("showActive"), false, itemKind("cooldown"))
-    grid:Add({ "text", L("Бафф активного эффекта", "Buff of the active effect"), spellDrop = true }, it("activeAura", ""), false,
-        itemKind("cooldown"))
-    grid:Add({ "toggle", L("Скрывать неизученное", "Hide unlearned") }, it("hideUnknown"), false, itemKind("cooldown"))
-    grid:Header(L("Когда показывать", "When to show"))
-    grid:Add({ "text", L("Требует заклинание / талант", "Requires spell / talent"), spellDrop = true }, it("requires", ""), false, hasItem)
-    grid:Add({ "select", L("Только для класса", "Class only"), values = classValues }, it("class", ""), false, hasItem)
-    grid:Add({ "select", L("Только для ветки талантов", "Talent tree only"), values = function()
-        local entry = selectedItem()
-        return treeValues(entry and entry.class or "")
-    end }, it("spec", 0), false, hasItem)
-    grid:Add({ "toggle", L("Только в бою", "Only in combat") }, it("onlyCombat"), false, hasItem)
-    grid:Add({ "toggle", L("Только в группе / рейде", "Only in a party / raid") }, it("onlyGroup"), false, hasItem)
-    grid:Add({ "color", L("Свой цвет полосы", "Own bar colour"), alpha = true },
-        SU().Access(selectedItem, "color", nil, itemChanged), false, function() return hasItem() and isBars() end)
-end
-
-local function fillSignals(grid)
-    grid:Add({ "text", L("Подсветка при баффе-проке", "Glow while this proc buff is up"), spellDrop = true }, it("procAura", ""),
-        false, itemKind("cooldown"))
-    grid:Add({ "toggle", L("Подсветка, когда доступно", "Glow when usable") }, it("glowUsable"), false, itemKind("cooldown"))
-    grid:Add({ "toggle", L("Подсвечивать отсутствие", "Glow when missing") }, it("glowMissing"), false, itemKind("missing"))
-    grid:Header(L("Откат", "Ready"))
-    grid:Add({ "toggle", L("Подсветка при откате", "Glow when ready") }, it("glowReady"), false, itemKind("cooldown", "icd"))
-    grid:Add({ "select", L("Звук при откате", "Sound when ready"), values = soundsWithMute(L("Как у группы", "As the group")) },
-        it("soundReady"), false, itemKind("cooldown", "icd"))
-    grid:Add({ "button", L("Прослушать звук отката", "Play the ready sound"), func = function()
-        local entry = selectedItem()
-        if entry then ui.Suite.PlayAlert(CDM().ReadySound(selectedGroup(), entry)) end
-    end }, nil, false, itemKind("cooldown", "icd"))
-    grid:Header(L("Стаки и окончание", "Stacks and ending"))
-    grid:Add({ "range", L("Порог стаков", "Stack threshold"), min = 0, max = 50, step = 1 }, it("stacks"), false, hasItem)
-    grid:Add({ "toggle", L("Подсветка на пороге стаков", "Glow at the stack threshold") }, it("glowStacks"), false, hasItem)
-    grid:Add({ "select", L("Звук на пороге стаков", "Sound at the stack threshold"), values = soundItems },
-        it("soundStacks"), false, hasItem)
-    grid:Add({ "range", L("Скоро закончится, с", "Ending soon, s"), min = 0, max = 30, step = 0.5 }, it("expire"),
-        false, hasItem)
-    grid:Add({ "toggle", L("Подсветка перед окончанием", "Glow before it ends") }, it("glowExpire"), false, hasItem)
-    grid:Add({ "select", L("Звук перед окончанием", "Sound before it ends"), values = soundItems }, it("soundExpire"),
-        false, hasItem)
-end
-
----------------------------------------------------------------------------------------------------
--- Live preview on screen: the chosen group is drawn while the page is open (spec.preview hooks, as on the raid
--- page). A group opened from Edit Mode (right click) jumps to its settings once the page is up.
+-- Live preview on screen: the chosen group is drawn while the page is open.
 ---------------------------------------------------------------------------------------------------
 local jumper = CreateFrame("Frame")
 jumper:Hide()
@@ -889,12 +700,11 @@ ui.RegisterCallback("SuiteProfileChanged", function()
     selectGroup(nil, nil)
     ui.Fire("OptionsRefresh", "cooldowns")
 end, "CooldownManagerOptionsProfile")
--- Test and mode are also switched from the screen (mode button, slash command, combat).
 ui.RegisterCallback("CooldownManagerTest", refreshAll, "CooldownManagerOptionsTest")
 ui.RegisterCallback("CooldownManagerMode", refreshAll, "CooldownManagerOptionsMode")
 ui.RegisterCallback("SuiteReady", function() ui.NormalizeModule("cooldowns") end, "CooldownManagerOptionsReady")
 
-local G_MAIN, G_GROUPS, G_SPELLS = L("Основное", "General"), L("Группы", "Groups"), L("Заклинания", "Spells")
+local G_MAIN, G_GROUPS = L("Основное", "General"), L("Настройка групп", "Group setup")
 
 ui.RegisterOptions("cooldowns", {
     title = "Cooldown Manager",
@@ -910,105 +720,38 @@ ui.RegisterOptions("cooldowns", {
     apply = function() if CDM() then CDM().Rebuild() end end,
     preview = { build = buildPreview },
     sections = {
-        { id = "overview", overview = true, title = L("Общий вид", "Overview"), group = G_MAIN, options = {
+        { id = "overview", overview = true, title = L("Основное", "Overview"), group = G_MAIN,
+            apply = settingsChanged, options = {
             { "toggle", "cdmEnabled", L("Включить Cooldown Manager", "Enable Cooldown Manager"), default = true,
                 db = main, width = "full" },
-            { "custom", build = buildOverview, refresh = refreshBlock },
-        } },
-        { id = "adapt", title = L("Роль и адаптация", "Role and adaptation"), group = G_MAIN, apply = settingsChanged,
-            hint = L("Набор по ветке талантов и порядок по роли.", "The set by talent tree and the order by role."),
-            options = {
-            { "toggle", "autoAdapt", L("Авто-адаптация под ветку и таланты", "Auto-adapt to tree and talents"),
-                default = true, width = "full",
-                tooltip = L("Вкл.: видны только элементы текущей ветки, порядок в группах — по роли, добавленные вами "
-                    .. "заклинания и позиции групп запоминаются отдельно для каждой ветки. Выкл.: показываются элементы "
-                    .. "всех веток класса в порядке списка.",
-                    "On: only entries of the current tree are shown, groups are ordered by role, spells you add and group "
-                    .. "positions are kept per tree. Off: entries of every tree of the class are shown in list order.") },
-            { "select", "role", L("Роль", "Role"), default = "auto", width = "full",
-                values = function() return CDM() and CDM().roles or { { "auto", L("Авто", "Auto") } } end,
-                tooltip = L("От роли зависит порядок в группах с сортировкой «По роли»: танк — защита и прерывания, "
-                    .. "лекарь — сейвы на группу и рейд, боец — бурсты и прерывания. «Авто» берёт роль ветки (друид-медведь "
-                    .. "и рыцарь смерти во власти льда — танк).",
-                    "The role sets the order in groups sorted “By role”: tank — defensives and interrupts, healer — "
-                    .. "externals and raid cooldowns, damage — bursts and interrupts. “Auto” uses the role of the tree "
-                    .. "(a bear druid and a death knight in Frost Presence count as tanks).") },
-        } },
-        { id = "modes", title = L("Режимы панелей", "Panel modes"), group = G_MAIN, apply = settingsChanged,
-            description = L("Режим решает, какие группы видны: «Полный» — все; «Только бой» — без напоминаний и только в "
-                .. "бою; «Рейд» — без мобильности и утилити; «Подземелье» — как полный (настройте под себя); «PvP» — без "
-                .. "полос, напоминаний и рейдовых сейвов; «Минимум» — только главные перезарядки. Видимость каждой группы "
-                .. "в режиме меняется в пункте «Звук и режимы группы».",
-                "The mode decides which groups show: Full — all; Combat — no reminders, in combat only; Raid — no "
-                .. "mobility and utility; Dungeon — like Full (tune it yourself); PvP — no bars, reminders or raid "
-                .. "cooldowns; Minimal — the main cooldowns only. Each group's visibility per mode is set in the "
-                .. "“Group sound and modes” item."),
-            options = {
-            { "select", "mode", L("Режим", "Mode"), default = "auto", values = function()
+            { "select", "mode", L("Режим показа", "Display mode"), default = "auto", values = function()
                 local values = { { "auto", L("Авто (по типу зоны)", "Auto (by zone)") } }
                 for _, entry in ipairs(CDM() and CDM().modes or {}) do values[#values + 1] = entry end
                 return values
-            end, tooltip = L("«Авто» выбирает режим по типу зоны (ниже). Быстро: кнопка режима на экране или /fcdm mode.",
-                "“Auto” picks the mode by the kind of zone (below). Quick switch: the mode button on screen or /fcdm mode.") },
+            end, tooltip = L("«Авто» сам подбирает режим под мир, подземелье, рейд или PvP.",
+                "“Auto” picks the mode for world, dungeon, raid or PvP automatically.") },
             { "toggle", "modeButton", L("Кнопка режима на экране", "Mode button on screen"), default = true,
-                tooltip = L("Маленькая кнопка над панелями: ЛКМ — следующий режим, ПКМ — авто. Двигается в режиме "
-                    .. "редактирования.", "A small button above the panels: left click — next mode, right click — auto. "
-                    .. "Moved in Edit Mode.") },
-            { "custom", build = buildZoneModes, refresh = refreshBlock },
-        } },
-        { id = "sounds", title = L("Звук для всех", "Sound for all"), group = G_MAIN, apply = settingsChanged,
-            description = L("Один звук для всех скиллов: играет, когда перезарядка любого заклинания или предмета в любой "
-                .. "группе закончилась. Индивидуально — в пункте «Звук и режимы группы» и у каждого элемента; звук "
-                .. "элемента важнее звука группы, звук группы важнее общего.",
-                "One sound for every skill: plays when the cooldown of any spell or item in any group ends. "
-                .. "Individually — in the “Group sound and modes” item and on each entry; an entry's sound wins over its "
-                .. "group's, a group's over the common one."),
-            options = {
+                tooltip = L("Маленькая кнопка над панелями: ЛКМ — следующий режим, ПКМ — авто.",
+                    "A small button above the panels: left click — next mode, right click — auto.") },
             -- Sounds registered late by other addons must not be reset, so the stored value is never normalized.
-            { "select", "soundReady", L("Звук для всех скиллов", "Sound for every skill"), default = "",
+            { "select", "soundReady", L("Звук отката", "Cooldown ready sound"), default = "",
                 values = soundItems, noNormalize = true },
-            { "toggle", "soundCombatOnly", L("Звуки только в бою", "Sounds in combat only"), default = false },
-            { "button", L("Прослушать общий звук", "Play the common sound"), func = function()
+            { "toggle", "soundCombatOnly", L("Звук только в бою", "Sound in combat only"), default = false },
+            { "button", L("Прослушать звук", "Play sound"), func = function()
                 local db = cdmData()
                 if ui.Suite then ui.Suite.PlayAlert(db and db.soundReady) end
             end },
-            { "button", L("Один звук для всех: убрать свои", "One sound for all: clear own ones"),
-                func = function()
-                    local cdm, su = CDM(), SU()
-                    if not (cdm and su) then return end
-                    su.Confirm(L("Убрать свои звуки отката у всех групп и элементов (и выключенные тоже)? Дальше у всех "
-                        .. "скиллов будет общий звук.", "Clear the own ready sounds of every group and entry (muted ones "
-                        .. "too)? Every skill then uses the common sound."), function()
-                        local count = cdm.ClearOwnSounds()
-                        ui.Print((L("убрано своих звуков: %d.", "own sounds cleared: %d.")):format(count or 0))
-                        settingsChanged()
-                    end)
-                end,
-                tooltip = L("Сбрасывает «Звук группы» и «Звук при откате» элементов на «Как для всех» / «Как у группы».",
-                    "Sets every “Group sound” and entry “Sound when ready” back to “As for all” / “As the group”.") },
+            { "custom", build = buildOverview, refresh = refreshBlock },
         } },
-        { id = "groups", title = L("Группы трекеров", "Tracker groups"), group = G_GROUPS,
-            hint = L("Создать, переименовать, упорядочить или удалить группу.", "Create, rename, order or delete a group."),
-            options = { { "custom", build = buildGroups, refresh = refreshBlock } } },
-        { id = "look", title = L("Вид и раскладка", "Look and layout"), group = G_GROUPS,
+        { id = "look", title = L("Вид и размер", "Look and size"), group = G_GROUPS,
             options = { { "custom", build = groupSection(fillLook), refresh = refreshBlock } } },
-        { id = "display", title = L("Прозрачность и цифры", "Opacity and numbers"), group = G_GROUPS,
-            options = { { "custom", build = groupSection(fillDisplay), refresh = refreshBlock } } },
-        { id = "states", title = L("Состояния иконок", "Icon states"), group = G_GROUPS,
-            options = { { "custom", build = groupSection(fillStates), refresh = refreshBlock } } },
-        { id = "bars", title = L("Полосы прогресса", "Progress bars"), group = G_GROUPS,
-            options = { { "custom", build = groupSection(fillBars), refresh = refreshBlock } } },
-        { id = "groupSound", title = L("Звук и режимы группы", "Group sound and modes"), group = G_GROUPS,
-            options = { { "custom", build = groupSection(fillGroupSound), refresh = refreshBlock } } },
-        { id = "load", title = L("Условия загрузки", "Load conditions"), group = G_GROUPS,
-            hint = L("Когда и где группа показывается.", "When and where the group is shown."),
-            options = { { "custom", build = groupSection(fillLoad), refresh = refreshBlock } } },
-        { id = "spells", title = L("Заклинания группы", "Group spells"), group = G_SPELLS,
-            hint = L("Добавить, упорядочить и удалить заклинания и предметы.", "Add, order and remove spells and items."),
+        { id = "combat", title = L("Боевая индикация", "Combat cues"), group = G_GROUPS,
+            options = { { "custom", build = groupSection(fillCombat), refresh = refreshBlock } } },
+        { id = "groups", title = L("Список групп", "Groups"), group = G_GROUPS,
+            hint = L("Создать, переименовать, удалить или сбросить группу.", "Create, rename, delete or reset a group."),
+            options = { { "custom", build = buildGroups, refresh = refreshBlock } } },
+        { id = "spells", title = L("Заклинания", "Spells"), group = G_GROUPS,
+            hint = L("Добавить, упорядочить и удалить заклинания.", "Add, order and remove spells."),
             options = { { "custom", build = buildSpells, refresh = refreshBlock } } },
-        { id = "entry", title = L("Выбранный элемент", "Selected entry"), group = G_SPELLS,
-            options = { { "custom", build = groupSection(fillEntry, true), refresh = refreshBlock } } },
-        { id = "signals", title = L("Подсветка и звуки", "Highlight and sounds"), group = G_SPELLS,
-            options = { { "custom", build = groupSection(fillSignals, true), refresh = refreshBlock } } },
     },
 })

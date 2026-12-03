@@ -422,4 +422,218 @@ local report = table.concat(lines, "\n")
 assert(report:find("PlayerFrame %+0%.0 %+12%.0"), "shift over the combat: " .. report)
 assert(report:find("1x PlayerFrame | UIParent%.lua:100 `UIParent_ManageFramePositions'"), "caller counted once: " .. report)
 
-print("EditModeFrames OK: Retail look before measuring, pet and totem grids, buff and debuff grids, row limit, hiding auras, Show switch, popup sliders, hidden gryphons without outlines, setup API (place, load in place, stock spots back)")
+-- Frame-to-frame docking and red center alignment guides:
+-- Give UIParent and two test frames real geometry derived from their SetPoint anchors.
+function UIParent:GetLeft() return 0 end
+function UIParent:GetBottom() return 0 end
+function UIParent:GetRight() return self.w end
+function UIParent:GetTop() return self.h end
+function UIParent:GetCenter() return self.w / 2, self.h / 2 end
+local function makeGeomFrame(name, w, h)
+    local f = new("Frame", name, UIParent)
+    f.w, f.h = w, h
+    local function resolve(self)
+        local p = self.points[1]
+        if not p or not p[2] then return 0, 0, self.w, self.h end
+        local rel, rp, x, y = p[2], p[3], p[4] or 0, p[5] or 0
+        local rl, rb, rr, rt
+        if rel == UIParent then
+            rl, rb, rr, rt = 0, 0, UIParent.w, UIParent.h
+        else
+            rl = rel:GetLeft()
+            rb = rel:GetBottom()
+            rr = rel:GetRight()
+            rt = rel:GetTop()
+        end
+        local ax = rp:find("LEFT") and rl or rp:find("RIGHT") and rr or (rl + rr) / 2
+        local ay = rp:find("TOP") and rt or rp:find("BOTTOM") and rb or (rb + rt) / 2
+        ax, ay = ax + x, ay + y
+        local pt = p[1]
+        local left = pt:find("LEFT") and ax or pt:find("RIGHT") and ax - self.w or ax - self.w / 2
+        local top = pt:find("TOP") and ay or pt:find("BOTTOM") and ay + self.h or ay + self.h / 2
+        return left, top - self.h, self.w, self.h
+    end
+    function f:GetLeft() local l = resolve(self) return l end
+    function f:GetBottom() local _, b = resolve(self) return b end
+    function f:GetRight() local l, _, w = resolve(self) return l + w end
+    function f:GetTop() local _, b, _, h = resolve(self) return b + h end
+    function f:GetCenter() local l, b, w, h = resolve(self) return l + w / 2, b + h / 2 end
+    return f
+end
+local shiftDown = false
+IsShiftKeyDown = function() return shiftDown end
+local dockA = makeGeomFrame("DockTestA", 100, 40)
+local dockB = makeGeomFrame("DockTestB", 80, 40)
+dockA:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 200, 500)
+dockB:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 400, 500)
+local eA = ui.RegisterEditFrame(dockA, "Dock A")
+local eB = ui.RegisterEditFrame(dockB, "Dock B")
+ForeverStockUIEditMode:Show()
+runUpdates()
+local ovA, ovB = eA.overlay, eB.overlay
+local function addOverlayGeom(ov)
+    function ov:GetLeft()
+        local p = self.points[1]
+        if p and p[1] == "CENTER" and p[2] == UIParent and p[3] == "BOTTOMLEFT" then return p[4] - self.w / 2 end
+        return 0
+    end
+    function ov:GetBottom()
+        local p = self.points[1]
+        if p and p[1] == "CENTER" and p[2] == UIParent and p[3] == "BOTTOMLEFT" then return p[5] - self.h / 2 end
+        return 0
+    end
+    function ov:GetRight() return self:GetLeft() + self.w end
+    function ov:GetTop() return self:GetBottom() + self.h end
+    function ov:GetCenter() return self:GetLeft() + self.w / 2, self:GetBottom() + self.h / 2 end
+    function ov:GetSize() return self.w, self.h end
+end
+addOverlayGeom(ovA)
+addOverlayGeom(ovB)
+
+-- Helper to simulate dragging an overlay so its center moves to (cx, cy).
+local function dragOverlay(ov, cx, cy)
+    ov.scripts.OnDragStart(ov)
+    ov:ClearAllPoints()
+    ov:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx, cy)
+    if ov.scripts.OnUpdate then ov.scripts.OnUpdate(ov, 0.016) end
+    ov.scripts.OnDragStop(ov)
+    runUpdates()
+end
+
+-- 1) Edge-to-edge docking: drag DockTestB 2px right of DockTestA (A is [200..300] x [460..500], B width 80 -> center at 342, 480)
+dragOverlay(ovB, 342, 480)
+assert(EM.Docked("DockTestB"), "DockTestB docked to DockTestA")
+assert(math.abs(dockB:GetLeft() - dockA:GetRight()) < 0.01, "DockTestB sits flush on the right of DockTestA")
+assert(type(settings.editDocks) == "table" and settings.editDocks.DockTestB and settings.editDocks.DockTestB.target == "DockTestA", "dock saved")
+
+-- 2) Shift + drag moves the whole docked group together.
+shiftDown = true
+local oldALeft = dockA:GetLeft()
+dragOverlay(ovB, 440, 480)
+shiftDown = false
+assert(EM.Docked("DockTestB"), "Shift-drag keeps the group docked")
+assert(math.abs(dockA:GetLeft() - (oldALeft + 100)) < 0.01, "lead moved with the group")
+assert(math.abs(dockB:GetLeft() - dockA:GetRight()) < 0.01, "docked member stayed flush")
+
+-- 3) Plain drag pulls the frame out of the group.
+dragOverlay(ovB, 700, 300)
+assert(not EM.Docked("DockTestB"), "plain drag undocks the frame")
+assert(settings.editDocks == nil, "saved docks cleared when empty")
+
+-- 3b) Alignment-preserving docking: centered, arbitrary offset, and right-edge alignment between wide and narrow frames.
+local dockWide = makeGeomFrame("DockWide", 200, 40)
+local dockNarrow = makeGeomFrame("DockNarrow", 80, 40)
+dockWide:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 200, 600)   -- [200..400] x [560..600], center x = 300
+dockNarrow:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 600, 600)
+local eWide = ui.RegisterEditFrame(dockWide, "Dock Wide")
+local eNarrow = ui.RegisterEditFrame(dockNarrow, "Dock Narrow")
+runUpdates()
+local ovWide, ovNarrow = eWide.overlay, eNarrow.overlay
+addOverlayGeom(ovWide)
+addOverlayGeom(ovNarrow)
+
+-- Centered under DockWide (center x = 300, top y = 558 -> center y = 538)
+dragOverlay(ovNarrow, 300, 538)
+assert(EM.Docked("DockNarrow"), "narrow frame docked under wide frame")
+assert(settings.editDocks.DockNarrow.align == "CENTER", "centered alignment detected")
+assert(dockNarrow:GetPoint(1) == "TOP" and select(3, dockNarrow:GetPoint(1)) == "BOTTOM", "TOP->BOTTOM anchor used")
+assert(math.abs((dockNarrow:GetLeft() + dockNarrow:GetRight()) / 2 - 300) < 0.01, "narrow frame stays centered")
+assert(math.abs(dockNarrow:GetTop() - dockWide:GetBottom()) < 0.01, "narrow frame sits flush below wide frame")
+
+-- Shift + drag on centered child moves the whole cluster while keeping centered alignment.
+shiftDown = true
+local oldWideLeft = dockWide:GetLeft()
+dragOverlay(ovNarrow, 380, 538)
+shiftDown = false
+assert(EM.Docked("DockNarrow"), "Shift-drag keeps centered dock")
+assert(math.abs(dockWide:GetLeft() - (oldWideLeft + 80)) < 0.01, "wide parent moved with Shift-drag")
+assert(math.abs((dockNarrow:GetLeft() + dockNarrow:GetRight()) / 2 - (dockWide:GetLeft() + dockWide:GetRight()) / 2) < 0.01,
+    "centered alignment preserved during Shift-drag")
+
+-- Plain drag undocks, then arbitrary offset (+35px from DockWide left):
+dragOverlay(ovNarrow, 700, 150)
+assert(not EM.Docked("DockNarrow"), "plain drag undocks narrow frame")
+local wLeft, wBot = dockWide:GetLeft(), dockWide:GetBottom()
+dragOverlay(ovNarrow, wLeft + 35 + 40, wBot - 22)
+assert(EM.Docked("DockNarrow") and settings.editDocks.DockNarrow.align == "OFFSET", "arbitrary offset preserved")
+assert(math.abs(dockNarrow:GetLeft() - (wLeft + 35)) < 0.01, "narrow frame stays at +35px offset")
+
+-- Plain drag undocks, then right-edge alignment (END):
+dragOverlay(ovNarrow, 700, 150)
+dragOverlay(ovNarrow, dockWide:GetRight() - 40, dockWide:GetBottom() - 22)
+assert(EM.Docked("DockNarrow") and settings.editDocks.DockNarrow.align == "END", "right-edge alignment detected")
+assert(math.abs(dockNarrow:GetRight() - dockWide:GetRight()) < 0.01, "narrow frame flush with right edge")
+dragOverlay(ovNarrow, 700, 150)
+assert(not EM.Docked("DockNarrow") and settings.editDocks == nil, "undocked cleanly")
+
+-- 4) Red center alignment guides: locate the guides frame (overlay child of editor with 2 textures).
+local guidesFrame, guideV, guideH
+for _, child in ipairs(ForeverStockUIEditMode.children) do
+    if #child.children == 2 and child.children[1].kind == "Texture" then
+        guidesFrame = child
+        guideV, guideH = child.children[1], child.children[2]
+        break
+    end
+end
+assert(guidesFrame and guideV and guideH, "center guide lines created")
+assert(not guideV:IsShown() and not guideH:IsShown(), "guides hidden at rest")
+
+-- Drag DockTestA to screen center (512, 384) without releasing yet: both red lines light up,
+-- anchored identically to the grid center lines; center snap wins over grid-edge snap.
+settings.editSnap = true
+settings.editGridSpacing = 24
+ovA.scripts.OnDragStart(ovA)
+ovA:ClearAllPoints()
+ovA:SetPoint("CENTER", UIParent, "BOTTOMLEFT", 513, 383)
+ovA.scripts.OnUpdate(ovA, 0.016)
+assert(guidesFrame:IsShown() and guideV:IsShown() and guideH:IsShown(), "red center lines light up on screen center")
+local gp1, grel1, grp1, gx1, gy1 = guideV:GetPoint(1)
+assert(gp1 == "TOP" and grel1 == guidesFrame and grp1 == "TOP" and gx1 == 0 and gy1 == 0,
+    "vertical screen center guide aligns with grid center")
+local hp1, hrel1, hrp1, hx1, hy1 = guideH:GetPoint(1)
+assert(hp1 == "LEFT" and hrel1 == guidesFrame and hrp1 == "LEFT" and hx1 == 0 and hy1 == 0,
+    "horizontal screen center guide aligns with grid center")
+ovA.scripts.OnDragStop(ovA)
+runUpdates()
+local acx, acy = dockA:GetCenter()
+assert(math.abs(acx - 512) < 0.01 and math.abs(acy - 384) < 0.01,
+    "center snap places 100px frame on exact screen center despite 24px grid")
+settings.editSnap = false
+assert(not guideV:IsShown() and not guideH:IsShown(), "guides hide after drag stop")
+runUpdates()
+
+-- Drag DockTestB to align its vertical center (y) with DockTestA's center (away from screen center): horizontal red line lights up.
+local _, ay = ovA:GetCenter()
+ovB.scripts.OnDragStart(ovB)
+ovB:ClearAllPoints()
+ovB:SetPoint("CENTER", UIParent, "BOTTOMLEFT", 200, ay + 1)
+ovB.scripts.OnUpdate(ovB, 0.016)
+assert(guidesFrame:IsShown() and guideH:IsShown(), "red line lights up when frame centers align")
+ovB.scripts.OnDragStop(ovB)
+assert(not guidesFrame:IsShown(), "guides hide on drop")
+ForeverStockUIEditMode:Hide()
+
+-- Late-registered frames (e.g. CooldownManager) keep their saved docks across reload and link on registration.
+settings.editDocks = {
+    LateChild = { target = "LateParent", side = "BOTTOM", align = "CENTER" },
+}
+-- Docking/undocking another pair must not wipe unregistered LateChild from settings.editDocks.
+ForeverStockUIEditMode:Show()
+runUpdates()
+dragOverlay(ovB, dockA:GetRight() + 42, dockA:GetBottom() + 20)
+dragOverlay(ovB, 700, 150)
+assert(settings.editDocks and settings.editDocks.LateChild and settings.editDocks.LateChild.target == "LateParent",
+    "unregistered late dock preserved when saving other docks")
+local lateParent = makeGeomFrame("LateParent", 180, 40)
+local lateChild = makeGeomFrame("LateChild", 80, 40)
+lateParent:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 300, 600)
+ui.RegisterEditFrame(lateParent, "Late Parent")
+ui.RegisterEditFrame(lateChild, "Late Child")
+runUpdates()
+assert(EM.Docked("LateChild"), "late-registered child links to its saved parent")
+local lp, lrel, lrp, ldx, ldy = lateChild:GetPoint(1)
+assert(lp == "TOP" and lrel == lateParent and lrp == "BOTTOM" and ldx == 0 and ldy == 0,
+    "late-registered child anchors cleanly without offset drift")
+ForeverStockUIEditMode:Hide()
+
+print("EditModeFrames OK: Retail look before measuring, pet and totem grids, buff and debuff grids, row limit, hiding auras, Show switch, popup sliders, hidden gryphons without outlines, setup API (place, load in place, stock spots back), docking, red center guides")

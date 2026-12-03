@@ -221,6 +221,7 @@ function UnitIsPlayer(unit) return units[unit].player end
 function UnitPlayerControlled(unit) return units[unit].controlled end
 function UnitIsFriend(_, unit) return units[unit].friendly end
 function UnitExists(unit) return units[unit] ~= nil end
+function UnitIsVisible(unit) return units[unit] ~= nil and units[unit].visible ~= false end
 function UnitClass(unit) local class = units[unit] and units[unit].class return class, class end
 function GetNumRaidMembers() return 0 end
 function UnitIsUnit(a, b) return a == b end
@@ -331,8 +332,9 @@ assert(not WoWForeverNameplatesOptionsScroll)
 SlashCmdList.WOWFOREVERNAMEPLATES("")
 assert(openedCategory == mainOptions and WoWForeverNameplatesOptionsScroll.parent == mainOptions)
 assert(not WoWForeverNameplatesOptions)
--- Forever stacking is on by default, so the native spreading stays off and plates move only once.
-assert(cvars.nameplateAllowOverlap == "1" and cvars.nameplateDistance == "41" and options.verticalSpacing.disabled)
+-- Forever stacking is off by default, so native stacking runs when stacking = true.
+assert(not ForeverUI_NameplatesDB.stackForever and cvars.nameplateAllowOverlap == "0"
+    and cvars.nameplateDistance == "41" and options.verticalSpacing.disabled)
 local cfg = ForeverUI_NameplatesDB
 assert(cfg.plateOffsetX == 0 and cfg.plateOffsetY == 0 and cfg.modelLowerSet and cfg.modelLower == nil
     and cfg.modelGapCache == nil, "no lift by default; the removed learning left no data")
@@ -546,11 +548,12 @@ local function allAuras()
     end
     return table.concat(list, ","), i - 1
 end
-assert(cfg.auraCount == 8 and options.auraCount, "eight auras by default")
+assert(cfg.auraCount == 16 and options.auraCount, "sixteen auras by default")
+options.auraCount.select(8)
 local debuffs = units.target.debuffs
 for _, name in ipairs({ "fire", "frost", "shadow", "nature", "arcane", "holy" }) do debuffs[#debuffs + 1] = { name, 1, 140, "player" } end
 local shown, slots = allAuras()
-assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,holy" and slots == 8, "eight auras, the buff pushed out")
+assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,holy" and slots == 16, "eight auras shown, the buff pushed out")
 -- Too many for one row: the first row climbs up, the later icons take the bottom row above the name.
 assert(auraRow.width == 4 * 29 - 5 and auraRow.height == 2 * 29 - 5, "two rows of four")
 assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 29)
@@ -562,9 +565,12 @@ options.auraCount.select(2)
 shown, slots = allAuras()
 assert(shown == "poison,curse" and auraRow.width == 2 * 29 - 5 and auraRow.height == 24, "fewer slots shrink the row")
 assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
+options.auraCount.select(16)
+shown, slots = allAuras()
+assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,holy,ward" and slots == 16)
 options.auraCount.select(12)
 shown, slots = allAuras()
-assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,holy,ward" and slots == 12)
+assert(shown == "poison,curse,fire,frost,shadow,nature,arcane,holy,ward" and slots == 16)
 assert(auraRow.width == 4 * 29 - 5 and auraRow.height == 3 * 29 - 5, "three rows")
 assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 58)
 assertAnchor(view[9], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
@@ -591,10 +597,10 @@ assert(auraRow.height == 24, "one row again")
 assertAnchor(view[1], 1, "BOTTOMLEFT", auraRow, "BOTTOMLEFT", 0, 0)
 cfg.auraCount = 99
 ui.wfn.NormalizeStyle()
-assert(cfg.auraCount == 12)
+assert(cfg.auraCount == 16)
 cfg.auraCount = "x"
 ui.wfn.NormalizeStyle()
-assert(cfg.auraCount == 8)
+assert(cfg.auraCount == 16)
 for i = #debuffs, 3, -1 do debuffs[i] = nil end
 ui.wfn.Changed()
 assert(allAuras() == "poison,curse,ward")
@@ -896,15 +902,15 @@ a.children[2]:Show()
 tick()
 assert(not view.cast:IsShown() and a.children[2]:GetAlpha() == 1)
 
+-- The /wfn debug commands are gone (2026-12-03): only preview and the options are left.
 SlashCmdList.WOWFOREVERNAMEPLATES("perf")
-assert(ui.wfn.profile)
-now = now + 1.1
-tick()
-SlashCmdList.WOWFOREVERNAMEPLATES("perf dump")
-SlashCmdList.WOWFOREVERNAMEPLATES("perf")
-assert(not ui.wfn.profile)
+assert(ui.wfn.profile == nil and ui.wfn.RecordPerf == nil and ui.wfn.edge == nil and ui.wfn.DebugElite == nil
+    and ui.wfn.DebugClasses == nil and ui.wfn.PrintGroupRoster == nil and ui.wfn.tabs.Report == nil
+    and ui.wfn.topEdge.Report == nil, "no /wfn debug left")
 
 -- Two plates at the same spot form a column: the first stays, the second rises by one plate footprint.
+cfg.stackForever = true
+options.stacking.apply()
 for _ = 1, 40 do tick() end
 assert(cfg.stackForever and (view.stackOffset or 0) == 0, "lowest plate stays " .. tostring(view.stackOffset))
 local lift = second.stackOffset
@@ -928,7 +934,7 @@ for _ = 1, 40 do tick() end
 assert((second.stackOffset or 0) == 0 and (view.stackOffset or 0) > 0, "nearest plate stays, the one behind rises")
 assert(view.stackBehind and not second.stackBehind, "only the lifted plate is marked as behind")
 assert(cfg.stackNearestFirst == true and cfg.stackBehindAlpha == 0.7, "stack defaults")
--- Hovering the plate behind (client highlight only, no mouseover unit) raises it and drops the behind fade.
+-- Hovering the plate behind (client highlight and the mouseover unit) raises it and drops the behind fade.
 assert(view.strata == "LOW" and view.priority == "target", "the target is drawn over the other plates")
 local savedTarget = units.target
 units.target = nil
@@ -937,9 +943,13 @@ assert(view.strata == "BACKGROUND" and view.stackBehind)
 local fadedAlpha, plainScale = view.drawAlpha, view.drawScale
 assert(fadedAlpha < 0.9 and not view.chrome.halo:IsShown(), "faded behind, no halo before the hover")
 assert(cfg.hoverGlow and cfg.hoverGlowStrength == 0.45 and cfg.hoverAlpha == 1 and cfg.hoverScale == 1.08, "hover defaults")
+-- The client sets the mouseover unit for the plate under the cursor; the plate is the old target "A".
+-- A global, not a local: the main chunk of the test is at the 200-local limit of Lua 5.1.
+hoverCase = { mouse = { guid = "A", name = longName, level = 23, buffs = {} } }
+units.mouseover = hoverCase.mouse
 a.regions[6]:Show()
 for _ = 1, 40 do tick() end
-assert(view.strata == "LOW" and second.strata == "BACKGROUND", "highlight alone raises the plate")
+assert(view.strata == "LOW" and second.strata == "BACKGROUND", "the highlighted plate is raised")
 -- Hovered: full opacity whatever the fades, a soft white halo, and enlarged in a plate list too (2026-12-02): its
 -- slot is measured at that size, so the neighbours make room.
 assert(math.abs(view.drawAlpha - cfg.hoverAlpha) < 0.001, "hovered plate drawn at the hover opacity")
@@ -958,9 +968,36 @@ assert(math.abs(view.drawAlpha - 0.5) < 0.001 and math.abs(view.drawScale - plai
 cfg.hoverAlpha, cfg.hoverScale, cfg.hoverGlow = 1, 1.08, true
 ui.wfn.Changed()
 a.regions[6]:Hide()
+units.mouseover = nil
 for _ = 1, 40 do tick() end
 assert(view.strata == "BACKGROUND" and math.abs(view.drawAlpha - fadedAlpha) < 0.001, "back down after the cursor leaves")
 assert(math.abs(view.drawScale - plainScale) < 0.001 and not halo:IsShown(), "size and halo back after the cursor leaves")
+
+-- Stuck hover (2026-12-02, the user's report: after a /reload or a new zone a name stays lit as if hovered). The client
+-- leaves its highlight on a plate that was under the cursor when it was hidden (loading screen, unit out of range)
+-- and shows it again on the reused frame. Without a mouseover unit of that name the highlight is stale.
+a.regions[6]:Show()
+for _ = 1, 40 do tick() end
+assert(view.strata == "BACKGROUND" and not halo:IsShown(),
+    "a client highlight without a mouseover unit lights nothing")
+assert(math.abs(view.drawAlpha - fadedAlpha) < 0.001 and math.abs(view.drawScale - plainScale) < 0.001, "no hover size or opacity")
+units.mouseover = { guid = "X", name = "Другой", level = 23, buffs = {} }
+for _ = 1, 40 do tick() end
+assert(view.strata == "BACKGROUND" and not halo:IsShown(), "nor with the mouseover on a unit of another name")
+-- After a loading screen (PLAYER_ENTERING_WORLD) nothing lights until the cursor moves: a mouseover left from before
+-- the loading screen, or a unit under a cursor nobody touched, is no hover.
+units.mouseover = hoverCase.mouse
+driver.scripts.OnEvent(driver, "PLAYER_ENTERING_WORLD")
+for _ = 1, 40 do tick() end
+assert(view.strata == "BACKGROUND" and not halo:IsShown(), "after a loading screen nothing lights before the cursor moves")
+cursorX = cursorX + 5
+for _ = 1, 40 do tick() end
+assert(view.strata == "LOW" and halo:IsShown(), "the cursor moved: the hover is back")
+cursorX = cursorX - 5
+a.regions[6]:Hide()
+units.mouseover = nil
+for _ = 1, 40 do tick() end
+assert(view.strata == "BACKGROUND" and not halo:IsShown())
 
 -- The cursor on a unit's model in the world: no plate highlight, the plate is found from the mouseover unit.
 local health = a.children[1]
@@ -1387,7 +1424,8 @@ assert(ui.wfn.PlateExt(a) == 20, "plain area after a secure resize")
 tick()
 
 -- Allies lose their click area for the combat. Unprotected frames are never wrapped or shrunk.
-assert(cfg.friendlyClickOffInCombat == true)
+assert(cfg.hideFriendsInCombat == true and cfg.friendlyClickOffInCombat == nil and ui.wfn.friends.Fallback(),
+    "without the client CVar the click areas of allies are dropped instead")
 local barColour = { b.children[1]:GetStatusBarColor() }
 b.children[1]:SetStatusBarColor(0, 1, 0)
 tick()
@@ -1402,6 +1440,34 @@ assert(b.wraps == 1 and b.wrap.script == "OnShow" and b.wrap.header, "ally plate
 locked = true
 for _ = 1, 5 do tick() end
 assert(b.width < 1, "stays dropped in combat")
+-- A new plate frame in combat runs the secure resizer over every shown plate (ResizeInCombat; 2026-12-02, the
+-- user's report: allies stayed clickable in combat). It must leave the shrunk ally alone; enemies get the size.
+do
+    local resizerFrame = b.wrap.header
+    local snippet = assert(loadstring(resizerFrame.wrap.body))
+    setfenv(snippet, { self = resizerFrame, pairs = pairs, newtable = function(...) return { ... } end })
+    a:SetSize(30, 10)
+    snippet()
+    assert(b.width < 1 and b.height < 1, "the secure resizer keeps a shrunk ally plate shrunk")
+    assert(a.width == resizerFrame:GetAttribute("plateWidth") and a.height == resizerFrame:GetAttribute("plateHeight"),
+        "the secure resizer sizes the enemy plate")
+    -- Typed in the Russian layout ("зкумшуц" is "preview" on the same keys): read by the keys (2026-12-03, the user
+    -- got only the help line). An unknown command is named in the reply.
+    assert(loadfile("KeyLayout.lua"))("ForeverUI", ui)
+    local printed, realPrint = {}, print
+    print = function(message) printed[#printed + 1] = tostring(message) end
+    local wasPreviewing = ui.wfn.previewing
+    SlashCmdList.WOWFOREVERNAMEPLATES("зкумшуц")
+    local previewed = ui.wfn.previewing
+    SlashCmdList.WOWFOREVERNAMEPLATES("зкумшуц")
+    SlashCmdList.WOWFOREVERNAMEPLATES("ЩЫЫ")
+    print = realPrint
+    local text = table.concat(printed, "\n")
+    assert(previewed ~= wasPreviewing and ui.wfn.previewing == wasPreviewing,
+        "/wfn in the Russian layout runs the command: " .. text)
+    assert(text:find('unknown command "ЩЫЫ"', 1, true) or text:find('неизвестная команда "ЩЫЫ"', 1, true),
+        "an unknown command is named: " .. text)
+end
 -- The client reuses the frame for an enemy: the secure OnShow gives it the plain clickbox back.
 b:Hide()
 b.children[1]:SetStatusBarColor(1, 0, 0)
@@ -1417,24 +1483,95 @@ assert(header:GetAttribute("plateWidth") == cfg.clickWidth
 assert(b.width == header:GetAttribute("plateWidth") and b.height == header:GetAttribute("plateHeight"), "reused frame clickable")
 for _ = 1, 5 do tick() end
 assert(b.width > 1, "nothing shrinks it again in combat")
-locked = false
+-- As in the game: out of combat when PLAYER_REGEN_ENABLED fires (the player's own combat state counts since
+-- 2026-12-02: while my group fights, allies stay dropped). Back to combat after the party case below.
+locked, inCombat = false, false
 driver.scripts.OnEvent(driver, "PLAYER_REGEN_ENABLED")
 tick()
 assert(not second.clickOff and math.abs(b.width - barSize(second)) <= 0.5, "sizes back after combat")
 -- Switched off: allies keep their clickbox.
 b.children[1]:SetStatusBarColor(0, 1, 0)
-cfg.friendlyClickOffInCombat = false
+cfg.hideFriendsInCombat = false
 -- The plate must be drawn: a friendly NPC hidden in a dungeon takes no clicks anyway (allyClicks.Hide).
 local savedDungeonHide = cfg.hideFriendlyInDungeons
 cfg.hideFriendlyInDungeons = false
 tick()
 driver.scripts.OnEvent(driver, "PLAYER_REGEN_DISABLED")
 assert(not second.clickOff and b.width > 1, "setting off keeps allies clickable")
-cfg.friendlyClickOffInCombat = true
+cfg.hideFriendsInCombat = true
+-- My party fights while I am out of combat (2026-12-02): allies lose their click area too, and get it back after.
+do
+    local partyCount = GetNumPartyMembers
+    GetNumPartyMembers = function() return 1 end
+    units.party1 = { name = "Друг", combat = true }
+    tick()
+    assert(b.width < 1 and second.clickOff, "an ally loses its click area while my party fights, me out of combat")
+    assert(math.abs(a.width - barSize(view)) <= 0.5 and not view.clickOff, "the enemy keeps its click area")
+    units.party1.combat = false
+    tick()
+    tick()
+    assert(not second.clickOff and math.abs(b.width - barSize(second)) <= 0.5, "back when the party's fight ends")
+    units.party1 = nil
+    GetNumPartyMembers = partyCount
+end
+inCombat = true
 cfg.hideFriendlyInDungeons = savedDungeonHide
 b.children[1]:SetStatusBarColor(unpack(barColour))
 a.protected, b.protected = nil, nil
 tick()
+
+-- Ally plates are hidden for the fight through the client's switch, CVar nameplateShowFriends (2026-12-03, the
+-- user's choice: shrinking ally click areas could not hold when a plate showed again in combat).
+do
+    local friends, partyCount = ui.wfn.friends, GetNumPartyMembers
+    cvars.nameplateShowFriends = "1"
+    assert(not friends.Fallback(), "with the CVar the ally click areas are left alone")
+    locked, inCombat = false, false
+    tick()
+    assert(cvars.nameplateShowFriends == "1", "out of combat ally plates stay")
+    inCombat = true
+    driver.scripts.OnEvent(driver, "PLAYER_REGEN_DISABLED")
+    assert(cvars.nameplateShowFriends == "0" and cfg.friendsHiddenWas == "1", "hidden just before the lockdown")
+    locked = true
+    for _ = 1, 5 do tick() end
+    assert(cvars.nameplateShowFriends == "0", "stay hidden through the fight")
+    locked, inCombat = false, false
+    driver.scripts.OnEvent(driver, "PLAYER_REGEN_ENABLED")
+    assert(cvars.nameplateShowFriends == "1" and cfg.friendsHiddenWas == nil, "back after the fight")
+    -- My party fights, I do not: hidden too, back when their fight ends.
+    GetNumPartyMembers = function() return 1 end
+    units.party1 = { name = "Друг", combat = true }
+    tick()
+    assert(cvars.nameplateShowFriends == "0", "hidden while my party fights")
+    units.party1.combat = false
+    tick()
+    assert(cvars.nameplateShowFriends == "1", "back when my party's fight ends")
+    units.party1 = nil
+    GetNumPartyMembers = partyCount
+    -- The player has ally plates off already: nothing is touched, nothing turned on after the fight.
+    cvars.nameplateShowFriends = "0"
+    inCombat = true
+    driver.scripts.OnEvent(driver, "PLAYER_REGEN_DISABLED")
+    inCombat = false
+    driver.scripts.OnEvent(driver, "PLAYER_REGEN_ENABLED")
+    assert(cvars.nameplateShowFriends == "0" and cfg.friendsHiddenWas == nil, "the player's own choice stays")
+    cvars.nameplateShowFriends = "1"
+    -- The setting off: ally plates stay in combat.
+    cfg.hideFriendsInCombat = false
+    inCombat = true
+    driver.scripts.OnEvent(driver, "PLAYER_REGEN_DISABLED")
+    tick()
+    assert(cvars.nameplateShowFriends == "1", "setting off: ally plates stay in combat")
+    inCombat = false
+    driver.scripts.OnEvent(driver, "PLAYER_REGEN_ENABLED")
+    cfg.hideFriendsInCombat = true
+    -- A /reload during a fight left them hidden: shown again out of combat.
+    cvars.nameplateShowFriends, cfg.friendsHiddenWas = "0", "1"
+    tick()
+    assert(cvars.nameplateShowFriends == "1" and cfg.friendsHiddenWas == nil, "restored after a reload in combat")
+    cvars.nameplateShowFriends = nil
+    inCombat = true
+end
 
 -- A plate hidden by a filter takes no clicks (2026-12-02, as in RefinedBlizzPlates): out of combat its frame
 -- shrinks, and the size comes back once the plate is drawn again.
@@ -1615,67 +1752,93 @@ assert(casterView.cast:IsShown() and casterView.cast.text.text == "Огненн�
 GetSpellInfo = spellInfo
 cfg.cast = castWas
 
--- In combat players and the units fighting me or my group stay; other mobs stay near and fade out further away.
-assert(cfg.combatNearDepth == 40 and cfg.combatKeepFriends == nil, "combat radius default, old key dropped")
+-- In combat players and the units fighting me or my group stay as they are; every other mob is dimmed to
+-- combatOtherAlpha but stays shown, whatever its distance (2026-12-02, the user's request: they used to vanish
+-- beyond the combat radius, which is gone).
+-- A global, not a local: the main chunk of the test is at the 200-local limit of Lua 5.1.
+combatCase = {}
+function combatCase.Settle() for _ = 1, 40 do tick() end end
+-- Dimmed: shown, at most combatOtherAlpha (the distance and stack fades still multiply it); plain: clearly above.
+function combatCase.Dimmed(view)
+    return view:IsShown() and view.drawAlpha > 0 and view.drawAlpha <= cfg.combatOtherAlpha + 0.001
+end
+function combatCase.Plain(view)
+    return view:IsShown() and view.drawAlpha > cfg.combatOtherAlpha + 0.1
+end
+assert(cfg.combatOtherAlpha == 0.25 and cfg.combatKeepFriends == nil and cfg.combatNearDepth == nil,
+    "dimming default, the old keys (combat radius included) dropped")
+cfg.combatOtherAlpha = 0.1   -- well below the other fades, so dimmed and plain plates differ clearly
 cfg.combatOnlyEngaged = true
 inCombat = true
 caster.depth = 20
-tick()
-assert(casterView:IsShown(), "a near mob nobody fights stays in combat")
-local drawn = casterView.drawAlpha
-caster.depth = 44
-for _ = 1, 30 do tick() end
-assert(casterView:IsShown() and casterView.drawAlpha < drawn and casterView.drawAlpha > 0,
-    "a mob in the fade band is fainter: " .. tostring(casterView.drawAlpha))
+combatCase.Settle()
+assert(combatCase.Dimmed(casterView), "a near mob nobody fights is dimmed in combat: " .. tostring(casterView.drawAlpha))
 caster.depth = 100
-tick()
-assert(not casterView:IsShown(), "a distant mob nobody fights is hidden in combat")
-caster.depth = 0
-tick()
-assert(casterView:IsShown(), "a plate without depth counts as near")
-caster.depth = 100
+combatCase.Settle()
+assert(combatCase.Dimmed(casterView), "a distant mob nobody fights is dimmed, not hidden")
+cfg.combatOtherAlpha = 0.05
+combatCase.Settle()
+assert(combatCase.Dimmed(casterView), "the dimming follows the setting")
+cfg.combatOtherAlpha = 0.1
 driver.scripts.OnEvent(driver, "COMBAT_LOG_EVENT_UNFILTERED", 0, "SWING_DAMAGE", "0x0000000000000001", "Me", 0x511,
     "0xF130000000000123", "Caster", 0xa48)
-tick()
-assert(casterView:IsShown(), "a distant unit I hit stays")
+combatCase.Settle()
+assert(combatCase.Plain(casterView), "a distant unit I hit is not dimmed")
 inCombat = false
 driver.scripts.OnEvent(driver, "PLAYER_REGEN_ENABLED")
 inCombat = true
-tick()
-assert(not casterView:IsShown(), "combat memory cleared when combat ends")
--- A distant mob fighting my group stays.
+combatCase.Settle()
+assert(combatCase.Dimmed(casterView), "combat memory cleared when combat ends")
+-- A distant mob fighting my group is not dimmed.
 driver.scripts.OnEvent(driver, "COMBAT_LOG_EVENT_UNFILTERED", 0, "SWING_DAMAGE", "0xF130000000000123", "Caster", 0xa48,
     "0x0000000000000002", "Friend", 0x512)
-tick()
-assert(casterView:IsShown(), "a distant mob hitting my party stays")
+combatCase.Settle()
+assert(combatCase.Plain(casterView), "a distant mob hitting my party is not dimmed")
 inCombat = false
 driver.scripts.OnEvent(driver, "PLAYER_REGEN_ENABLED")
+combatCase.Settle()
+assert(combatCase.Plain(casterView), "out of combat nothing is dimmed")
+-- My party fights while I am out of combat (2026-12-02, the user's report: plates reacted only to my own combat).
+combatCase.partyCount = GetNumPartyMembers
+GetNumPartyMembers = function() return 1 end
+units.party1 = { name = "Друг", combat = true }
+combatCase.Settle()
+assert(combatCase.Dimmed(casterView), "a mob nobody fights is dimmed while my party fights")
+driver.scripts.OnEvent(driver, "COMBAT_LOG_EVENT_UNFILTERED", 0, "SWING_DAMAGE", "0xF130000000000123", "Caster", 0xa48,
+    "0x0000000000000002", "Friend", 0x512)
+combatCase.Settle()
+assert(combatCase.Plain(casterView), "a mob hitting my party is not dimmed while only my party fights")
+units.party1.visible = false
+combatCase.Settle()
+assert(combatCase.Plain(casterView), "a party member fighting out of sight is no group fight")
+units.party1.visible = nil
+combatCase.Settle()
+assert(combatCase.Dimmed(casterView), "combat memory cleared when the party's fight ends")
+units.party1 = nil
+GetNumPartyMembers = combatCase.partyCount
 inCombat = true
--- Distant players always stay: friendly (blue bar), hostile (class colour), or a known name.
+-- Players are never dimmed: friendly (blue bar), hostile (class colour), or a known name.
 local health = caster.children[1]
 health:SetStatusBarColor(0, 0, 1)
-tick()
-assert(casterView:IsShown(), "a distant friendly player stays")
+combatCase.Settle()
+assert(combatCase.Plain(casterView), "a friendly player is not dimmed")
 local rival = plate("Соперник")
 rival.children[1]:SetStatusBarColor(0.41, 0.8, 0.94)
 rival.depth = 100
-tick()
-assert(rival.children[3]:IsShown(), "a distant hostile player with a class-coloured bar stays")
+combatCase.Settle()
+assert(combatCase.Plain(rival.children[3]), "a hostile player with a class-coloured bar is not dimmed")
 rival:Hide()
--- A distant friendly NPC follows the distance rule.
+-- A friendly NPC nobody fights is dimmed like a mob.
 local friendlyNPC = plate("Стражник")
 friendlyNPC.children[1]:SetStatusBarColor(0, 1, 0)
 friendlyNPC.depth = 100
-tick()
-assert(not friendlyNPC.children[3]:IsShown(), "a distant friendly NPC is hidden in combat")
-friendlyNPC.depth = 20
-tick()
-assert(friendlyNPC.children[3]:IsShown(), "a near friendly NPC stays")
+combatCase.Settle()
+assert(combatCase.Dimmed(friendlyNPC.children[3]), "a friendly NPC is dimmed in combat")
 friendlyNPC:Hide()
 inCombat = false
-tick()
+combatCase.Settle()
 assert(casterView:IsShown())
-cfg.combatOnlyEngaged = false
+cfg.combatOnlyEngaged, cfg.combatOtherAlpha = false, 0.25
 caster.depth = 20
 caster:Hide()
 tick()
@@ -1959,20 +2122,17 @@ local chickView = chick.children[3]
 assert(cfg.npcEliteCache["Ветроперый птенец"] == false and not chickView.dragon:IsShown()
     and not chickView.boxes["wfn-level"]:IsShown(), "a normal mob at the player's level shows no level box")
 assert(not merchantView.dragon:IsShown() and cfg.npcEliteCache["Brom"] == nil)
--- /wfn elite reports the target plate (the client icon and the dragon) and keeps the report for /reload.
+-- The target plate draws its own dragon over the client's (hidden) elite icon; without a target the elite
+-- plates keep theirs.
 for _, frame in ipairs({ a, b, beast, keeper }) do frame.regions[11]:SetSize(64, 32) end
-SlashCmdList.WOWFOREVERNAMEPLATES("elite")
-local eliteDump = cfg.eliteDump.plates
-assert(#eliteDump == 1 and eliteDump[1].target and eliteDump[1].dragon.texture:find("elitenameplateicon", 1, true)
-    and eliteDump[1].native.shown == false, "the elite report covers the target plate")
+local eliteTarget = ui.wfn.targetView
+assert(eliteTarget and tostring(eliteTarget.dragon:GetTexture()):lower():find("elitenameplateicon", 1, true)
+    and not eliteTarget.nativeElite:IsShown(), "the target plate has the dragon texture, the client icon hidden")
 units.target = nil
 tick()
-SlashCmdList.WOWFOREVERNAMEPLATES("elite")
+assert(beastView.dragon:IsShown() and keeperView.dragon:IsShown(), "without a target the elite plates keep the dragon")
 units.target = targetUnit
 tick()
-local names = {}
-for _, entry in ipairs(cfg.eliteDump.plates) do names[entry.name] = entry.dragon.shown end
-assert(names["Блестящая вечерница"] == true and names["Аркил"] == true, "without a target it reports elite plates")
 beast:Hide(); keeper:Hide(); merchant:Hide(); chick:Hide()
 tick()
 NozdorActionNative = nativeQuery
@@ -1996,96 +2156,19 @@ assert(customs == 1 and keys.plateOffsetY.default == cfg.plateOffsetY and keys.a
 for _, key in ipairs({ "auraDebuffs", "auraBuffs", "auraMine", "auraOthers", "auraOthersClass", "auraTimerText", "auraTimerFont",
     "auraTimerSize", "auraTimerOutline", "auraTimerColour", "classColourEnemy", "classColourFriend", "friendlyNameOnly", "friendlyNPCNameOnly", "crowdSaver", "crowdThreshold", "edgeFade", "edgeFadeInner", "edgeFadeOuter", "npcTitles", "playerGuilds", "subtitleSize",
     "nameMaxLetters", "nameTextColour", "nameReactionColour", "stackNearestFirst", "stackBehindAlpha",
-    "clickWidth", "clickHeight", "clickShowZone", "auraCount", "friendlyClickOffInCombat",
+    "clickWidth", "clickHeight", "clickShowZone", "auraCount", "hideFriendsInCombat",
     "hoverGlow", "hoverGlowStrength", "hoverGlowColour", "hoverAlpha", "hoverScale", "groupNameGlow",
     "groupNameGlowStrength" }) do
     assert(keys[key], "schema option " .. key)
 end
 -- The harness passes cfg as the defaults table, so only the ranges are checked here.
-assert(keys.clickExtendDown and keys.clickExtendDown.min == 0 and keys.clickExtendDown.max == 60 and keys.auraCount.max == 12,
+assert(keys.clickExtendDown and keys.clickExtendDown.min == 0 and keys.clickExtendDown.max == 60 and keys.auraCount.max == 16,
     "the click area below the bar is back in the options (2026-12-02)")
 assert(keys.clickMatchBar == nil, "no \"click area = health bar\" option (removed 2026-12-02)")
 assert(keys.clickFollowsPlate == nil and keys.verticalSpacing.default == 0.9 and cfg.spacingDefault090)
 assert(#keys.auraTimerFont.values() >= 3 and keys.auraOthersClass.depends(function() return true end))
 assert(keys.castColourOpen[1] == "color" and keys.nameOutline.values[1][1] == "soft" and keys.targetGlow.default == true)
 ui.RegisterOptions = nil
-
--- /wfn edge: the target plate drawn past the top edge, hidden by the client, then back.
-do
-    local wfn, edge = ui.wfn, ui.wfn.edge
-    local lines, print0 = {}, wfn.Print
-    wfn.Print = function(text) lines[#lines + 1] = text end
-    date = date or os.date
-    UnitIsDeadOrGhost = UnitIsDeadOrGhost or function() return false end
-    CheckInteractDistance = CheckInteractDistance or function() return true end
-    UnitReaction = UnitReaction or function() return 2 end
-    local savedTarget, savedRect, savedView = units.target, WorldFrame.rect, wfn.targetView
-    WorldFrame.rect = { 0, 1600, 900, 0 }
-    local function region(top) return { top = top, shown = true, GetTop = function(self) return self.top end,
-        GetEffectiveScale = function() return 1 end, IsShown = function(self) return self.shown end } end
-    local view = region(870)
-    -- As the real view: aura slots are view[1..auraSlots], a hidden slot does not count.
-    view.plate, view.name, view.auraSlots, view[1] = region(860), region(885), 1, region(2000)
-    view[1].shown = false
-    cfg.edgeLog = nil
-    edge.Toggle("")
-    assert(edge.on and lines[1]:find("nameplateOtherTopInset=", 1, true) and cfg.edgeLog[1]:find("client CVars", 1, true),
-        "the client CVars are printed and logged")
-    cfg.edgeLog = nil
-    units.target = { guid = "BOSS", name = "Boss", level = 83 }
-    wfn.targetView = view
-    edge.Step()
-    assert(cfg.edgeLog == nil, "inside the screen: nothing to log")
-    view.name.top = 895
-    view[1].top, view[1].shown = 910, true
-    edge.Step()
-    view.top = 920
-    edge.Step()
-    wfn.targetView, view.plate.shown = nil, false
-    edge.Step()
-    edge.Step()
-    view.plate.shown, view.top, view.name.top, view[1].shown = true, 800, 815, false
-    wfn.targetView = view
-    edge.Step()
-    local log = cfg.edgeLog
-    assert(#log == 4 and log[1]:find("name/auras past the top edge", 1, true)
-        and log[2]:find("SHOWN ABOVE", 1, true) and log[3]:find("HIDDEN by the client", 1, true)
-        and log[3]:find("at the top edge", 1, true) and log[4]:find("plate is back", 1, true),
-        "above, hidden once, back")
-    wfn.targetView = nil
-    units.target = { guid = "OTHER", name = "Other", level = 83, reaction = 2 }
-    edge.Step()
-    assert(#cfg.edgeLog == 5 and cfg.edgeLog[5]:find("no plate since it was targeted", 1, true)
-        and cfg.edgeLog[5]:find("reaction 2", 1, true) and cfg.edgeLog[5]:find("enemy plates", 1, true))
-    ui.Widgets = ui.Widgets or { Skin = function() end, CloseButton = function(parent) return CreateFrame("Button", nil, parent) end,
-        Text = function(parent) return parent:CreateFontString() end, fonts = {} }
-    ui.Style = ui.Style or {}
-    ui.SuiteUI = ui.SuiteUI or { TextBox = function(parent)
-        local box = CreateFrame("Frame", nil, parent)
-        box.edit = CreateFrame("EditBox", nil, box)
-        function box.edit:HighlightText() self.highlighted = true end
-        function box:SetText(text) self.copied = text end
-        return box
-    end }
-    UISpecialFrames = UISpecialFrames or {}
-    tinsert = tinsert or table.insert
-    -- The main chunk is at the Lua limit of 200 locals: no loop variables here.
-    methods.SetToplevel = methods.SetToplevel or function() end
-    methods.SetMovable = methods.SetMovable or function() end
-    methods.RegisterForDrag = methods.RegisterForDrag or function() end
-    methods.StartMoving = methods.StartMoving or function() end
-    methods.StopMovingOrSizing = methods.StopMovingOrSizing or function() end
-    methods.SetFocus = methods.SetFocus or function() end
-    methods.SetFrameStrata = methods.SetFrameStrata or function() end
-    edge.Toggle("")
-    assert(not edge.on and not edge.frame:IsShown())
-    assert(edge.window and edge.window.box.copied:find("HIDDEN by the client", 1, true)
-        and edge.window.box.copied:find(string.char(10), 1, true)
-        and edge.window:IsShown() and edge.window.box.edit.highlighted, "turning off opens the log selected for copying")
-    edge.Toggle("clear")
-    assert(cfg.edgeLog == nil)
-    wfn.Print, units.target, WorldFrame.rect, wfn.targetView = print0, savedTarget, savedRect, savedView
-end
 
 -- Top edge substitutes (2026-12-01): the client hides a plate once the head is over the top of the screen.
 do
@@ -2260,13 +2343,10 @@ do
     wfn.targetMatches, now = 2, now + E.SETTLE_WAIT
     E.Tick(now)
     assert(not frame:IsShown(), "two bright namesakes: ours waits")
-    wfn.targetMatches, wfn.edge.on = 0, true
+    wfn.targetMatches = 0
     E.Tick(now)
-    wfn.edge.on = false
     assert(frame:IsShown() and math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1 and frame.name.text == "Высокий",
         "a never-seen target gets ours in the middle of the edge, dim namesakes on screen")
-    assert(cfg.edgeLog[#cfg.edgeLog]:find("own plate shown 0.53 s after it was targeted (no plate since", 1, true),
-        "/wfn edge logs when ours came up: " .. tostring(cfg.edgeLog[#cfg.edgeLog]))
     wfn.targetMatches = 2
     E.Tick(now)
     assert(not frame:IsShown(), "two bright namesakes appear: ours steps aside")

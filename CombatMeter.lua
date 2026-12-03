@@ -220,13 +220,30 @@ local function playerIcon(texture, class)
     end
 end
 
+-- DPS/HPS divide by the player's active time (as Skada and Recount do); rows without it
+-- (demo rows) fall back to the segment time.
+local function actorTime(actor, window)
+    return data.ActorTime and data.ActorTime(actor) or window.duration
+end
+
+local function rateOf(actor, window)
+    return actor.total / math.max(1, actorTime(actor, window))
+end
+
+-- The bar's value: the rate in the per-second modes, else the total.
+local function barValue(actor, window, rated)
+    if rated then return rateOf(actor, window) end
+    return actor.total
+end
+
 local function renderRows(window)
     local mode = modes[window.config.mode]
     local threat = mode[1] == THREAT
+    local rated = mode[3] and not threat
     local rows, actors = window.rows, window.actors
     local limit = window.visibleRows
     window.offset = math.min(math.max(0, #actors - limit), math.max(0, window.offset))
-    local max = actors[1] and actors[1].total or 1
+    local max = actors[1] and barValue(actors[1], window, rated) or 1
     if max <= 0 then max = 1 end
     local fillWidth = window:GetWidth() - 2 * (rowInset + fillInset)
     for i, row in ipairs(rows) do
@@ -241,12 +258,12 @@ local function renderRows(window)
                 row.value:SetText(threatText(actor))
                 if actor.tanking then row.value:SetTextColor(1, 0.35, 0.25) else row.value:SetTextColor(1, 1, 1) end
             else
-                row.value:SetText(formatValues(actor.total, window.duration, mode[3]))
+                row.value:SetText(formatValues(actor.total, actorTime(actor, window), mode[3]))
                 row.value:SetTextColor(1, 1, 1)
             end
             playerIcon(row.icon, actor.class)
             row.fill:SetVertexColor(r, g, b)
-            row.fill:SetWidth(math.max(1, fillWidth * actor.total / max))
+            row.fill:SetWidth(math.max(1, fillWidth * barValue(actor, window, rated) / max))
             row:Show()
         else
             row:Hide()
@@ -345,6 +362,13 @@ local function sortActors(a, b)
     return a.total > b.total
 end
 
+local sortWindow
+local function sortByRate(a, b)
+    local ra, rb = rateOf(a, sortWindow), rateOf(b, sortWindow)
+    if ra == rb then return sortActors(a, b) end
+    return ra > rb
+end
+
 local function refresh(window)
     if not window:IsShown() then return end
     updateHeader(window)
@@ -371,7 +395,13 @@ local function refresh(window)
         end
         window.empty:SetText(ru and "Нет данных о бое" or "No combat data")
     end
-    table.sort(actors, sortActors)
+    if mode[3] and mode[1] ~= THREAT then
+        sortWindow = window
+        table.sort(actors, sortByRate)
+        sortWindow = nil
+    else
+        table.sort(actors, sortActors)
+    end
     if #actors == 0 and editor and editor:IsShown() then
         window.duration = 29
         for i, actor in ipairs(demo[mode[1]]) do actors[i] = actor end

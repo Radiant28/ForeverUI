@@ -6,14 +6,26 @@ local band = bit.band
 local groupMask = 0x07
 local playerType = COMBATLOG_OBJECT_TYPE_PLAYER or 0x400
 local friendly = COMBATLOG_OBJECT_REACTION_FRIENDLY or 0x10
+local mine = COMBATLOG_OBJECT_AFFILIATION_MINE or 0x01
+-- Pet, guardian and object (totems): units the player controls without being in pets/summons.
+local minionMask = 0x7000
+-- A segment stays open while a group member fights and the log was active this recently.
+local HOLD = 10
+-- Out of everyone's combat a segment ends this long after its last event.
+local IDLE = 5
+-- Active time of a player (the DPS/HPS divisor): the gap between two of their events counts in full
+-- up to this many seconds; a longer pause adds only this much.
+local ACTIVE_GAP = 3.5
 local damageEvents = {
     SPELL_DAMAGE = true, SPELL_PERIODIC_DAMAGE = true, RANGE_DAMAGE = true,
     DAMAGE_SHIELD = true, DAMAGE_SPLIT = true, SPELL_BUILDING_DAMAGE = true,
 }
 local members, pets, summons = {}, {}, {}
 local active, latest, entered, leftAt
-local overall = { {}, {}, elapsed = 0 }
+local overall = { {}, {}, activity = {}, elapsed = 0 }
 local fighting = false
+-- The player is out of combat (dead, Feign Death) while the group still fights: the fight goes on.
+local held = false
 
 local function updateRoster()
     wipe(members)
@@ -42,6 +54,10 @@ local function memberFor(guid, name, flags)
     if not guid or guid == "" then return end
     local member = members[guid] or pets[guid] or members[summons[guid]]
     if member then return member end
+    -- Own guardians and totems summoned before a reload or without SPELL_SUMMON in range.
+    if type(flags) == "number" and band(flags, mine) ~= 0 and band(flags, minionMask) ~= 0 then
+        return members[UnitGUID("player")]
+    end
     if not name or type(flags) ~= "number" or band(flags, groupMask) == 0 or band(flags, playerType) == 0 then return end
     local _, class
     if GetPlayerInfoByGUID then _, class = GetPlayerInfoByGUID(guid) end
@@ -54,18 +70,40 @@ local function finishCombat(now)
     if not active then return end
     active.ended = math.max(active.last, now)
     overall.elapsed = overall.elapsed + math.max(0, active.ended - active.started)
+    -- The pause between two fights is no activity in the overall segment.
+    for _, activity in pairs(overall.activity) do activity.last = nil end
     table.insert(data.history, 1, active)
     data.history[11] = nil
     latest, active, leftAt = active, nil, nil
 end
 
-function data.Update()
-    local now = GetTime()
-    if leftAt and now - leftAt >= 0.3 then
-        finishCombat(leftAt)
-    elseif active and not leftAt and not fighting and now - active.last >= 5 then
-        finishCombat(active.last)
+local function groupBusy()
+    local raid = GetNumRaidMembers()
+    if raid > 0 then
+        for i = 1, raid do
+            if UnitAffectingCombat("raid" .. i) then return true end
+        end
+        return false
     end
+    for i = 1, GetNumPartyMembers() do
+        if UnitAffectingCombat("party" .. i) then return true end
+    end
+    return false
+end
+
+-- A segment lasts while the player fights; after that while the group fights and the log is active,
+-- so the player's death or Feign Death does not split a fight. It ends at the player's combat end
+-- (leftAt) or at its last event, whichever is later, never at the moment it is noticed.
+function data.Update()
+    held = false
+    if not active or fighting then return end
+    local now = GetTime()
+    if leftAt and now - leftAt < 0.3 then return end
+    if now - active.last < HOLD and groupBusy() then
+        held = true
+        return
+    end
+    if leftAt or now - active.last >= IDLE then finishCombat(leftAt or active.last) end
 end
 
 function data.GetSegment(id)
@@ -75,8 +113,9 @@ end
 
 local function duration(segment)
     if not segment then return 0 end
-    local now = fighting and GetTime() or math.max(segment.last, leftAt or 0)
-    return math.max(0, (segment.ended or now) - segment.started)
+    if segment.ended then return math.max(0, segment.ended - segment.started) end
+    local now = (fighting or held) and GetTime() or math.max(segment.last, leftAt or 0)
+    return math.max(0, now - segment.started)
 end
 
 function data.GetDuration(segment)
@@ -85,30 +124,52 @@ function data.GetDuration(segment)
 end
 
 function data.GetLiveDuration()
-    if active and not leftAt then return duration(active) end
+    if active and (not leftAt or held) then return duration(active) end
     if entered then return math.max(0, GetTime() - entered) end
 end
 
 function data.Reset()
-    active, latest, leftAt = nil, nil, nil
+    active, latest, leftAt, held = nil, nil, nil, false
     entered = fighting and GetTime() or nil
-    overall = { {}, {}, elapsed = 0 }
+    overall = { {}, {}, activity = {}, elapsed = 0 }
     wipe(data.history)
 end
 
-local function addAmount(segment, kind, member, id, spellName, amount)
+-- One activity per player and segment, shared by their damage and healing rows.
+local function touch(segment, member, now)
+    local activity = segment.activity[member.guid]
+    if not activity then
+        activity = { time = 0 }
+        segment.activity[member.guid] = activity
+    end
+    if activity.last and now > activity.last then
+        activity.time = activity.time + math.min(ACTIVE_GAP, now - activity.last)
+    end
+    activity.last = now
+    return activity
+end
+
+-- Seconds a row's player was active in its segment (nil for rows without activity, e.g. demo rows).
+function data.ActorTime(actor)
+    return actor and actor.activity and actor.activity.time
+end
+
+local function addAmount(segment, kind, member, id, spellName, amount, minion, now)
+    local activity = touch(segment, member, now)
     local actors = segment[kind]
     local actor = actors[member.guid]
     if not actor then
-        actor = { name = member.name, class = member.class, total = 0, spells = {} }
+        actor = { name = member.name, class = member.class, total = 0, spells = {}, activity = activity }
         actors[member.guid] = actor
     end
     actor.class = member.class or actor.class
     actor.total = actor.total + amount
-    local spell = actor.spells[id]
+    -- A pet's or totem's spells stay apart from the owner's own (melee, same spell IDs).
+    local key = minion and minion .. ":" .. id or id
+    local spell = actor.spells[key]
     if not spell then
-        spell = { name = spellName, total = 0 }
-        actor.spells[id] = spell
+        spell = { name = minion and spellName .. " (" .. minion .. ")" or spellName, total = 0 }
+        actor.spells[key] = spell
     end
     spell.total = spell.total + amount
 end
@@ -140,20 +201,29 @@ local function onCombatLog(_, token, source, sourceName, sourceFlags, target, ta
         id, spellName, _, amount, excess = ...
     end
     if type(amount) ~= "number" or not id or not spellName then return end
-    amount = amount - math.max(0, tonumber(excess) or 0)
-    if amount <= 0 then return end
+    -- Overheal is not healing; overkill is still damage done (as Recount and Skada count it).
+    if healing then amount = amount - math.max(0, tonumber(excess) or 0) end
+    if amount <= 0 then
+        -- A full overheal is still activity of a fight that is going on.
+        if active and healing then
+            touch(active, member, GetTime())
+            touch(overall, member, GetTime())
+        end
+        return
+    end
 
     local now = GetTime()
     data.Update()
     if not active then
-        if healing and not fighting then return end
-        active = { {}, {}, started = entered or now, last = now }
+        if healing and not fighting and not groupBusy() then return end
+        active = { {}, {}, activity = {}, started = entered or now, last = now }
     end
     active.last = now
     if not active.name and not healing then active.name = targetName end
     local kind = healing and 2 or 1
-    addAmount(active, kind, member, id, spellName, amount)
-    addAmount(overall, kind, member, id, spellName, amount)
+    local minion = source ~= member.guid and (sourceName or "?") or nil
+    addAmount(active, kind, member, id, spellName, amount, minion, now)
+    addAmount(overall, kind, member, id, spellName, amount, minion, now)
 end
 
 local events = CreateFrame("Frame")
@@ -173,7 +243,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         if active then leftAt = GetTime() end
     elseif event == "PLAYER_LEAVING_WORLD" then
         if active then finishCombat(leftAt or active.last) end
-        fighting, entered = false, nil
+        fighting, entered, held = false, nil, false
         wipe(summons)
     else
         updateRoster()

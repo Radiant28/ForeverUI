@@ -13,6 +13,27 @@ grid:SetAllPoints(UIParent)
 grid:SetFrameStrata("LOW")
 grid:Hide()
 local gridLines = {}
+local guides = CreateFrame("Frame", nil, editor)
+guides:SetAllPoints(UIParent)
+guides:SetFrameStrata("HIGH")
+guides:SetFrameLevel(120)
+guides:EnableMouse(false)
+guides:Hide()
+local guideV = guides:CreateTexture(nil, "OVERLAY")
+guideV:SetTexture("Interface\\Buttons\\WHITE8X8")
+guideV:SetVertexColor(1, 0.15, 0.15, 0.95)
+guideV:SetWidth(1)
+guideV:Hide()
+local guideH = guides:CreateTexture(nil, "OVERLAY")
+guideH:SetTexture("Interface\\Buttons\\WHITE8X8")
+guideH:SetVertexColor(1, 0.15, 0.15, 0.95)
+guideH:SetHeight(1)
+guideH:Hide()
+local function hideGuides()
+    guideV:Hide()
+    guideH:Hide()
+    guides:Hide()
+end
 local backdrop = {
     bgFile = "Interface\\Buttons\\WHITE8X8",
     edgeFile = "Interface\\AddOns\\ForeverUI\\Art\\UnitBar-Edge",
@@ -185,7 +206,9 @@ local function held(entry)
     return entry.holder and UnitFrameMove_GetHolder and UnitFrameMove_GetHolder(entry.holder)
 end
 
+local undockEntry
 local function resetPosition(entry)
+    if undockEntry then undockEntry(entry) end
     if entry.beforeResetPosition then entry.beforeResetPosition() end
     entry.config.position = nil
     if entry.legacy then settings[entry.legacy] = nil end
@@ -453,6 +476,351 @@ local function boundsRect(entry)
     if left then return left, bottom, right - left, top - bottom end
 end
 
+local function entryBox(entry)
+    local left, bottom, width, height = rect(entry.frame)
+    if not left then return end
+    local right, top = left + width, bottom + height
+    local function include(member)
+        if not member:IsShown() then return end
+        local x, y, w, h = rect(member)
+        if not x then return end
+        left, bottom = math.min(left, x), math.min(bottom, y)
+        right, top = math.max(right, x + w), math.max(top, y + h)
+    end
+    groupMembers(entry.members, include)
+    if entry.boundsOnly then
+        local x, y, w, h = boundsRect(entry)
+        if x then left, bottom, right, top = x, y, x + w, y + h end
+    else
+        groupMembers(entry.bounds, include)
+    end
+    return left, bottom, right, top
+end
+
+-- Frame-to-frame docking: directed parent-child attachment with preserved alignment
+-- (CENTER / START / END / OFFSET) and CombatMeter-style edge/crossing snap + Shift-drag cluster move.
+local DOCK_SNAP, DOCK_OVERLAP, ALIGN_TOL = 6, 16, 6
+local refreshOverlay
+
+local function canDock(entry)
+    return entry and entry.frame and not entry.removed and not held(entry) and not entry.frame.group
+        and not entry.docked and not (entry.castOwner and entry.config and entry.config.detached ~= true)
+end
+
+local function dockRoot(entry)
+    local seen = {}
+    while entry and entry.dockParent and not seen[entry] do
+        seen[entry] = true
+        entry = entry.dockParent
+    end
+    return entry
+end
+
+local function dockChildren(parent)
+    local kids = {}
+    for _, entry in ipairs(entries) do
+        if entry.dockParent == parent then kids[#kids + 1] = entry end
+    end
+    return kids
+end
+
+local function dockCluster(root)
+    local list, seen, i = {}, {}, 1
+    if root then
+        list[1] = root
+        seen[root] = true
+    end
+    while i <= #list do
+        local cur = list[i]
+        for _, entry in ipairs(entries) do
+            if entry.dockParent == cur and not seen[entry] then
+                seen[entry] = true
+                list[#list + 1] = entry
+            end
+        end
+        i = i + 1
+    end
+    return list
+end
+
+local function isDescendant(node, ancestor)
+    local seen = {}
+    while node and not seen[node] do
+        if node == ancestor then return true end
+        seen[node] = true
+        node = node.dockParent
+    end
+    return false
+end
+
+local function anchorCoord(l, b, r, t, point)
+    local x = point:find("LEFT") and l or point:find("RIGHT") and r or (l + r) / 2
+    local y = point:find("TOP") and t or point:find("BOTTOM") and b or (b + t) / 2
+    return x, y
+end
+
+local function dockAnchorPair(side, align)
+    if side == "BOTTOM" then
+        if align == "CENTER" then return "TOP", "BOTTOM" end
+        if align == "END" then return "TOPRIGHT", "BOTTOMRIGHT" end
+        return "TOPLEFT", "BOTTOMLEFT"
+    elseif side == "TOP" then
+        if align == "CENTER" then return "BOTTOM", "TOP" end
+        if align == "END" then return "BOTTOMRIGHT", "TOPRIGHT" end
+        return "BOTTOMLEFT", "TOPLEFT"
+    elseif side == "LEFT" then
+        if align == "CENTER" then return "RIGHT", "LEFT" end
+        if align == "END" then return "BOTTOMRIGHT", "BOTTOMLEFT" end
+        return "TOPRIGHT", "TOPLEFT"
+    else
+        if align == "CENTER" then return "LEFT", "RIGHT" end
+        if align == "END" then return "BOTTOMLEFT", "BOTTOMRIGHT" end
+        return "TOPLEFT", "TOPRIGHT"
+    end
+end
+
+local function placeEntryAtTopLeft(entry, left, top)
+    if not entry or not left or not top then return end
+    local boxL, boxB, boxR, boxT = entryBox(entry)
+    local frameL, frameB, frameW, frameH = rect(entry.frame)
+    local width = boxL and (boxR - boxL) or (frameW or 0)
+    local height = boxL and (boxT - boxB) or (frameH or 0)
+    local ox = (boxL and frameL) and (boxL - frameL) or 0
+    local oy = (boxT and frameB) and (boxT - (frameB + frameH)) or 0
+    local px = left - ox + (frameW or width) - UIParent:GetRight()
+    local py = top - oy - UIParent:GetTop()
+    if entry.config then
+        if entry.legacy then settings[entry.legacy] = { px, py } else entry.config.position = { px, py } end
+    end
+    move(entry, px, py)
+    unmanage(entry)
+end
+
+local function placeDockChild(entry)
+    local parent, dock = entry and entry.dockParent, entry and entry.dock
+    if not parent or not dock then return end
+    local myPoint, relPoint = dockAnchorPair(dock.side, dock.align)
+    local ratio = screenScale(entry.frame)
+    local dx, dy = 0, 0
+    if not parent.members and not parent.bounds and not entry.members and not entry.bounds then
+        if dock.align == "OFFSET" and type(dock.offset) == "number" then
+            if dock.side == "TOP" or dock.side == "BOTTOM" then
+                dx = dock.offset / ratio
+            else
+                dy = -dock.offset / ratio
+            end
+        end
+    else
+        local pL, pB, pR, pT = entryBox(parent)
+        local pfL, pfB, pfW, pfH = rect(parent.frame)
+        local eL, eB, eR, eT = entryBox(entry)
+        local efL, efB, efW, efH = rect(entry.frame)
+        if not pfL or not efL then return end
+        pL, pB, pR, pT = pL or pfL, pB or pfB, pR or (pfL + pfW), pT or (pfB + pfH)
+        eL, eB, eR, eT = eL or efL, eB or efB, eR or (efL + efW), eT or (efB + efH)
+        local px, py = anchorCoord(pL, pB, pR, pT, relPoint)
+        if dock.align == "OFFSET" and type(dock.offset) == "number" then
+            if dock.side == "TOP" or dock.side == "BOTTOM" then
+                px = px + dock.offset
+            else
+                py = py - dock.offset
+            end
+        end
+        local ecx, ecy = anchorCoord(eL, eB, eR, eT, myPoint)
+        local efx, efy = anchorCoord(efL, efB, efL + efW, efB + efH, myPoint)
+        local pfx, pfy = anchorCoord(pfL, pfB, pfL + pfW, pfB + pfH, relPoint)
+        dx = (px - (ecx - efx) - pfx) / ratio
+        dy = (py - (ecy - efy) - pfy) / ratio
+    end
+    if not entry.points then entry.points = points(entry.frame) end
+    placing = true
+    entry.frame:ClearAllPoints()
+    entry.frame:SetPoint(myPoint, parent.frame, relPoint, dx, dy)
+    placing = false
+    unmanage(entry)
+end
+
+local function placeDockSubtree(root)
+    local cluster = dockCluster(root)
+    for i = 2, #cluster do placeDockChild(cluster[i]) end
+end
+
+local function placeAllDocks()
+    for _, entry in ipairs(entries) do
+        if not entry.dockParent then
+            for _, child in ipairs(dockChildren(entry)) do
+                placeDockSubtree(entry)
+                break
+            end
+        end
+    end
+end
+
+local function saveDocks()
+    if not settings then return end
+    local saved, count = {}, 0
+    -- Preserve saved docks whose frames have not registered yet (late modules).
+    if type(settings.editDocks) == "table" then
+        for name, rec in pairs(settings.editDocks) do
+            if type(name) == "string" and type(rec) == "table" and type(rec.target) == "string"
+                and (not byName[name] or not byName[rec.target]) then
+                saved[name] = {
+                    target = rec.target, side = rec.side,
+                    align = rec.align, offset = rec.offset,
+                }
+                count = count + 1
+            end
+        end
+    end
+    for _, entry in ipairs(entries) do
+        if entry.dockParent and entry.dock then
+            saved[entry.name] = {
+                target = entry.dock.target, side = entry.dock.side,
+                align = entry.dock.align, offset = entry.dock.offset,
+            }
+            count = count + 1
+        end
+    end
+    settings.editDocks = count > 0 and saved or nil
+end
+
+local function refreshClusterOverlays(list)
+    if not editor:IsShown() or not refreshOverlay or not list then return end
+    for _, member in ipairs(list) do
+        if member ~= dragging then refreshOverlay(member) end
+    end
+end
+
+undockEntry = function(entry)
+    if not entry then return end
+    local children = dockChildren(entry)
+    if not entry.dockParent and #children == 0 then return end
+    for _, child in ipairs(children) do
+        local cL, _, _, cT = entryBox(child)
+        child.dockParent, child.dock = nil, nil
+        if cL and cT then placeEntryAtTopLeft(child, cL, cT) end
+        placeDockSubtree(child)
+        if editor:IsShown() and refreshOverlay then refreshOverlay(child) end
+    end
+    if entry.dockParent then
+        local eL, _, _, eT = entryBox(entry)
+        entry.dockParent, entry.dock = nil, nil
+        if eL and eT then placeEntryAtTopLeft(entry, eL, eT) end
+        if editor:IsShown() and refreshOverlay then refreshOverlay(entry) end
+    end
+    saveDocks()
+end
+
+local function attachEntry(entry, target, side)
+    if not entry or not target or not side or entry == target or isDescendant(target, entry) then return end
+    local eL, eB, eR, eT = entryBox(entry)
+    local pL, pB, pR, pT = entryBox(target)
+    if not eL or not pL then return end
+    local align, offset = "START", nil
+    if side == "TOP" or side == "BOTTOM" then
+        local dCenter = math.abs((eL + eR) / 2 - (pL + pR) / 2)
+        local dStart = math.abs(eL - pL)
+        local dEnd = math.abs(eR - pR)
+        local bestD = ALIGN_TOL + 0.001
+        if dCenter < bestD then align, bestD = "CENTER", dCenter end
+        if dStart < bestD then align, bestD = "START", dStart end
+        if dEnd < bestD then align, bestD = "END", dEnd end
+        if bestD > ALIGN_TOL then
+            align, offset = "OFFSET", math.floor(eL - pL + 0.5)
+        end
+    else
+        local dCenter = math.abs((eB + eT) / 2 - (pB + pT) / 2)
+        local dStart = math.abs(eT - pT)
+        local dEnd = math.abs(eB - pB)
+        local bestD = ALIGN_TOL + 0.001
+        if dCenter < bestD then align, bestD = "CENTER", dCenter end
+        if dStart < bestD then align, bestD = "START", dStart end
+        if dEnd < bestD then align, bestD = "END", dEnd end
+        if bestD > ALIGN_TOL then
+            align, offset = "OFFSET", math.floor(pT - eT + 0.5)
+        end
+    end
+    entry.dockParent = target
+    entry.dock = { target = target.name, side = side, align = align, offset = offset }
+    placeDockChild(entry)
+    saveDocks()
+    if editor:IsShown() and refreshOverlay then refreshOverlay(entry) end
+end
+
+local function findDockTarget(entry)
+    if entry.dockParent or not canDock(entry) then return end
+    local left, bottom, right, top = entryBox(entry)
+    if not left then return end
+    local side, target, nearest = nil, nil, DOCK_SNAP
+    for _, peer in ipairs(entries) do
+        if peer ~= entry and canDock(peer) and not isDescendant(peer, entry)
+            and (not peer.isActive or peer.isActive())
+            and ((peer.overlay and peer.overlay:IsShown()) or peer.frame:IsVisible()) then
+            local peerLeft, peerBottom, peerRight, peerTop = entryBox(peer)
+            if peerLeft then
+                local depth = {
+                    LEFT = right - peerLeft, RIGHT = peerRight - left,
+                    TOP = peerTop - bottom, BOTTOM = top - peerBottom,
+                }
+                local function consider(candidate, distance)
+                    if distance <= nearest then side, target, nearest = candidate, peer, distance end
+                end
+                if depth.LEFT > 0 and depth.RIGHT > 0 and depth.TOP > 0 and depth.BOTTOM > 0 then
+                    local best
+                    for _, candidate in ipairs({ "LEFT", "RIGHT", "TOP", "BOTTOM" }) do
+                        if not best or depth[candidate] < depth[best] then best = candidate end
+                    end
+                    consider(best, 0)
+                else
+                    local overlapY = math.min(DOCK_OVERLAP, (top - bottom) / 2, (peerTop - peerBottom) / 2)
+                    local overlapX = math.min(DOCK_OVERLAP, (right - left) / 2, (peerRight - peerLeft) / 2)
+                    local function near(candidate)
+                        local gap = -depth[candidate]
+                        if gap >= 0 then consider(candidate, gap) end
+                    end
+                    if math.min(top, peerTop) - math.max(bottom, peerBottom) >= overlapY then
+                        near("LEFT")
+                        near("RIGHT")
+                    end
+                    if math.min(right, peerRight) - math.max(left, peerLeft) >= overlapX then
+                        near("TOP")
+                        near("BOTTOM")
+                    end
+                end
+            end
+        end
+    end
+    return side, target
+end
+
+local validSides = { LEFT = true, RIGHT = true, TOP = true, BOTTOM = true }
+local validAligns = { CENTER = true, START = true, END = true, OFFSET = true }
+
+local function linkSavedDocks()
+    if not settings or type(settings.editDocks) ~= "table" then return end
+    for name, rec in pairs(settings.editDocks) do
+        if type(name) == "string" and type(rec) == "table" then
+            local entry = byName[name]
+            local target = type(rec.target) == "string" and byName[rec.target]
+            if entry and not entry.dockParent and target and entry ~= target and canDock(entry) and canDock(target)
+                and validSides[rec.side] and validAligns[rec.align] and not isDescendant(target, entry) then
+                entry.dockParent = target
+                entry.dock = {
+                    target = target.name,
+                    side = rec.side,
+                    align = rec.align,
+                    offset = rec.align == "OFFSET" and tonumber(rec.offset) or nil,
+                }
+            end
+        end
+    end
+end
+
+local function resetAllDocks()
+    for _, entry in ipairs(entries) do entry.dockParent, entry.dock = nil, nil end
+    if settings then settings.editDocks = nil end
+end
+
 local function apply(entry)
     if entry.bar and not InCombatLockdown() then applyBar(entry) end
     applyShown(entry)
@@ -476,13 +844,13 @@ local function apply(entry)
         position = { left + width - UIParent:GetRight(), bottom + height - UIParent:GetTop() }
         entry.config.position = position
     end
-    if position then
+    if position and not entry.dockParent then
         move(entry, position[1], position[2])
         unmanage(entry)
     end
 end
 
-local function refreshOverlay(entry)
+refreshOverlay = function(entry)
     local overlay = entry.overlay
     if not overlay or dragging == entry then return end
     -- entry.isActive: the module says the frame is switched off right now (hidden gryphon ends); no outline then.
@@ -532,6 +900,7 @@ local function schedule()
         for _, entry in ipairs(entries) do
             if entry ~= dragging and not entry.moving then apply(entry) end
         end
+        placeAllDocks()
         if editor:IsShown() then
             for _, entry in ipairs(entries) do refreshOverlay(entry) end
         end
@@ -735,41 +1104,176 @@ local function snap(value, origin, low, high)
     return origin + math.max(first, math.min(last, nearest)) * step
 end
 
+local CENTER_TOL = 4
+local dockHover, draggingRoot, draggingCluster
+
+local function setDockHighlight(target, on)
+    local ov = target and target.overlay
+    if not ov then return end
+    if on then
+        ov:SetBackdropBorderColor(1, 0.82, 0.2, 0.95)
+    elseif ov.paint then
+        ov.paint(false)
+    end
+end
+
+local function clearDockHighlight()
+    if dockHover then
+        setDockHighlight(dockHover, false)
+        dockHover = nil
+    end
+end
+
+local function updateCenterGuides(entry, target, left, bottom, width, height)
+    if not editor:IsShown() then
+        hideGuides()
+        return
+    end
+    local cx, cy = left + width / 2, bottom + height / 2
+    local ux, uy = UIParent:GetCenter()
+    local bestX, bestXD = nil, CENTER_TOL
+    local bestY, bestYD = nil, CENTER_TOL
+    local spanVLow, spanVHigh, spanVFull
+    local spanHLow, spanHHigh, spanHFull
+    if ux and math.abs(cx - ux) <= bestXD then
+        bestX, bestXD, spanVFull = ux, math.abs(cx - ux), true
+    end
+    if uy and math.abs(cy - uy) <= bestYD then
+        bestY, bestYD, spanHFull = uy, math.abs(cy - uy), true
+    end
+    local skip = {}
+    if draggingCluster then
+        for _, member in ipairs(draggingCluster) do skip[member] = true end
+    end
+    skip[entry] = true
+    skip[target] = true
+    for _, other in ipairs(entries) do
+        if not skip[other] and other.overlay and other.overlay:IsShown() then
+            local ol, ob, ow, oh = rect(other.overlay)
+            if ol and ow and oh then
+                local ocx, ocy = ol + ow / 2, ob + oh / 2
+                local dx = math.abs(cx - ocx)
+                if dx <= bestXD and not (spanVFull and ux and math.abs(ocx - ux) <= 0.5) then
+                    bestX, bestXD = ocx, dx
+                    spanVLow = math.min(bottom, ob)
+                    spanVHigh = math.max(bottom + height, ob + oh)
+                    spanVFull = ux and math.abs(ocx - ux) <= 0.5
+                end
+                local dy = math.abs(cy - ocy)
+                if dy <= bestYD and not (spanHFull and uy and math.abs(ocy - uy) <= 0.5) then
+                    bestY, bestYD = ocy, dy
+                    spanHLow = math.min(left, ol)
+                    spanHHigh = math.max(left + width, ol + ow)
+                    spanHFull = uy and math.abs(ocy - uy) <= 0.5
+                end
+            end
+        end
+    end
+    local snapDX, snapDY = 0, 0
+    if bestX then
+        if settings and settings.editSnap then snapDX = bestX - cx end
+        guideV:ClearAllPoints()
+        if spanVFull or not spanVLow then
+            guideV:SetPoint("TOP", guides, "TOP", 0, 0)
+            guideV:SetPoint("BOTTOM", guides, "BOTTOM", 0, 0)
+        else
+            guideV:SetPoint("TOP", guides, "BOTTOM", bestX - (ux or 0), spanVHigh)
+            guideV:SetPoint("BOTTOM", guides, "BOTTOM", bestX - (ux or 0), spanVLow)
+        end
+        guideV:Show()
+    else
+        guideV:Hide()
+    end
+    if bestY then
+        if settings and settings.editSnap then snapDY = bestY - cy end
+        guideH:ClearAllPoints()
+        if spanHFull or not spanHLow then
+            guideH:SetPoint("LEFT", guides, "LEFT", 0, 0)
+            guideH:SetPoint("RIGHT", guides, "RIGHT", 0, 0)
+        else
+            guideH:SetPoint("LEFT", guides, "LEFT", spanHLow, bestY - (uy or 0))
+            guideH:SetPoint("RIGHT", guides, "LEFT", spanHHigh, bestY - (uy or 0))
+        end
+        guideH:Show()
+    else
+        guideH:Hide()
+    end
+    if bestX or bestY then guides:Show() else guides:Hide() end
+    return snapDX, snapDY, bestX ~= nil, bestY ~= nil
+end
+
 local function preview(entry)
+    local target = draggingRoot or entry
     local left, bottom = entry.overlay:GetCenter()
     if not left or not bottom or InCombatLockdown() then return end
+    local width, height = entry.overlay:GetSize()
     entry.x = entry.startX + left - entry.handleX
     entry.y = entry.startY + bottom - entry.handleY
+    local boxLeft, boxBottom = left - width / 2, bottom - height / 2
+    local cdx, cdy, hasCenterX, hasCenterY = updateCenterGuides(entry, target, boxLeft, boxBottom, width, height)
     if settings.editSnap then
-        local width, height = entry.overlay:GetSize()
         local x, y = UIParent:GetCenter()
-        local edgeX, edgeY = left - width / 2, bottom + height / 2
-        entry.x = entry.x + snap(edgeX, x, UIParent:GetLeft(), UIParent:GetRight() - width) - edgeX
-        entry.y = entry.y + snap(edgeY, y, UIParent:GetBottom() + height, UIParent:GetTop()) - edgeY
+        if hasCenterX then
+            entry.x = entry.x + cdx
+        else
+            local edgeX = boxLeft
+            entry.x = entry.x + snap(edgeX, x, UIParent:GetLeft(), UIParent:GetRight() - width) - edgeX
+        end
+        if hasCenterY then
+            entry.y = entry.y + cdy
+        else
+            local edgeY = boxBottom + height
+            entry.y = entry.y + snap(edgeY, y, UIParent:GetBottom() + height, UIParent:GetTop()) - edgeY
+        end
     end
-    move(entry, entry.x, entry.y)
+    move(target, entry.x, entry.y)
+    if draggingCluster then
+        refreshClusterOverlays(draggingCluster)
+    elseif canDock(entry) then
+        local _, dockTarget = findDockTarget(entry)
+        if dockTarget ~= dockHover then
+            clearDockHighlight()
+            if dockTarget then
+                dockHover = dockTarget
+                setDockHighlight(dockHover, true)
+            end
+        end
+    end
 end
 
 local function stopDrag(commit)
     local entry = dragging
     if not entry then return end
+    local root, cluster = draggingRoot, draggingCluster
+    local target = root or entry
     entry.overlay:StopMovingOrSizing()
     entry.overlay:SetScript("OnUpdate", nil)
+    hideGuides()
+    clearDockHighlight()
     if commit and not InCombatLockdown() then
         preview(entry)
+        hideGuides()
+        clearDockHighlight()
         if entry.x then
             local position = { entry.x, entry.y }
-            if entry.legacy then
-                settings[entry.legacy] = position
+            if target.legacy then
+                settings[target.legacy] = position
             else
-                entry.config.position = position
+                target.config.position = position
             end
-            if entry.onDragStop then entry.onDragStop() end
+            if target.onDragStop then target.onDragStop() end
+        end
+        if root then
+            placeDockSubtree(root)
+            refreshClusterOverlays(cluster)
+        elseif canDock(entry) then
+            local side, dockTarget = findDockTarget(entry)
+            if side and dockTarget then attachEntry(entry, dockTarget, side) end
         end
     else
-        entry.cancelled = true
+        target.cancelled = true
     end
-    dragging = nil
+    dragging, draggingRoot, draggingCluster = nil, nil, nil
     schedule()
 end
 
@@ -784,6 +1288,7 @@ layoutRetail:SetPoint("LEFT", layoutClassic, "RIGHT", 6, 0)
 local resetAll = button(editor, 172, ru and "Сбросить все позиции" or "Reset all positions", function()
     if InCombatLockdown() then return end
     stopDrag(true)
+    resetAllDocks()
     for name, config in pairs(layout) do
         if not byName[name] and type(config) == "table" then config.position = nil end
     end
@@ -981,14 +1486,23 @@ local function createOverlay(entry)
     end)
     overlay:SetScript("OnDragStart", function(self)
         if InCombatLockdown() or held(entry) then return end
-        local left, bottom, width, height = rect(entry.frame)
-        if not left then return end
+        local inCluster = entry.dockParent ~= nil or #dockChildren(entry) > 0
+        if inCluster and IsShiftKeyDown and IsShiftKeyDown() then
+            draggingRoot = dockRoot(entry)
+            draggingCluster = dockCluster(draggingRoot)
+        else
+            undockEntry(entry)
+            draggingRoot, draggingCluster = nil, nil
+        end
+        local target = draggingRoot or entry
+        local left, bottom, width, height = rect(target.frame)
+        if not left then draggingRoot, draggingCluster = nil, nil return end
         entry.startX = left + width - UIParent:GetRight()
         entry.startY = bottom + height - UIParent:GetTop()
         entry.handleX, entry.handleY = self:GetCenter()
-        if not entry.handleX then return end
+        if not entry.handleX then draggingRoot, draggingCluster = nil, nil return end
         entry.x, entry.y = nil, nil
-        if entry.onDragStart then entry.onDragStart() end
+        if target.onDragStart then target.onDragStart() end
         dragging = entry
         self:StartMoving()
         self:SetScript("OnUpdate", function() preview(entry) end)
@@ -1012,6 +1526,7 @@ function ui.RegisterEditFrame(frame, label, category, slider, legacyPosition)
     if layout then
         if type(layout[name]) ~= "table" then layout[name] = {} end
         entry.config = layout[name]
+        linkSavedDocks()
         schedule()
     end
     -- Frames registered while the editor is open (a newly added meter window) get their overlay at once.
@@ -1267,6 +1782,8 @@ editor:SetScript("OnShow", function()
 end)
 editor:SetScript("OnHide", function()
     stopDrag(not InCombatLockdown())
+    hideGuides()
+    clearDockHighlight()
     options:Hide()
     grid:Hide()
 end)
@@ -1313,6 +1830,7 @@ end
 
 local function loadLayout(source, skip)
     if not settings then return false end
+    resetAllDocks()
     if type(settings.editLayout) ~= "table" then settings.editLayout = {} end
     local live = settings.editLayout
     source = type(source) == "table" and source or {}
@@ -1402,6 +1920,10 @@ ui.EditMode = {
     end,
     Entry = function(name) return byName[name] end,
     Entries = function() return entries end,
+    Docked = function(name)
+        local entry = byName[name]
+        return entry and entry.dockParent ~= nil or false
+    end,
     IsOpen = function() return editor:IsShown() end,
     Close = function() editor:Hide() end,
 }
@@ -1438,6 +1960,7 @@ driver:SetScript("OnEvent", function(self, event)
             if type(layout[entry.name]) ~= "table" then layout[entry.name] = {} end
             entry.config = layout[entry.name]
         end
+        linkSavedDocks()
         ui.Checkbox(editor, "editGrid", ru and "Показывать сетку" or "Show grid", -34, false, redrawGrid, nil, 166)
         local snapControl = ui.Checkbox(editor, "editSnap", ru and "Прилипание к сетке" or "Snap to grid",
             -34, false, function() end, nil, 196)

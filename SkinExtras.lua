@@ -32,11 +32,68 @@ local function buttonFace(texture, row)
     texture:SetTexCoord(0, 1, row / 4, (row + 1) / 4)
 end
 
+-- The 3.3.5 template of the same buttons: three textures (<name>Left, <name>Right and a middle one) that the
+-- client's scripts set to UI-Panel-Button-Up / -Down / -Disabled on press, release, disable and enable (the trade
+-- window's "Trade" and "Cancel" on Nozdor). Each piece gets its slice of the WoW Forever button in the row of the
+-- state the client asked for; the caps as wide as on W.Button (Core/Widgets.lua: 20 of 256 px each).
+local function stateRow(path)
+    path = type(path) == "string" and path:lower() or ""
+    if path:find("ui%-panel%-button%-disabled") then return buttonRows.disabled end
+    if path:find("ui%-panel%-button%-down") then return buttonRows.down end
+    if path:find("ui%-panel%-button%-up") then return buttonRows.up end
+end
+local SLICES = { left = { 0, 20 / 256 }, mid = { 20 / 256, 236 / 256 }, right = { 236 / 256, 1 } }
+local function sliceFace(texture, role, row)
+    local u = SLICES[role]
+    texture:SetTexture(buttonArt)
+    texture:SetTexCoord(u[1], u[2], row / 4, (row + 1) / 4)
+end
+
+local function skinThreePart(button)
+    local name = button.GetName and button:GetName()
+    local left, right = name and _G[name .. "Left"], name and _G[name .. "Right"]
+    if not (left and right and left.GetTexture and right.GetTexture) then return end
+    if not stateRow(left:GetTexture()) then return end
+    local mid = _G[name .. "Middle"]
+    if not mid and button.GetRegions then
+        for _, region in ipairs({ button:GetRegions() }) do
+            if region ~= left and region ~= right and region.GetObjectType and region:GetObjectType() == "Texture"
+                and stateRow(region:GetTexture()) then
+                mid = region
+                break
+            end
+        end
+    end
+    skinnedButtons[button] = true
+    local pieces = { { left, "left" }, { right, "right" } }
+    if mid then pieces[3] = { mid, "mid" } end
+    for _, piece in ipairs(pieces) do
+        local texture, role = piece[1], piece[2]
+        sliceFace(texture, role, stateRow(texture:GetTexture()) or buttonRows.up)
+        -- Our own file has no state in its name, so the hook does nothing for it.
+        hooksecurefunc(texture, "SetTexture", function(self, path)
+            local row = stateRow(path)
+            if row and on("skinPanelButtons") then sliceFace(self, role, row) end
+        end)
+    end
+    local height = button.GetHeight and button:GetHeight() or 0
+    if height > 0 then
+        local cap = math.max(8, math.floor(height * 0.42 + 0.5))
+        left:SetWidth(cap)
+        right:SetWidth(cap)
+    end
+    local highlight = button.GetHighlightTexture and button:GetHighlightTexture()
+    if highlight then
+        buttonFace(highlight, buttonRows.highlight)
+        highlight:SetBlendMode("ADD")
+    end
+end
+
 local function skinPanelButton(button)
     if skinnedButtons[button] or not button.GetNormalTexture then return end
     local normal = button:GetNormalTexture()
     local path = normal and normal:GetTexture()
-    if type(path) ~= "string" or not path:lower():find("ui%-panel%-button%-up") then return end
+    if type(path) ~= "string" or not path:lower():find("ui%-panel%-button%-up") then return skinThreePart(button) end
     skinnedButtons[button] = true
     buttonFace(normal, buttonRows.up)
     buttonFace(button:GetPushedTexture(), buttonRows.down)

@@ -75,6 +75,7 @@ function methods:GetAlpha() return self.alpha end
 function methods:GetVerticalScroll() return rawget(self, "vscroll") or 0 end
 function methods:SetVerticalScroll(v) self.vscroll = v end
 function methods:SetVertexColor(...) self.color = { ... } end
+function methods:SetTextColor(...) self.textColor = { ... } end
 function methods:SetTexture(t) self.texture = t end
 function methods:GetTexture() return self.texture end
 function methods:SetStatusBarTexture(t) self.barTexture = t end
@@ -289,9 +290,14 @@ CDM.AddItem(id, "missing", 588)
 CDM.AddItem(id, "icd", 60065)
 group.items[5].duration = 45
 local r = {}
+assert(group.showGCD == true and group.stackCooldowns == true, "showGCD and stackCooldowns default to true")
 cooldowns.Penance = { now - 0.5, 1.5, 1 }  -- GCD only
 CDM.Evaluate(group, group.items[1], r, now)
-assert(r.show and r.ready and not r.start, "the GCD is filtered")
+assert(r.show and r.gcd and r.start, "translucent GCD is active by default")
+group.showGCD = false
+CDM.Evaluate(group, group.items[1], r, now)
+assert(r.show and r.ready and not r.start, "the GCD is filtered when showGCD is off")
+group.showGCD = true
 cooldowns.Penance = { now - 2, 10, 1 }
 CDM.Evaluate(group, group.items[1], r, now)
 assert(r.show and not r.ready and r.duration == 10 and r.desaturate, "real cooldown")
@@ -346,6 +352,122 @@ do
     assert(r.show and not r.others, "my own shared debuff is drawn as usual")
     for i = #boss, 1, -1 do boss[i] = nil end
     fire("UNIT_AURA", "target")
+end
+-- Missing debuff reminder: strictly checks player's own debuff on a live hostile target.
+do
+    local savedAttack, savedDead, savedExists = UnitCanAttack, UnitIsDeadOrGhost, UnitExists
+    local canAttack, targetDead, targetExists = true, false, true
+    UnitCanAttack = function(_, unit) return unit == "target" and canAttack end
+    UnitIsDeadOrGhost = function(unit) return unit == "target" and targetDead end
+    UnitExists = function(unit) if unit == "target" then return targetExists end return savedExists(unit) end
+
+    spells[589] = { "Shadow Word: Pain", "swp-icon" }
+    spells[7386] = { "Sunder Armor", "sunder-icon" }
+    local swp = { kind = "debuff", spell = 589, unit = "target", mine = true, showMissing = true }
+    local sunder = { kind = "debuff", spell = 7386, unit = "target", mine = false, showMissing = true }
+    local boss = auras.target.HARMFUL
+
+    -- 1) Absent on live hostile target -> shown with red warning glow
+    fire("UNIT_AURA", "target")
+    CDM.Evaluate(group, swp, r, now)
+    assert(r.show and r.warn and r.glow and r.glowColor == CDM.glowColors.warn and r.urgent and r.trigger == "missingDebuff",
+        "missing debuff shows red warning on live hostile target")
+
+    -- 2) Another player's copy of the same debuff does NOT satisfy showMissing
+    boss[1] = { name = "Shadow Word: Pain", icon = "swp", duration = 18, expiration = now + 12, caster = "raid2", id = 48125 }
+    fire("UNIT_AURA", "target")
+    CDM.Evaluate(group, swp, r, now)
+    assert(r.show and r.trigger == "missingDebuff" and not r.others, "other player's debuff still shows missing")
+
+    -- 3) Another player's copy of a shared debuff does NOT satisfy showMissing even when mine = false
+    boss[2] = { name = "Sunder Armor", icon = "sa", count = 5, duration = 30, expiration = now + 20, caster = "raid2", id = 47467 }
+    fire("UNIT_AURA", "target")
+    CDM.Evaluate(group, sunder, r, now)
+    assert(r.show and r.trigger == "missingDebuff" and not r.others, "shared debuff from another player still shows missing")
+
+    -- 4) Player's own debuff applied -> switches to normal countdown
+    boss[3] = { name = "Shadow Word: Pain", icon = "swp", duration = 18, expiration = now + 15, caster = "player", id = 48125 }
+    fire("UNIT_AURA", "target")
+    CDM.Evaluate(group, swp, r, now)
+    assert(r.show and not r.trigger and not r.glow and r.expiration == now + 15, "own debuff switches to normal countdown")
+
+    -- 5) Friendly, dead, or absent target hides the missing-debuff reminder
+    for i = #boss, 1, -1 do boss[i] = nil end
+    fire("UNIT_AURA", "target")
+    canAttack = false
+    CDM.Evaluate(group, swp, r, now)
+    assert(not r.show, "friendly target hides missing debuff")
+    canAttack, targetDead = true, true
+    CDM.Evaluate(group, swp, r, now)
+    assert(not r.show, "dead target hides missing debuff")
+    targetDead, targetExists = false, false
+    CDM.Evaluate(group, swp, r, now)
+    assert(not r.show, "no target hides missing debuff")
+
+    UnitCanAttack, UnitIsDeadOrGhost, UnitExists = savedAttack, savedDead, savedExists
+    fire("UNIT_AURA", "target")
+end
+-- Tracked Bars defaults: debuffs default to showMissing = true and unit = "target" (presets, AddItem, v4 migration).
+do
+    local barsGroup
+    for _, g in ipairs(CDM.Groups()) do
+        if g.preset == "bars" then barsGroup = g break end
+    end
+    assert(barsGroup, "Tracked Bars preset group exists")
+    local debuffCount = 0
+    for _, entry in ipairs(barsGroup.items) do
+        if entry.kind == "debuff" then
+            debuffCount = debuffCount + 1
+            assert(entry.unit == "target" and entry.showMissing == true,
+                "preset Tracked Bars debuffs default to target + showMissing")
+        end
+    end
+    assert(debuffCount > 0, "priest Tracked Bars has preset debuffs")
+
+    local barDebuffIdx = CDM.AddItem(barsGroup.id, "debuff", 589)
+    local barDebuff = barsGroup.items[barDebuffIdx]
+    assert(barDebuff.unit == "target" and barDebuff.showMissing == true,
+        "new debuff in Tracked Bars defaults to target + showMissing")
+    CDM.RemoveItem(barsGroup.id, barDebuffIdx)
+
+    local iconDebuffIdx = CDM.AddItem(id, "debuff", 589)
+    assert(group.items[iconDebuffIdx].unit == "target" and group.items[iconDebuffIdx].showMissing == false,
+        "new debuff in icon group keeps showMissing = false")
+    CDM.RemoveItem(id, iconDebuffIdx)
+
+    local cdmDb = CDM.Data()
+    local oldIdx = CDM.AddItem(barsGroup.id, "debuff", 589)
+    barsGroup.items[oldIdx].showMissing = false
+    cdmDb.version = 3
+    CDM.ForgetSettings()
+    cdmDb = CDM.Data()
+    assert(cdmDb.version == 6, "cdm profile migrated to version 6")
+    assert(barsGroup.items[oldIdx].showMissing == true,
+        "v4 migration sets showMissing = true on Tracked Bars debuffs")
+    CDM.RemoveItem(barsGroup.id, oldIdx)
+    -- v5 migration copies proc/stack metadata onto unmodified preset entries
+    local essGroup, discFlash
+    for _, g in ipairs(CDM.Groups()) do if g.preset == "essential" then essGroup = g break end end
+    if essGroup then
+        for _, it in ipairs(essGroup.items) do if it.spell == 2061 then discFlash = it break end end
+    end
+    if discFlash then
+        discFlash.condAura, discFlash.glowWhen = "", ""
+        cdmDb.version = 4
+        CDM.ForgetSettings()
+        cdmDb = CDM.Data()
+        assert(cdmDb.version == 6 and discFlash.condAura == "33151" and discFlash.glowWhen == "aura",
+            "v5 migration populates proc metadata on preset spells")
+    end
+    -- v6 migration enables showGCD and stackCooldowns on icon groups
+    if essGroup then
+        essGroup.showGCD, essGroup.stackCooldowns = false, false
+        cdmDb.version = 5
+        CDM.ForgetSettings()
+        cdmDb = CDM.Data()
+        assert(cdmDb.version == 6 and essGroup.showGCD == true and essGroup.stackCooldowns == true,
+            "v6 migration enables showGCD and stackCooldowns by default")
+    end
 end
 -- ICD from the combat log
 fire("PLAYER_LOGIN")
@@ -423,6 +545,422 @@ do
     step(onCooldown) step(ready)
     assert(printed.sound == "MapPing", "after clearing every skill uses the common sound")
     cdmDb.soundReady = ""
+end
+-- combat clarity: dimming + 3 s wake-up, pop + flash, defensive low-HP, target interrupt, priority sort
+do
+    local savedHealth = UnitHealth
+    local savedCast, savedChannel, savedRange = UnitCastingInfo, UnitChannelInfo, IsSpellInRange
+    local savedCombat = combat
+    local hp = 100
+    UnitHealth = function() return hp end
+    local castInfo = nil
+    UnitCastingInfo = function(unit)
+        if unit == "target" and castInfo then return unpack(castInfo, 1, 9) end
+    end
+    UnitChannelInfo = function() end
+    local outOfRange = {}
+    IsSpellInRange = function(name) return outOfRange[name] and 0 or 1 end
+
+    spells[47585] = { "Dispersion", "Interface\\Icons\\Dispersion" }
+    spells[15487] = { "Silence", "Interface\\Icons\\Silence" }
+    spells[8122] = { "Psychic Scream", "Interface\\Icons\\Scream" }
+    book[#book + 1] = "Dispersion"
+    book[#book + 1] = "Silence"
+    book[#book + 1] = "Psychic Scream"
+    fire("PLAYER_LOGIN")
+
+    local cid = CDM.CreateGroup("CombatClarity", "icons")
+    local cg = CDM.Group(cid)
+    cg.items = {}
+    CDM.AddItem(cid, "cooldown", 47540) -- 1: Penance (ready)
+    CDM.AddItem(cid, "cooldown", 47585) -- 2: Dispersion (defensive)
+    CDM.AddItem(cid, "cooldown", 15487) -- 3: Silence (interrupt)
+    CDM.AddItem(cid, "cooldown", 8122)  -- 4: Psychic Scream (CC, not interrupt)
+    CDM.Rebuild()
+    local c = _G["ForeverStockUICDM" .. cid]
+    local elPenance, elDisp, elSilence, elScream = c.elements[1], c.elements[2], c.elements[3], c.elements[4]
+
+    -- 1) Dimming & 3 s wake-up
+    cooldowns.Penance = { now - 2, 10, 1 } -- 8 s left (> 3 s)
+    CDM.Rebuild()
+    assert(math.abs(elPenance.texture.color[1] - 0.55) < 1e-6, "dimmed on cooldown > 3s")
+    assert(elPenance.shade and elPenance.shade:IsShown() and elPenance.shade:GetAlpha() > 0, "shade active on CD")
+    assert(elPenance.timer:GetAlpha() == 1, "timer stays at full alpha")
+
+    cooldowns.Penance = { now - 8.5, 10, 1 } -- 1.5 s left (halfway through 3 s wake-up)
+    CDM.Rebuild()
+    assert(math.abs(elPenance.texture.color[1] - 0.775) < 1e-6, "waking up in last 3 s")
+    assert(math.abs(elPenance.timer.textColor[1] - 1) < 1e-6 and math.abs(elPenance.timer.textColor[2] - 0.92) < 1e-6,
+        "luminous gold timer in last 3 s")
+
+    -- 2) Pop + flash on real cooldown completion (not on GCD, suppressed by popReady = false)
+    cooldowns.Penance = { 0, 0, 1 }
+    CDM.Rebuild()
+    assert(math.abs(elPenance.texture.color[1] - 1) < 1e-6 and not elPenance.shade:IsShown(), "bright when ready")
+    assert(elPenance.popFrame and elPenance.popFrame:IsShown(), "popFrame shown on ready")
+    tick(0.1)
+    assert(elPenance.popFrame:GetWidth() > cg.size and elPenance:GetScale() == 1, "popFrame grows without shifting icon scale")
+    tick(0.3)
+    assert(not elPenance.popFrame:IsShown(), "popFrame hides after animation")
+
+    cg.showGCD = true
+    cooldowns.Penance = { now - 0.2, 1.5, 1 }
+    CDM.Rebuild()
+    cooldowns.Penance = { 0, 0, 1 }
+    CDM.Rebuild()
+    assert(not elPenance.popFrame:IsShown(), "GCD completion does not pop")
+    cg.showGCD = false
+
+    cg.popReady = false
+    cooldowns.Penance = { now - 2, 10, 1 }
+    CDM.Rebuild()
+    cooldowns.Penance = { 0, 0, 1 }
+    CDM.Rebuild()
+    assert(not elPenance.popFrame:IsShown(), "popReady = false suppresses pop")
+    cg.popReady = true
+
+    -- 3) Defensive low-HP trigger (combat only, <= defensiveHp)
+    hp = 25
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    CDM.Rebuild()
+    assert(not elDisp.foreverGlow or not elDisp.foreverGlow:IsShown(), "no defensive glow out of combat")
+
+    hp = 60
+    combat = true
+    fire("PLAYER_REGEN_DISABLED")
+    CDM.Rebuild()
+    assert(not elDisp.foreverGlow or not elDisp.foreverGlow:IsShown(), "no defensive glow above threshold")
+
+    hp = 30
+    fire("UNIT_HEALTH", "player")
+    CDM.Rebuild()
+    assert(elDisp.foreverGlow and elDisp.foreverGlow:IsShown(), "defensive glow in combat at low HP")
+    assert(math.abs(elDisp.foreverGlow.texture.color[3] - CDM.glowColors.defensive[3]) < 1e-6, "sky-blue defensive glow")
+    assert(elDisp.popFrame and elDisp.popFrame:IsShown(), "defensive trigger pops")
+    tick(0.35)
+
+    cooldowns.Dispersion = { now - 1, 30, 1 }
+    CDM.Rebuild()
+    assert(not elDisp.foreverGlow:IsShown(), "no defensive glow while on cooldown")
+    cooldowns.Dispersion = nil
+    hp = 100
+
+    -- 4) Target interrupt trigger (interrupts only, respects notInterruptible and range)
+    castInfo = { "Fireball", nil, nil, nil, nil, nil, nil, nil, false }
+    fire("UNIT_SPELLCAST_START", "target")
+    CDM.Rebuild()
+    assert(elSilence.foreverGlow and elSilence.foreverGlow:IsShown(), "interrupt glows on interruptible target cast")
+    assert(math.abs(elSilence.foreverGlow.texture.color[1] - CDM.glowColors.interrupt[1]) < 1e-6, "violet interrupt glow")
+    assert(not elScream.foreverGlow or not elScream.foreverGlow:IsShown(), "non-interrupt CC does not glow")
+    assert(elSilence.popFrame and elSilence.popFrame:IsShown(), "interrupt trigger pops")
+    tick(0.35)
+
+    castInfo[9] = true
+    fire("UNIT_SPELLCAST_NOT_INTERRUPTIBLE", "target")
+    CDM.Rebuild()
+    assert(not elSilence.foreverGlow:IsShown(), "no glow on uninterruptible cast")
+
+    castInfo[9] = false
+    outOfRange.Silence = true
+    CDM.Rebuild()
+    assert(not elSilence.foreverGlow:IsShown(), "no glow when interrupt is out of range")
+    outOfRange.Silence = nil
+
+    -- 5) Priority sort: interrupt < ready < GCD < 4s CD < 20s CD
+    cg.sort, cg.showGCD = "priority", true
+    cooldowns["Psychic Scream"] = { now - 10, 30, 1 } -- 20 s left
+    cooldowns.Dispersion = { now - 26, 30, 1 }       -- 4 s left
+    cooldowns.Penance = { now - 0.5, 1.5, 1 }        -- 1.0 s GCD (stays in ready bucket)
+    CDM.Rebuild()
+    tick(0.25)
+    local xSilence = elSilence.points[1][4]
+    local xPenance = elPenance.points[1][4]
+    local xDisp = elDisp.points[1][4]
+    local xScream = elScream.points[1][4]
+    assert(xSilence < xPenance and xPenance < xDisp and xDisp < xScream,
+        "priority sort order: interrupt < ready/GCD < short CD < long CD")
+
+    -- Restore mocks and remove temporary test group
+    UnitHealth = savedHealth
+    UnitCastingInfo, UnitChannelInfo, IsSpellInRange = savedCast, savedChannel, savedRange
+    combat = savedCombat
+    fire(combat and "PLAYER_REGEN_DISABLED" or "PLAYER_REGEN_ENABLED")
+    cooldowns.Penance, cooldowns.Dispersion, cooldowns["Psychic Scream"] = nil, nil, nil
+    spells[47585], spells[15487], spells[8122] = nil, nil, nil
+    for i = #book, 1, -1 do
+        if book[i] == "Dispersion" or book[i] == "Silence" or book[i] == "Psychic Scream" then table.remove(book, i) end
+    end
+    CDM.DeleteGroup(cid)
+    fire("PLAYER_LOGIN")
+end
+-- Per-spell showSwipe / showTimer overrides and conditional glowWhen ("ready", "active", "expiring", "missing")
+do
+    local pid = CDM.CreateGroup("PerSpell", "icons")
+    local pg = CDM.Group(pid)
+    pg.items = {}
+    CDM.AddItem(pid, "cooldown", 47540) -- 1: Penance
+    CDM.AddItem(pid, "buff", 33151)     -- 2: Surge of Light
+    CDM.AddItem(pid, "debuff", 589)     -- 3: Shadow Word: Pain
+    local eCd, eBuff, eDot = pg.items[1], pg.items[2], pg.items[3]
+    spells[589] = { "Shadow Word: Pain", "swp-icon" }
+    eDot.showMissing = true
+
+    -- 1) Per-spell showSwipe / showTimer overrides
+    cooldowns.Penance = { now - 2, 10, 1 }
+    pg.showSwipe, pg.showTimer = true, true
+    CDM.Rebuild()
+    local pc = _G["ForeverStockUICDM" .. pid]
+    local elCd = pc.elements[1]
+    assert(elCd.cooldown:IsShown() and elCd.timer.text ~= "", "group defaults show swipe and timer")
+
+    eCd.showSwipe, eCd.showTimer = "off", "off"
+    CDM.Rebuild()
+    assert(not elCd.cooldown:IsShown() and elCd.timer.text == "", "entry 'off' hides swipe and timer")
+
+    pg.showSwipe, pg.showTimer = false, false
+    eCd.showSwipe, eCd.showTimer = "on", "on"
+    CDM.Rebuild()
+    assert(elCd.cooldown:IsShown() and elCd.timer.text ~= "", "entry 'on' shows swipe and timer")
+
+    eCd.showSwipe, eCd.showTimer = "", ""
+    CDM.Rebuild()
+    assert(not elCd.cooldown:IsShown() and elCd.timer.text == "", "entry '' inherits group off")
+    pg.showSwipe, pg.showTimer = true, true
+
+    -- 2) glowWhen = "ready"
+    eCd.glowWhen = "ready"
+    CDM.Rebuild()
+    assert(not elCd.foreverGlow or not elCd.foreverGlow:IsShown(), "ready glow off while on cooldown")
+    cooldowns.Penance = { 0, 0, 1 }
+    CDM.Rebuild()
+    assert(elCd.foreverGlow and elCd.foreverGlow:IsShown()
+        and math.abs(elCd.foreverGlow.texture.color[1] - CDM.glowColors.proc[1]) < 1e-6,
+        "ready glow on with proc colour when ready")
+
+    -- 3) glowWhen = "active" (on buff and on cooldown's activeAura)
+    eCd.glowWhen = ""
+    eBuff.glowWhen = "active"
+    local savedAura1 = auras.player.HELPFUL[1]
+    auras.player.HELPFUL[1] = { name = "Surge of Light", icon = "x", count = 1, duration = 10,
+        expiration = now + 8, caster = "player", id = 33151 }
+    fire("UNIT_AURA", "player")
+    CDM.Rebuild()
+    local elBuff = pc.elements[2]
+    assert(elBuff.foreverGlow and elBuff.foreverGlow:IsShown()
+        and math.abs(elBuff.foreverGlow.texture.color[2] - pg.activeColor[2]) < 1e-6,
+        "active glow on while buff is up")
+    assert(elBuff.popFrame and elBuff.popFrame:IsShown(), "active glow triggers pop once")
+    tick(0.35)
+
+    eCd.glowWhen = "active"
+    eCd.activeAura = "33151"
+    CDM.Rebuild()
+    assert(elCd.foreverGlow and elCd.foreverGlow:IsShown(), "cooldown with activeAura glows when active")
+
+    -- 4) glowWhen = "expiring"
+    eBuff.glowWhen = "expiring"
+    eBuff.warn = 3
+    auras.player.HELPFUL[1].expiration = now + 7
+    fire("UNIT_AURA", "player")
+    CDM.Rebuild()
+    assert(not elBuff.foreverGlow:IsShown(), "expiring glow off with 7s left")
+    auras.player.HELPFUL[1].expiration = now + 2
+    fire("UNIT_AURA", "player")
+    CDM.Rebuild()
+    assert(elBuff.foreverGlow and elBuff.foreverGlow:IsShown()
+        and math.abs(elBuff.foreverGlow.texture.color[1] - CDM.glowColors.warn[1]) < 1e-6,
+        "expiring glow on with warn colour in last 3s")
+
+    -- 5) glowWhen = "missing"
+    eDot.glowWhen = "missing"
+    CDM.Rebuild()
+    local elDot = pc.elements[3]
+    assert(elDot.foreverGlow and elDot.foreverGlow:IsShown()
+        and math.abs(elDot.foreverGlow.texture.color[1] - CDM.glowColors.warn[1]) < 1e-6,
+        "missing glow on when debuff absent on target")
+
+    auras.player.HELPFUL[1] = savedAura1
+    fire("UNIT_AURA", "player")
+    cooldowns.Penance = nil
+    CDM.DeleteGroup(pid)
+    fire("PLAYER_LOGIN")
+end
+-- New combat features: aura/stacks cond, translucent GCD, smooth slide, press anim, keybinds,
+-- manual + stackCooldowns, disabled EditMode hiding, lethal execute highlight
+do
+    local savedAction, savedBind = GetActionInfo, GetBindingKey
+    local savedMaxHp, savedHealth = UnitHealthMax, UnitHealth
+    local savedAura1 = auras.player.HELPFUL[1]
+    local targetHp, targetMaxHp = 50000, 50000
+    UnitHealthMax = function(u) return u == "target" and targetMaxHp or 100 end
+    UnitHealth = function(u) return u == "target" and targetHp or 100 end
+    GetActionInfo = function(slot)
+        if slot == 1 then return "spell", 47540 end
+    end
+    GetBindingKey = function(cmd)
+        if cmd == "ACTIONBUTTON1" then return "SHIFT-Q" end
+    end
+    CDM.InvalidateKeybinds()
+
+    spells[32379] = { "Shadow Word: Death", "swd-icon" }
+    book[#book + 1] = "Shadow Word: Death"
+    fire("PLAYER_LOGIN")
+
+    local fid = CDM.CreateGroup("Features8", "icons")
+    local fg = CDM.Group(fid)
+    fg.items = {}
+    CDM.AddItem(fid, "cooldown", 47540) -- 1: Penance
+    CDM.AddItem(fid, "cooldown", 32379) -- 2: Shadow Word: Death (execute)
+    CDM.AddItem(fid, "cooldown", 17)    -- 3: Power Word: Shield
+    local e1, e2, e3 = fg.items[1], fg.items[2], fg.items[3]
+    CDM.Rebuild()
+    local fc = _G["ForeverStockUICDM" .. fid]
+    local el1, el2, el3 = fc.elements[1], fc.elements[2], fc.elements[3]
+
+    -- 1) Aura/stacks condition + stack count on skill icon
+    e1.glowWhen = "aura"
+    e1.condAura = 33151
+    e1.condUnit = "player"
+    e1.condStacks = 3
+    auras.player.HELPFUL[1] = { name = "Surge of Light", icon = "x", count = 2, duration = 10,
+        expiration = now + 8, caster = "player", id = 33151 }
+    fire("UNIT_AURA", "player")
+    CDM.Rebuild()
+    assert(el1.count.text == 2, "aura stack count shown on skill icon")
+    assert(not el1.foreverGlow or not el1.foreverGlow:IsShown(), "aura cond does not glow below threshold")
+    auras.player.HELPFUL[1].count = 3
+    fire("UNIT_AURA", "player")
+    CDM.Rebuild()
+    assert(el1.count.text == 3 and el1.foreverGlow and el1.foreverGlow:IsShown(), "aura cond glows at >= X stacks")
+    e1.condStacks = 0
+    auras.player.HELPFUL[1].count = 0
+    fire("UNIT_AURA", "player")
+    CDM.Rebuild()
+    assert(el1.foreverGlow and el1.foreverGlow:IsShown(), "aura cond with 0 stacks glows when present")
+    e1.glowWhen, e1.condAura = "", ""
+    auras.player.HELPFUL[1] = savedAura1
+    fire("UNIT_AURA", "player")
+
+    -- 2) Translucent dark GCD spiral without centre numbers vs full personal CD
+    fg.showGCD = true
+    cooldowns.Penance = { now - 0.5, 1.5, 1 }
+    CDM.Rebuild()
+    assert(el1.cooldown:IsShown() and el1.cooldown:GetAlpha() < 0.6 and el1.timer.text == ""
+        and math.abs(el1.texture.color[1] - 1) < 1e-6, "GCD uses translucent spiral, bright icon, no numbers")
+    cooldowns.Penance = { now - 2, 10, 1 }
+    CDM.Rebuild()
+    assert(el1.cooldown:GetAlpha() == 1 and el1.timer.text ~= "", "personal CD uses full spiral and timer")
+    cooldowns.Penance = nil
+
+    -- 3) Keybind label in top-right corner
+    CDM.Rebuild()
+    assert(el1.keybind and el1.keybind.text == "S-Q", "keybind formatted on icon")
+    fg.showKeybind = false
+    CDM.Rebuild()
+    assert(el1.keybind.text == "", "keybind hidden when showKeybind = false")
+    fg.showKeybind = true
+
+    -- 4) Manual list order + stackCooldowns = true + smooth slide animation
+    fg.sort, fg.stackCooldowns, fg.animateMove = "manual", true, true
+    CDM.Rebuild()
+    tick(0.25)
+    local x1Start = el1.points[1][4]
+    local x2Start = el2.points[1][4]
+    assert(x1Start < x2Start, "ready manual order: 1 before 2")
+    cooldowns.Penance = { now - 2, 10, 1 }
+    CDM.Rebuild()
+    tick(0.05) -- mid-slide
+    local xMid = el1.points[1][4]
+    assert(xMid > x1Start, "icon slides smoothly toward tail")
+    tick(0.25) -- finished
+    assert(el1.points[1][4] > el2.points[1][4] and el1.points[1][4] > el3.points[1][4],
+        "cooldown moved to right tail while keeping ready order")
+    cooldowns.Penance = nil
+    CDM.Rebuild()
+    tick(0.05)
+    assert(el1:GetFrameLevel() > el2:GetFrameLevel(), "icon moving forward rises above neighbours")
+    tick(0.25)
+    assert(el1.points[1][4] == x1Start, "ready skill returns to its original manual list position")
+
+    -- 4b) Glowing color-matched leading edge along the dark cooldown spiral
+    assert(not el1.cdEdge or not el1.cdEdge:IsShown(), "no spiral edge when ready")
+    cooldowns.Penance = { now - 0.5, 1.5, 1 } -- GCD: no personal spiral edge
+    CDM.Rebuild()
+    assert(not el1.cdEdge or not el1.cdEdge:IsShown(), "no spiral edge on GCD")
+    cooldowns.Penance = { now - 3, 12, 1 } -- 25% progress (3 o'clock): pointing right
+    CDM.Rebuild()
+    assert(el1.cdEdge and el1.cdEdge:IsShown(), "spiral edge shown on personal cooldown")
+    local _, _, _, ex, ey = el1.cdEdge:GetPoint(1)
+    assert(ex > 0 and math.abs(ey) < 0.01, "25% cooldown edge points right (3 o'clock)")
+    local midAlpha = el1.cdEdge.color[4]
+    cooldowns.Penance = { now - 9.6, 12, 1 } -- 80% progress, 2.4s left (inside wake window)
+    CDM.Rebuild()
+    local _, _, _, ex2, ey2 = el1.cdEdge:GetPoint(1)
+    assert(ex2 < 0 and ey2 > 0 and el1.cdEdge.color[4] > midAlpha,
+        "80% cooldown edge points upper-left and brightens in wake window")
+    fg.showSwipe = false
+    CDM.Rebuild()
+    assert(not el1.cdEdge:IsShown(), "spiral edge hidden when swipe is disabled")
+    fg.showSwipe = true
+    cooldowns.Penance = nil
+    CDM.Rebuild()
+    tick(0.25)
+    assert(not el1.cdEdge:IsShown(), "spiral edge hidden when cooldown ends")
+
+    -- 5) Press animation on UNIT_SPELLCAST_SENT
+    fire("UNIT_SPELLCAST_SENT", "player", "Penance")
+    assert(el1.pressFlash and el1.pressFlash:IsShown(), "pressFlash shown on cast sent")
+    tick(0.08)
+    assert(el1.texture.points[1][2] > 2, "icon texture shrinks inward mid-press")
+    tick(0.15)
+    assert(not el1.pressFlash:IsShown() and el1.texture.points[1][2] == 2, "press animation restores inset")
+
+    -- 6) Lethal execute highlight + 0..100% guard
+    CDM.RecordDamage("Shadow Word: Death", 2500)
+    targetMaxHp, targetHp = 50000, 4000
+    CDM.Rebuild()
+    assert(not el2.foreverGlow or not el2.foreverGlow:IsShown(), "no execute glow above lethal hp")
+    targetHp = 2000
+    fire("UNIT_HEALTH", "target")
+    CDM.Rebuild()
+    assert(el2.foreverGlow and el2.foreverGlow:IsShown()
+        and math.abs(el2.foreverGlow.texture.color[1] - CDM.glowColors.execute[1]) < 1e-6,
+        "crimson execute glow when target hp <= lethal damage")
+    targetMaxHp, targetHp = 100, 15
+    CDM.Rebuild()
+    assert(not el2.foreverGlow:IsShown(), "0..100% target guard prevents false execute glow")
+
+    -- Custom executeGlow on any spell
+    targetMaxHp, targetHp = 50000, 1500
+    CDM.RecordDamage("Penance", 2000)
+    e1.executeGlow = true
+    CDM.Rebuild()
+    assert(el1.foreverGlow and el1.foreverGlow:IsShown(), "custom executeGlow highlights lethal spell")
+
+    -- 7) Disabled group hidden in Edit Mode (isActive == false)
+    local savedReg = ui.RegisterEditFrame
+    local fakeEntry = {}
+    if not savedReg then ui.RegisterEditFrame = function() return fakeEntry end end
+    local eid = CDM.CreateGroup("EditHide", "icons")
+    local eg = CDM.Group(eid)
+    CDM.Rebuild()
+    local ec = _G["ForeverStockUICDM" .. eid]
+    assert(ec.editEntry and ec.editEntry.isActive() == true, "enabled group active in Edit Mode")
+    eg.enabled = false
+    CDM.Rebuild()
+    assert(ec.editEntry.isActive() == false and not ec:IsShown(), "disabled group hidden in Edit Mode")
+    CDM.DeleteGroup(eid)
+    ui.RegisterEditFrame = savedReg
+
+    -- Restore mocks
+    GetActionInfo, GetBindingKey = savedAction, savedBind
+    UnitHealthMax, UnitHealth = savedMaxHp, savedHealth
+    CDM.InvalidateKeybinds()
+    spells[32379] = nil
+    for i = #book, 1, -1 do if book[i] == "Shadow Word: Death" then table.remove(book, i) end end
+    CDM.DeleteGroup(fid)
+    fire("PLAYER_LOGIN")
 end
 -- load conditions
 group.load.when = "combat"
@@ -1183,9 +1721,36 @@ do
             end
             assert(essentialCount >= 2, class .. " tree " .. tree .. " has its own cooldowns")
         end
+        local procCount = 0
+        for _, e in ipairs(CDM.PresetItems("essential", class)) do
+            if e.condAura and e.condAura ~= "" then procCount = procCount + 1 end
+        end
+        assert(procCount >= 1, class .. " has proc glow on skill icons")
+        for _, e in ipairs(CDM.PresetItems("bars", class)) do
+            if e.kind == "debuff" then
+                assert(e.unit == "target" and e.showMissing == true, class .. " bars debuff defaults to target + showMissing")
+            end
+        end
         assert(total > 20, class)
     end
     assert(classes == 10, "all ten classes")
+
+    -- Self-debuff proc condition (e.g. Arcane Blast stacks on player -> Arcane Barrage stacks + glow at 4)
+    do
+        local abEntry = { kind = "cooldown", spell = 17, condAura = "36032", condUnit = "player",
+            condStacks = 4, condShowStacks = true, glowWhen = "aura" }
+        auras.player.HARMFUL[1] = { name = "Arcane Blast", icon = "ab", count = 3, duration = 6, expiration = now + 6, caster = "player", id = 36032 }
+        fire("UNIT_AURA", "player")
+        local rr = {}
+        CDM.Evaluate(presetGroup("essential"), abEntry, rr, now)
+        assert(rr.show and rr.count == 3 and not rr.glow, "self-debuff stacks shown on skill icon before threshold")
+        auras.player.HARMFUL[1].count = 4
+        fire("UNIT_AURA", "player")
+        CDM.Evaluate(presetGroup("essential"), abEntry, rr, now)
+        assert(rr.show and rr.count == 4 and rr.glow, "self-debuff triggers glow at stack threshold")
+        auras.player.HARMFUL[1] = nil
+        fire("UNIT_AURA", "player")
+    end
 
     -- restore deleted groups and entries; the user's own stay
     local count = #CDM.Groups()
@@ -1309,10 +1874,12 @@ do
     assert(container:GetWidth() == 76, "an unplaced group is as wide as its visible icons")
     container.editEntry = { config = { position = { -300, -200 } } }
     CDM.Rebuild()
+    tick(0.25)
     assert(container:GetWidth() == 116, "a placed group keeps the Edit Mode box")
     assert(select(4, container.elements[1]:GetPoint(1)) == 20, "visible icons are centred in the box")
     group.grow = "RIGHT"
     CDM.Rebuild()
+    tick(0.25)
     assert(select(4, container.elements[1]:GetPoint(1)) == 0, "growth to the right starts at the left edge")
     group.grow = "CENTER"
     container.editEntry = nil
@@ -1336,6 +1903,24 @@ do
     -- auto-adaptation off: every tree of the class shows
     local discipline = { kind = "cooldown", spell = 47540, class = "PRIEST", spec = 1 }
     assert(not CDM.EntryActive(discipline))
+    -- Edit Mode: off-spec icons (e.g. spec 1 while in spec 3) must NOT appear in Edit Mode or inflate its box
+    local editId = CDM.CreateGroup("EditSpecFilter", "icons")
+    local editGroup = CDM.Group(editId)
+    CDM.AddItem(editId, "cooldown", 8092)   -- Shadow (current tree 3)
+    local i2 = CDM.AddItem(editId, "cooldown", 47540) -- Discipline (off-spec)
+    local i3 = CDM.AddItem(editId, "cooldown", 34861) -- Holy (off-spec)
+    editGroup.items[i2].spec = 1
+    editGroup.items[i3].spec = 3
+    CDM.SetEdit(true)
+    tick(0.25)
+    local editCont = _G["ForeverStockUICDM" .. editId]
+    assert(editCont.shown and editCont.elements[1]:IsShown(), "current spec icon shown in Edit Mode")
+    assert(not editCont.elements[2]:IsShown() and not editCont.elements[3]:IsShown(),
+        "off-spec icons are hidden in Edit Mode")
+    assert(editCont:GetWidth() == 36, "Edit Mode box fits only active spec icons")
+    CDM.SetEdit(false)
+    CDM.DeleteGroup(editId)
+
     Suite.Part("cdm").autoAdapt = false
     CDM.SettingsChanged()
     assert(CDM.EntryActive(discipline), "without auto-adaptation trees are not filtered")
@@ -1374,20 +1959,19 @@ do
     assert(cdmPage and not cdmPage.sectionTabs, "the cooldown manager page lists its parts instead of tabs")
     local cdmIds = {}
     for i, item in ipairs(cdmPage.listItems) do cdmIds[item.section.id] = i end
-    for _, id in ipairs({ "overview", "adapt", "modes", "sounds", "groups", "look", "display", "states", "bars",
-        "groupSound", "load", "spells", "entry", "signals" }) do
+    assert(#cdmPage.listItems == 5, "simplified cooldown manager has 5 items")
+    for _, id in ipairs({ "overview", "look", "combat", "groups", "spells" }) do
         assert(cdmIds[id], "cooldown manager item " .. id)
     end
     assert(cdmPage.listItems[1].section.overview and cdmPage.activeItem == 1, "the overview opens first")
-    cdmPage:SelectItem(cdmIds.load)
-    assert(cdmPage.activeItem == cdmIds.load and cdmPage.listItems[cdmIds.load].container.shown
+    cdmPage:SelectItem(cdmIds.combat)
+    assert(cdmPage.activeItem == cdmIds.combat and cdmPage.listItems[cdmIds.combat].container.shown
         and not cdmPage.listItems[1].container.shown, "a list click opens its item")
-    -- Module settings are schema options on the profile part: the item gets a dot and can be reset.
+    -- Module settings are schema options on the profile part and can be changed and reset.
     ui.SetOption("cooldowns", "modeButton", false)
     assert(CDM.Data().modeButton == false, "the mode button switch writes into the profile")
-    assert(cdmPage.listItems[cdmIds.modes].button.dot.shown, "a dot on the changed item")
     ui.ResetOption("cooldowns", "modeButton")
-    assert(CDM.Data().modeButton == true and ui.IsDefault("cooldowns", "role"))
+    assert(CDM.Data().modeButton == true and ui.IsDefault("cooldowns", "mode"))
     -- Every block follows the chosen group.
     local second = CDM.Groups()[2]
     CDM.OpenGroup(second.id)
@@ -1413,6 +1997,20 @@ do
     sizeRow.access.set(41)
     assert(second.size == 41, "a group row writes into the chosen group")
     second.size = before
+    local groupToggle
+    local function findToggle(frame)
+        for _, child in ipairs(frame.children or {}) do
+            if child.toggle and child.toggle.group == second then groupToggle = groupToggle or child.toggle end
+            findToggle(child)
+        end
+    end
+    cdmPage:SelectItem(cdmIds.groups)
+    findToggle(cdmPage.listItems[cdmIds.groups].container)
+    assert(groupToggle and second.enabled == true, "group list row has enable checkbox")
+    groupToggle:Click()
+    assert(second.enabled == false, "clicking group row checkbox disables the group")
+    groupToggle:Click()
+    assert(second.enabled == true, "clicking group row checkbox re-enables the group")
     for i = 1, #cdmPage.listItems do cdmPage:SelectItem(i) end
     cdmPage:SelectItem(cdmIds.overview)
 end
@@ -1561,6 +2159,55 @@ do
     assert(sampleB.deco.ready.texture == RF.ReadyTexture("notready") and not sampleB.deco.leader.shown,
         "the ready item shows the answer only")
     if RF.previews[#RF.previews] == sampleB then table.remove(RF.previews) end
+    -- A party has one crown even if UnitIsPartyLeader says yes for everyone (two crowns seen in game).
+    do
+        local raidCount, partyCount, exists = GetNumRaidMembers, GetNumPartyMembers, UnitExists
+        GetNumRaidMembers = function() return 0 end
+        GetNumPartyMembers = function() return 2 end
+        UnitExists = function(u) return u == "party1" or u == "party2" or exists(u) end
+        UnitIsPartyLeader = function() return 1 end
+        GetPartyLeaderIndex = function() return 1 end
+        IsPartyLeader = function() return nil end
+        local function leaders()
+            RF.ReadRanks()
+            local list = {}
+            for guid, value in pairs(RF.ranks) do list[#list + 1] = guid .. "=" .. value end
+            return table.concat(list, " ")
+        end
+        assert(leaders() == "GUID-party1=2", "the party leader by GetPartyLeaderIndex, one crown")
+        GetPartyLeaderIndex = function() return 0 end
+        IsPartyLeader = function() return 1 end
+        assert(leaders() == "GUID-player=2", "index 0: the player leads")
+        GetPartyLeaderIndex, IsPartyLeader = nil, nil
+        UnitIsPartyLeader = function(u) return u == "party2" end
+        assert(leaders() == "GUID-party2=2", "without the index: the first UnitIsPartyLeader")
+        UnitIsPartyLeader = nil
+        GetNumRaidMembers, GetNumPartyMembers, UnitExists = raidCount, partyCount, exists
+        RF.ReadRanks()
+    end
+    -- The client's crown under another name, found by its picture: no own crown on any button.
+    assert(d2.leader.shown and d3.leader.shown and not RF.clientLeaderSeen, "own crown and flag before")
+    local clientCrown = others[3]:CreateTexture()
+    clientCrown:SetTexture("Interface\\GroupFrame\\UI-Group-LeaderIcon")
+    others[3].GetRegions = function() return clientCrown end
+    fire("RAID_ROSTER_UPDATE")
+    tick(0.05)
+    tick(0.05)   -- the buttons drawn before the client's crown was found step back on the next frame
+    assert(RF.clientLeaderSeen and not d2.leader.shown and not d3.leader.shown,
+        "the client draws crowns: none of ours, even where the two disagree")
+    assert(clientCrown.points[1] and clientCrown.points[1][1] == "TOPLEFT" and clientCrown.width == 12,
+        "the client's crown takes the place from the settings")
+    assert(RF.DescribeLeaders():find("client crowns: [^;]*%(raid3%)")
+        and RF.DescribeBadges():find("client leader=picture", 1, true), "/fuiraid names the client's crown")
+    cfgB.rfLeader = false
+    RF.Apply()
+    tick(0.05)
+    assert(clientCrown.alpha == 0, "turned off: the client's crown is faded")
+    cfgB.rfLeader = true
+    RF.Apply()
+    others[3].GetRegions, others[3].foreverClientLeader, RF.clientLeaderSeen = nil, nil, nil
+    -- An even number of frames: the scroll redraw test further down only passes on one parity of frames.
+    tick(0.05)
     -- out of the raid: no badges left
     GetNumRaidMembers, GetRaidRosterInfo, GetReadyCheckStatus = realRaid, realInfo, realStatus
     fire("RAID_ROSTER_UPDATE")
@@ -1980,7 +2627,11 @@ binder.scripts.OnKeyDown(binder, "F")
 assert(bindings.F == "MULTIACTIONBAR1BUTTON2" and bindings["А"] == "MULTIACTIONBAR1BUTTON2")
 ActionButton3.scripts.OnEnter(ActionButton3)
 binder.scripts.OnKeyDown(binder, "BACKSPACE")
-assert(not GetBindingKey("ACTIONBUTTON3"), "Backspace clears the slot")
+assert(bindings.BACKSPACE == "ACTIONBUTTON3", "Backspace binds as a normal key")
+binder.scripts.OnKeyDown(binder, "DELETE")
+assert(bindings.DELETE == "ACTIONBUTTON3", "Delete binds as a normal key")
+binder.scripts.OnKeyDown(binder, "ESCAPE")
+assert(not GetBindingKey("ACTIONBUTTON3") and KB.IsActive(), "Esc clears hovered slot and keeps mode open")
 combat = true
 binder.scripts.OnKeyDown(binder, "G")
 assert(bindings.G == nil, "no binding in combat")
@@ -1990,8 +2641,9 @@ assert(not KB.IsActive(), "combat closes the mode")
 SlashCmdList.FOREVERUIBIND("")
 assert(KB.IsActive())
 ActionButton1.scripts.OnEnter(ActionButton1)
+binder.scripts.OnLeave(binder)
 binder.scripts.OnKeyDown(binder, "ESCAPE")
-assert(not KB.IsActive() and not ForeverStockUIKeyBinder:IsShown(), "Esc leaves the mode")
+assert(not KB.IsActive() and not ForeverStockUIKeyBinder:IsShown(), "Esc off a slot leaves the mode")
 
 ---------------------------------------------------------------------------------------------------
 -- Options window: right drag resizes width and height, pages follow the new width
