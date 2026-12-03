@@ -801,6 +801,48 @@ check(inBag[10] and inBag[20], "learned bag: trade goods moved in")
 for id in pairs(inBag) do check(tradeOrGem(id), "learned bag: only accepted items inside (" .. id .. ")") end
 check(B.Start("bags") and runUntilIdle() and (prints[#prints] or ""):find("уже в порядке", 1, true),
     "learned bag: second run already in order")
+
+-- (c) 2026-12-04, from the user's saved data: plain «Сумка из ткани Пустоты» bags got a learned crafting rule
+-- (a refusal with another cause) that later accepted weapons and armour. The bags became their own pool that the
+-- planner filled first, so the backpack was left empty between groups. A rule that accepts gear is dropped.
+fresh()
+settings.bagSortCustomBags = { [21841] = { name = "Сумка из ткани Пустоты", deny = {}, denyItems = {},
+    accept = { ["Расходуемые"] = true, ["Разное"] = true, ["Оружие"] = true, ["Доспехи"] = true,
+        ["Хозяйственные товары"] = true, ["Задания"] = true } } }
+container(0, 4) container(1, 4) container(2, 4)
+bagItems[1] = { 21841, "Сумка из ткани Пустоты" }
+bagItems[2] = { 21841, "Сумка из ткани Пустоты" }
+place(1, 1, 80, 3) place(1, 2, 10, 5) place(1, 3, 6948, 1) place(2, 1, 1, 1) place(2, 2, 2, 1) place(2, 3, 20, 4)
+place(2, 4, 82, 2) place(1, 4, 110, 1)
+totalsBefore = worldTotals()
+check(B.Start("bags") and runUntilIdle(), "plain bag with a false rule: finished")
+check(same(totalsBefore, worldTotals()), "plain bag with a false rule: nothing lost")
+local order = { 6948, 1, 2, 20, 10, 82, 80, 110 } -- «Еда» before «Зелья» (subclass)
+for k, id in ipairs(order) do
+    local bag, slot = k <= 4 and 0 or 1, k <= 4 and k or k - 4
+    local item = world[bag].slots[slot]
+    check(item and item.id == id, ("plain bag with a false rule: %d:%d holds %d, got %s"):format(bag, slot, id,
+        tostring(item and item.id)))
+end
+check(next(contents(2)) == nil, "plain bag with a false rule: free slots at the end")
+rule = settings.bagSortCustomBags[21841]
+check(rule and rule.plain and not rule.accept, "plain bag with a false rule: rule replaced by a plain mark")
+check(B.Start("bags") and runUntilIdle() and (prints[#prints] or ""):find("уже в порядке", 1, true),
+    "plain bag with a false rule: second run already in order")
+
+-- (d) A refusal into a plain bag that holds equipment does not make it a crafting bag.
+fresh()
+settings.bagSortCustomBags = nil
+container(0, 4) container(1, 4)
+bagItems[1] = { 90003, "Обычная сумка" }
+refuseServer[1] = { [80] = true }
+place(1, 1, 3, 1) place(0, 1, 80, 2) place(0, 2, 1, 1) place(0, 3, 6948, 1) place(1, 3, 1, 1) place(0, 4, 2, 1)
+totalsBefore = worldTotals()
+check(B.Start("bags") and runUntilIdle(), "refusal in a plain bag: finished")
+check(same(totalsBefore, worldTotals()), "refusal in a plain bag: nothing lost")
+rule = settings.bagSortCustomBags and settings.bagSortCustomBags[90003]
+check(not rule or rule.plain, "refusal in a plain bag: no crafting rule learned")
+check(cursor == nil, "refusal in a plain bag: cursor empty")
 fresh()
 
 -- /fuisort scan names the resource subclasses that got no block.
