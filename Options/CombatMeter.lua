@@ -80,6 +80,19 @@ ui.RegisterOptions("meter", {
                 default = 0.25, suffix = L(" с", " s"), apply = false,
                 tooltip = L("Как часто перерисовываются числа в окнах. Меньше — плавнее, больше — дешевле.",
                     "How often the numbers in the windows are redrawn. Lower is smoother, higher is cheaper.") },
+            { "select", "meterRateTime", L("Время для «в секунду»", "Time for per-second values"), default = "fight",
+                values = {
+                    { "fight", L("Длина боя (как Details)", "Fight length (like Details)") },
+                    { "active", L("Активное время игрока (как Skada, Recount)", "Player's active time (like Skada, Recount)") } },
+                tooltip = L("Длина боя: урон каждого делится на одно и то же время, и в окнах «в секунду» порядок тот же, "
+                    .. "что по итогу. Активное время (как в Details): от первого удара или лечения игрока до конца боя, "
+                    .. "пауза от 10 с (на полях боя и аренах от 3 с) считается за 1 с, не меньше 10 с (3 с); кто вступил "
+                    .. "поздно или рано умер, может встать выше. Пока вы на поле боя или арене, все бои (и «Всё») "
+                    .. "считаются по активному времени, как в Details.", "Fight length: everyone's damage is divided by the "
+                    .. "same time, so per-second windows rank as the totals do. Active time (as in Details): from the "
+                    .. "player's first hit or heal to the end of the fight, a pause of 10 s or more (3 s in battlegrounds "
+                    .. "and arenas) counts as 1 s, at least 10 s (3 s); a late joiner or an early death may rank higher. While you are "
+                    .. "in a battleground or an arena every fight (and overall) uses the active time, as in Details.") },
         } },
         { id = "windows", title = L("Окна", "Windows"), group = G_MAIN,
             hint = L("Добавить или удалить окна урона, лечения и угрозы.", "Add or delete damage, healing and threat windows."),

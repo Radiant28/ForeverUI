@@ -115,7 +115,7 @@ ui.RegisterOptions("prd", {
         { id = "health", title = L("Здоровье", "Health"), group = G_BARS, depends = "prdShowHealth",
             hint = L("Цвет, входящее лечение, щиты и подсветка при низком здоровье.",
                 "Colour, incoming heals, shields and the low health glow."), options = {
-            { "select", "prdHealthColorMode", L("Цвет полосы", "Bar colour"), default = "class", values = {
+            { "select", "prdHealthColorMode", L("Цвет полосы", "Bar colour"), default = "gradient", values = {
                 { "class", L("Цвет класса", "Class colour") }, { "gradient", L("Градиент по здоровью", "Health gradient") },
                 { "custom", L("Свой цвет", "Custom colour") } } },
             { "color", "prdHealthColor", L("Свой цвет", "Custom colour"), default = { 0.2, 0.8, 0.2 },

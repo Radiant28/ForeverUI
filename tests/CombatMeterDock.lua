@@ -252,10 +252,12 @@ settings.meterRowGap = 0
 ui.CombatMeter.Apply()
 check(near(rowSpacing(damage), math.max(settings.meterRowHeight, settings.meterTextSize)), "no gap between bars")
 
--- DPS divides by each player's active time and ranks by the rate; the damage mode ranks by the total.
+-- DPS divides by the fight time by default (as Details) and ranks as the totals do; with meterRateTime =
+-- "active" it divides by each player's active time, at least 10 s or the whole segment when shorter (as Details),
+-- and ranks by the rate. The damage mode ranks by the total.
 local stub = ui.CombatMeterData
 local segment = { {
-    A = { name = "Alpha", class = "MAGE", total = 1000, spells = {}, activity = { time = 10 } },
+    A = { name = "Alpha", class = "MAGE", total = 1000, spells = {}, activity = { time = 20 } },
     B = { name = "Bravo", class = "ROGUE", total = 600, spells = {}, activity = { time = 3 } },
 }, {} }
 stub.GetSegment = function() return segment end
@@ -272,10 +274,52 @@ end
 damage.config.collapsed = nil
 damage.config.mode = 2
 tick()
+check(damage.rows[1].name.text == "1. Alpha" and damage.rows[2].name.text == "2. Bravo",
+    "fight-time DPS ranks as the totals")
+check(damage.rows[1].value.text == "10" and damage.rows[2].value.text == "6",
+    "fight-time DPS divides by the fight time")
+check(near(damage.rows[2].fill.w * 10, damage.rows[1].fill.w * 6), "fight-time DPS bars follow the rate")
+settings.meterRateTime = "active"
+tick()
+-- Alpha 1000 / 20 s = 50; Bravo was active 3 s, divided by the 10 s floor: 600 / 10 = 60.
 check(damage.rows[1].name.text == "1. Bravo" and damage.rows[2].name.text == "2. Alpha", "DPS ranks by the rate")
-check(damage.rows[1].value.text == "200" and damage.rows[2].value.text == "100",
-    "DPS divides by the active time, not the fight time")
-check(near(damage.rows[2].fill.w * 2, damage.rows[1].fill.w), "DPS bars follow the rate")
+check(damage.rows[1].value.text == "60" and damage.rows[2].value.text == "50",
+    "DPS divides by the active time with the 10 s floor, not the fight time")
+check(near(damage.rows[2].fill.w * 6, damage.rows[1].fill.w * 5), "DPS bars follow the rate")
+-- A live 5 s fight is shorter than the floor: Bravo is divided by the fight so far, 600 / 5 = 120 (as Details).
+local live = true
+stub.IsLive = function() return live end
+stub.GetDuration = function() return 5 end
+tick()
+check(damage.rows[1].value.text == "120" and damage.rows[2].value.text == "50",
+    "a live fight shorter than the floor divides by the fight time")
+-- Once that fight has ended, Details divides by the 10 s floor: 600 / 10 = 60.
+live = false
+tick()
+check(damage.rows[1].value.text == "60" and damage.rows[2].value.text == "50",
+    "an ended short fight divides by the 10 s floor")
+-- In a battleground or an arena the floor is 3 s (as Details): 600 / 3 = 200.
+segment.pvp = true
+tick()
+check(damage.rows[1].value.text == "200" and damage.rows[2].value.text == "50", "PvP floor of 3 s")
+-- In a battleground or an arena every fight uses the active time even with "fight", by the current zone as
+-- Details does; outside it the same PvP fight uses the 5 s fight time.
+settings.meterRateTime = "fight"
+local inPvP = true
+stub.InPvP = function() return inPvP end
+tick()
+check(damage.rows[1].value.text == "200" and damage.rows[2].value.text == "50", "PvP zone switches to the active time")
+inPvP = false
+tick()
+check(damage.rows[1].name.text == "1. Alpha" and damage.rows[1].value.text == "200"
+    and damage.rows[2].value.text == "120", "the PvP fight outside PvP: the fight time")
+-- A PvE fight seen in a battleground: the active time with the PvE floor of 10 s.
+inPvP, segment.pvp = true, nil
+tick()
+check(damage.rows[1].value.text == "60" and damage.rows[2].value.text == "50", "a PvE fight seen in PvP: active time")
+stub.InPvP = nil
+settings.meterRateTime = "active"
+stub.GetDuration = function() return 100 end
 damage.config.mode = 1
 tick()
 check(damage.rows[1].name.text == "1. Alpha" and damage.rows[1].value.text == "1k", "damage ranks by the total")

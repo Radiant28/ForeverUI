@@ -54,6 +54,8 @@ SkinExtras.lua
 WindowSkin.lua
 BagAero.lua
 CastBarOptions.lua
+CombatMeterAbsorbs.lua
+CombatMeterBosses.lua
 CombatMeterData.lua
 CombatMeterGroups.lua
 CombatMeter.lua

@@ -220,10 +220,24 @@ local function playerIcon(texture, class)
     end
 end
 
--- DPS/HPS divide by the player's active time (as Skada and Recount do); rows without it
--- (demo rows) fall back to the segment time.
+-- The DPS/HPS divisor (meterRateTime). "fight" (default, as Details): the segment time, the same for everyone,
+-- so the per-second windows rank as the totals do. "active": the player's own active time, never under
+-- MIN_ACTIVE seconds (MIN_ACTIVE_PVP in battlegrounds and arenas), exactly as Details' activity time: while the
+-- fight goes on and is still shorter than that, the fight time; once it has ended, the floor even for a shorter
+-- fight (the number drops after the fight, as in Details). Rows without activity (demo rows) fall back to the
+-- segment time.
+-- While the player is in a battleground or an arena every window uses the active time, past fights and "overall"
+-- included, as Details switches to it by the current zone. The 3 s floor follows the fight's own zone (Details
+-- marks the players created there).
+local MIN_ACTIVE, MIN_ACTIVE_PVP = 10, 3
 local function actorTime(actor, window)
-    return data.ActorTime and data.ActorTime(actor) or window.duration
+    local pvpZone = data.InPvP and data.InPvP()
+    local active = (pvpZone or settings and settings.meterRateTime == "active") and data.ActorTime
+        and data.ActorTime(actor)
+    if not active then return window.duration end
+    local floor = window.combat and window.combat.pvp and MIN_ACTIVE_PVP or MIN_ACTIVE
+    if data.IsLive and data.IsLive(window.combat) then floor = math.min(floor, window.duration) end
+    return math.max(active, floor)
 end
 
 local function rateOf(actor, window)

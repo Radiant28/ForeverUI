@@ -14,16 +14,52 @@ local minionMask = 0x7000
 local HOLD = 10
 -- Out of everyone's combat a segment ends this long after its last event.
 local IDLE = 5
--- Active time of a player (the DPS/HPS divisor): the gap between two of their events counts in full
--- up to this many seconds; a longer pause adds only this much.
-local ACTIVE_GAP = 3.5
+-- Active time of a player (the DPS/HPS divisor), as Details' activity time: from the player's first event to now
+-- (or to the end of the fight); a pause of PAUSE seconds or more without their events counts as 1 s (in
+-- battlegrounds and arenas PVP_PAUSE). While such a pause lasts the time stands still.
+local PAUSE, PVP_PAUSE = 10, 3
 local damageEvents = {
     SPELL_DAMAGE = true, SPELL_PERIODIC_DAMAGE = true, RANGE_DAMAGE = true,
     DAMAGE_SHIELD = true, DAMAGE_SPLIT = true, SPELL_BUILDING_DAMAGE = true,
 }
+-- Misses (dodge, parry, resist, a hit fully absorbed...) deal nothing but are activity, as Details counts them.
+local missEvents = {
+    SWING_MISSED = true, RANGE_MISSED = true, SPELL_MISSED = true, SPELL_PERIODIC_MISSED = true,
+    SPELL_BUILDING_MISSED = true, DAMAGE_SHIELD_MISSED = true,
+}
+-- Shields as healing (as Details): absorb auras on friendly units, by target GUID, in the order the client spends
+-- them (CombatMeterAbsorbs.lua). A removed shield stays usable this long: its last absorb comes after the removal.
+local absorbs = ui.CombatMeterAbsorbs or { spells = {}, fireWard = {}, frostWard = {}, shadowWard = {},
+    rank = function() return 0 end }
+local SHIELD_LINGER = 0.1
+-- "Overall" as Details: a fight joins it when it ends; inside an instance a fight of OVERALL_MIN seconds or less does
+-- not (minimum_overall_combat_time). A raid fight with a new boss clears it first (overall_clear_newboss): raid boss
+-- NPC IDs from Details (CombatMeterBosses.lua).
+local OVERALL_MIN = 10
+-- Inside an instance a fight shorter than this is thrown away (not in history, not in "overall"), unless there is no
+-- earlier fight to show (Details' minimum_combat_time).
+local FIGHT_MIN = 5
+local bosses = ui.CombatMeterBosses or {}
+local npcControl = COMBATLOG_OBJECT_CONTROL_NPC or 0x200
+local lastBoss, lastBoss2
+-- A boss seen before the group's first hit (it hit first) names the fight that starts next.
+local pendingBoss
+local shields = {}
 local members, pets, summons = {}, {}, {}
 local active, latest, entered, leftAt
-local overall = { {}, {}, activity = {}, elapsed = 0 }
+-- A segment: damage rows [1], healing rows [2] and the players' active time of each (activity[kind][guid]);
+-- pvp: fought in a battleground or an arena.
+local function newSegment(started, now)
+    local pvp
+    if IsInInstance then
+        local _, kind = IsInInstance()
+        pvp = kind == "pvp" or kind == "arena"
+    end
+    return { {}, {}, activity = { {}, {} }, started = started, last = now, pvp = pvp }
+end
+local activityTime
+local overall = newSegment()
+overall.elapsed = 0
 local fighting = false
 -- The player is dead (or in Feign Death) while the group still fights: the fight goes on.
 local held = false
@@ -67,12 +103,62 @@ local function memberFor(guid, name, flags)
     return member
 end
 
+local function clearOverall()
+    overall = newSegment()
+    overall.elapsed = 0
+end
+
+-- Adds an ended fight to "overall": its rows, spells, length and each player's active time (overall time is the sum
+-- of the fights', the pauses between fights are not activity).
+local function addToOverall(segment, zone)
+    local time = math.max(0, segment.ended - segment.started)
+    if zone ~= "none" and time <= OVERALL_MIN then return end
+    if segment.boss and zone == "raid" and lastBoss ~= lastBoss2 then clearOverall() end
+    overall.elapsed = overall.elapsed + time
+    for kind = 1, 2 do
+        local banks = overall.activity[kind]
+        for guid, activity in pairs(segment.activity[kind]) do
+            local bank = banks[guid] or { banked = 0 }
+            banks[guid] = bank
+            bank.banked = bank.banked + activityTime(activity)
+        end
+        local rows = overall[kind]
+        for guid, actor in pairs(segment[kind]) do
+            local row = rows[guid]
+            if not row then
+                local bank = banks[guid] or { banked = 0 }
+                banks[guid] = bank
+                row = { name = actor.name, total = 0, spells = {}, activity = bank }
+                rows[guid] = row
+            end
+            row.class = actor.class or row.class
+            row.total = row.total + actor.total
+            for key, spell in pairs(actor.spells) do
+                local sum = row.spells[key]
+                if not sum then
+                    sum = { name = spell.name, total = 0 }
+                    row.spells[key] = sum
+                end
+                sum.total = sum.total + spell.total
+            end
+        end
+    end
+end
+
 local function finishCombat(now)
     if not active then return end
     active.ended = math.max(active.last, now)
-    overall.elapsed = overall.elapsed + math.max(0, active.ended - active.started)
-    -- The pause between two fights is no activity in the overall segment.
-    for _, activity in pairs(overall.activity) do activity.last = nil end
+    local _, zone
+    if IsInInstance then _, zone = IsInInstance() end
+    zone = zone or "none"
+    -- As Details: the last two raid bosses fought; "overall" is cleared when they differ.
+    if active.boss and zone == "raid" then lastBoss2, lastBoss = lastBoss, active.boss end
+    pendingBoss = nil
+    if zone ~= "none" and active.ended - active.started < FIGHT_MIN and data.history[1] then
+        active, leftAt = nil, nil
+        return
+    end
+    addToOverall(active, zone)
     table.insert(data.history, 1, active)
     data.history[11] = nil
     latest, active, leftAt = active, nil, nil
@@ -129,43 +215,74 @@ local function duration(segment)
 end
 
 function data.GetDuration(segment)
-    if segment == overall then return overall.elapsed + duration(active) end
+    if segment == overall then return overall.elapsed end
     return duration(segment)
+end
+
+-- True while the fight of this segment goes on ("overall" only holds ended fights).
+function data.IsLive(segment)
+    return segment ~= nil and segment ~= overall and segment == active
 end
 
 function data.GetLiveDuration()
     if active and (not leftAt or held) then return duration(active) end
-    if entered then return math.max(0, GetTime() - entered) end
+    -- In combat before the group's first hit: the fight has not started yet.
+    if entered then return 0 end
 end
 
 function data.Reset()
     active, latest, leftAt, held = nil, nil, nil, false
     entered = fighting and GetTime() or nil
-    overall = { {}, {}, activity = {}, elapsed = 0 }
+    clearOverall()
     wipe(data.history)
 end
 
--- One activity per player and segment, shared by their damage and healing rows.
-local function touch(segment, member, now)
-    local activity = segment.activity[member.guid]
+local function pauseOf(segment)
+    return segment.pvp and PVP_PAUSE or PAUSE
+end
+
+-- One activity per player, segment and kind: damage (1) and healing (2) keep their own time, as in Details. It
+-- keeps the first and the last event and the time cut out of long pauses (all but 1 s of each). Like Details'
+-- clock (time(), refreshed once a second) it counts whole seconds.
+local function touch(segment, kind, member, now)
+    now = math.floor(now)
+    local byPlayer = segment.activity[kind]
+    local activity = byPlayer[member.guid]
     if not activity then
-        activity = { time = 0 }
-        segment.activity[member.guid] = activity
+        activity = { segment = segment, first = now, last = now, cut = 0 }
+        byPlayer[member.guid] = activity
+        return activity
     end
-    if activity.last and now > activity.last then
-        activity.time = activity.time + math.min(ACTIVE_GAP, now - activity.last)
+    if now > activity.last then
+        local gap = now - activity.last
+        if gap >= pauseOf(segment) then activity.cut = activity.cut + gap - 1 end
+        activity.last = now
     end
-    activity.last = now
     return activity
+end
+
+-- Seconds of an activity: up to now while the fight goes on, up to the fight's end after it. A pause at the end
+-- stops the time at the last event; once the fight has ended it adds 1 s, as in Details. "Overall" rows add up
+-- the banked time of the fights added to it.
+activityTime = function(activity)
+    if activity.banked then return activity.banked end
+    local segment = activity.segment
+    local finish = math.max(math.floor(segment.started + duration(segment)), activity.last)
+    local time
+    if finish - activity.last >= pauseOf(segment) then
+        time = activity.last - activity.first + (segment.ended and 1 or 0)
+    else
+        time = finish - activity.first
+    end
+    return math.max(0, time - activity.cut)
 end
 
 -- Seconds a row's player was active in its segment (nil for rows without activity, e.g. demo rows).
 function data.ActorTime(actor)
-    return actor and actor.activity and actor.activity.time
+    return actor and actor.activity and activityTime(actor.activity)
 end
 
-local function addAmount(segment, kind, member, id, spellName, amount, minion, now)
-    local activity = touch(segment, member, now)
+local function addAmount(segment, kind, member, id, spellName, amount, minion, activity)
     local actors = segment[kind]
     local actor = actors[member.guid]
     if not actor then
@@ -184,9 +301,134 @@ local function addAmount(segment, kind, member, id, spellName, amount, minion, n
     spell.total = spell.total + amount
 end
 
+-- Records damage (kind 1) or healing (kind 2). As Details, a fight starts at a group member's first hit on an enemy
+-- (its time is that hit's, not the player's combat start); healing outside a fight is not counted.
+local function record(kind, member, id, spellName, amount, minion, targetName)
+    local now = GetTime()
+    data.Update()
+    if not active then
+        if kind == 2 then return end
+        active = newSegment(now, now)
+        active.boss, pendingBoss = pendingBoss, nil
+    end
+    active.last = now
+    if not active.name and kind == 1 then active.name = targetName end
+    local activity = touch(active, kind, member, now)
+    addAmount(active, kind, member, id, spellName, amount, minion, activity)
+end
+
+-- Activity without an amount (a miss, a full overheal) in a fight that is going on: starts no segment.
+local function activityOnly(kind, member)
+    if not active then return end
+    touch(active, kind, member, GetTime())
+end
+
+-- The raid boss of a damage event (source or target), as Details' check_boss: NPC ID from the GUID, inside an
+-- instance only. The first boss seen names the fight's encounter.
+local function bossOf(guid, flags)
+    if type(guid) ~= "string" or type(flags) ~= "number" or band(flags, npcControl) == 0 then return end
+    return bosses[tonumber(guid:sub(8, 12), 16) or 0]
+end
+local function noteBoss(source, sourceFlags, target, targetFlags)
+    if active and active.boss or not active and pendingBoss then return end
+    local boss = bossOf(target, targetFlags) or bossOf(source, sourceFlags)
+    if not boss or not (IsInInstance and IsInInstance()) then return end
+    if active then active.boss = boss else pendingBoss = boss end
+end
+
+local function isFriendlyUnit(guid, flags)
+    return members[guid] or pets[guid] or members[summons[guid]]
+        or type(flags) == "number" and band(flags, friendly) ~= 0
+end
+
+local shieldCount = 0
+local function shieldOrder(a, b)
+    if a.id ~= b.id then
+        local ra, rb = absorbs.rank(a.id), absorbs.rank(b.id)
+        if ra ~= rb then return ra < rb end
+    end
+    return a.order < b.order
+end
+
+-- SPELL_AURA_APPLIED / _REFRESH put a shield on the target's list (a refresh makes it the newest), _REMOVED marks
+-- it gone: it still takes the absorb that comes right after the removal.
+local function trackShield(token, source, sourceName, sourceFlags, target, id, spellName)
+    local list = shields[target]
+    if token == "SPELL_AURA_REMOVED" then
+        if not list then return end
+        for _, shield in ipairs(list) do
+            if shield.guid == source and shield.id == id and not shield.gone then
+                shield.gone = GetTime()
+                return
+            end
+        end
+        return
+    end
+    if not list then
+        list = {}
+        shields[target] = list
+    end
+    shieldCount = shieldCount + 1
+    local found
+    for _, shield in ipairs(list) do
+        if shield.guid == source and shield.id == id then found = shield break end
+    end
+    if not found then
+        found = { guid = source, id = id }
+        list[#list + 1] = found
+    end
+    found.name, found.flags, found.spellName = sourceName, sourceFlags, spellName
+    found.order, found.gone = shieldCount, nil
+    table.sort(list, shieldOrder)
+end
+
+-- The shield that took an absorb of this school, as Details picks it: wards only take their own school, the Twin
+-- Val'kyr essences swallow their own school (nobody is credited), otherwise the first shield in spending order.
+local function shieldFor(target, school)
+    local list = shields[target]
+    if not list then return end
+    local now = GetTime()
+    for i = #list, 1, -1 do
+        local gone = list[i].gone
+        if gone and now - gone > SHIELD_LINGER then table.remove(list, i) end
+    end
+    school = tonumber(school) or 1
+    for _, shield in ipairs(list) do
+        local id = shield.id
+        if id == absorbs.LIGHT_ESSENCE then
+            if band(school, 0x4) == school then return end
+        elseif id == absorbs.DARK_ESSENCE then
+            if band(school, 0x20) == school then return end
+        elseif absorbs.frostWard[id] then
+            if band(school, 0x10) == school then return shield end
+        elseif absorbs.fireWard[id] then
+            if band(school, 0x4) == school then return shield end
+        elseif absorbs.shadowWard[id] then
+            if band(school, 0x20) == school then return shield end
+        else
+            return shield
+        end
+    end
+end
+
+-- Damage a shield on a friendly unit absorbed is healing done by the shield's caster (no overheal).
+local function creditShield(target, targetFlags, school, amount)
+    amount = tonumber(amount)
+    if not amount or amount <= 0 or not isFriendlyUnit(target, targetFlags) then return end
+    local shield = shieldFor(target, school)
+    if not shield then return end
+    local member = memberFor(shield.guid, shield.name, shield.flags)
+    if not member then return end
+    local minion = shield.guid ~= member.guid and (shield.name or "?") or nil
+    record(2, member, shield.id, shield.spellName or "?", amount, minion)
+end
+
 local function onCombatLog(_, token, source, sourceName, sourceFlags, target, targetName, targetFlags, ...)
     if token == "UNIT_DIED" or token == "UNIT_DESTROYED" then
-        if target then summons[target] = nil end
+        if target then
+            summons[target] = nil
+            shields[target] = nil
+        end
         return
     end
     if token == "SPELL_SUMMON" or token == "SPELL_CREATE" then
@@ -194,52 +436,81 @@ local function onCombatLog(_, token, source, sourceName, sourceFlags, target, ta
         if owner and target and target ~= owner.guid then summons[target] = owner.guid end
         return
     end
-    local healing = token == "SPELL_HEAL" or token == "SPELL_PERIODIC_HEAL"
-    if not healing and token ~= "SWING_DAMAGE" and not damageEvents[token] then return end
-    if not target or not source then return end
-    local member = memberFor(source, sourceName, sourceFlags)
-    if not member then return end
-    local isFriendly = members[target] or pets[target] or members[summons[target]]
-        or type(targetFlags) == "number" and band(targetFlags, friendly) ~= 0
-    if (healing and not isFriendly) or (not healing and isFriendly) then return end
-
-    local id, spellName, amount, excess
-    if token == "SWING_DAMAGE" then
-        id, spellName = 0, ui.russian and "Атака ближнего боя" or "Melee"
-        amount, excess = ...
-    else
-        id, spellName, _, amount, excess = ...
-    end
-    if type(amount) ~= "number" or not id or not spellName then return end
-    -- Overheal is not healing; overkill is still damage done (as Recount and Skada count it).
-    if healing then amount = amount - math.max(0, tonumber(excess) or 0) end
-    if amount <= 0 then
-        -- A full overheal is still activity of a fight that is going on.
-        if active and healing then
-            touch(active, member, GetTime())
-            touch(overall, member, GetTime())
+    if token == "SPELL_AURA_APPLIED" or token == "SPELL_AURA_REFRESH" or token == "SPELL_AURA_REMOVED" then
+        local id, spellName = ...
+        if source and target and absorbs.spells[id] then
+            trackShield(token, source, sourceName, sourceFlags, target, id, spellName)
         end
         return
     end
+    local healing = token == "SPELL_HEAL" or token == "SPELL_PERIODIC_HEAL"
+    local missed = missEvents[token]
+    local swing = token == "SWING_DAMAGE"
+    if not healing and not missed and not swing and not damageEvents[token] then return end
+    if not target or not source then return end
 
-    local now = GetTime()
-    data.Update()
-    if not active then
-        if healing and not fighting and not groupBusy() then return end
-        active = { {}, {}, activity = {}, started = entered or now, last = now }
+    -- 3.3.5a fields. Damage: amount, overkill, school, resisted, blocked, absorbed (after spellId, spellName,
+    -- spellSchool for spells). Healing: spellId, spellName, spellSchool, amount, overhealing, absorbed.
+    -- Misses: (spellId, spellName, spellSchool,) missType, amountMissed.
+    local id, spellName, school, amount, excess, absorbed, missType, missAmount
+    if swing then
+        id, spellName, school = 0, ui.russian and "Атака ближнего боя" or "Melee", 1
+        amount, excess, _, _, _, absorbed = ...
+    elseif token == "SWING_MISSED" then
+        school = 1
+        missType, missAmount = ...
+    elseif missed then
+        id, spellName, school, missType, missAmount = ...
+    elseif healing then
+        id, spellName, school, amount, excess, absorbed = ...
+    else
+        id, spellName, school, amount, excess, _, _, _, absorbed = ...
     end
-    active.last = now
-    if not active.name and not healing then active.name = targetName end
-    local kind = healing and 2 or 1
+    if missType == "ABSORB" then absorbed = missAmount end
+    if not healing then creditShield(target, targetFlags, school, absorbed) end
+    if not healing and not missed then noteBoss(source, sourceFlags, target, targetFlags) end
+
+    local member = memberFor(source, sourceName, sourceFlags)
+    if not member then return end
+    local isFriendly = isFriendlyUnit(target, targetFlags)
+    if (healing and not isFriendly) or (not healing and isFriendly) then return end
+    -- A miss at an enemy is damage activity only (as Details).
+    if missed then return activityOnly(1, member) end
+    if type(amount) ~= "number" or not id or not spellName then return end
+    -- As Details: overkill is still damage done and the part of a hit a shield absorbed is damage done too (a hit
+    -- fully absorbed is a miss); healing is the amount without overheal plus the part a heal absorb took.
+    absorbed = math.max(0, tonumber(absorbed) or 0)
+    if healing then
+        amount = amount - math.max(0, tonumber(excess) or 0) + absorbed
+    else
+        amount = amount + absorbed
+    end
+    if amount <= 0 then
+        -- A full overheal is still healing activity of a fight that is going on.
+        if healing then activityOnly(2, member) end
+        return
+    end
     local minion = source ~= member.guid and (sourceName or "?") or nil
-    addAmount(active, kind, member, id, spellName, amount, minion, now)
-    addAmount(overall, kind, member, id, spellName, amount, minion, now)
+    record(healing and 2 or 1, member, id, spellName, amount, minion, targetName)
+    if not healing then noteBoss(source, sourceFlags, target, targetFlags) end
+end
+
+-- The player is in a battleground or an arena now. Details switches every window to the activity time there, past
+-- fights and "overall" included, and back on leaving (force_activity_time_pvp).
+local inPvP = false
+local function checkZone()
+    local _, kind
+    if IsInInstance then _, kind = IsInInstance() end
+    inPvP = kind == "pvp" or kind == "arena"
+end
+function data.InPvP()
+    return inPvP
 end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "COMBAT_LOG_EVENT_UNFILTERED", "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD",
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PARTY_MEMBERS_CHANGED", "RAID_ROSTER_UPDATE",
-    "UNIT_PET", "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE" }) do
+    "UNIT_PET", "UNIT_ENTERED_VEHICLE", "UNIT_EXITED_VEHICLE", "ZONE_CHANGED_NEW_AREA" }) do
     events:RegisterEvent(event)
 end
 events:SetScript("OnEvent", function(_, event, ...)
@@ -253,9 +524,12 @@ events:SetScript("OnEvent", function(_, event, ...)
         if active then leftAt = GetTime() end
     elseif event == "PLAYER_LEAVING_WORLD" then
         if active then finishCombat(leftAt or active.last) end
-        fighting, entered, held = false, nil, false
+        fighting, entered, held, pendingBoss = false, nil, false, nil
         wipe(summons)
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        checkZone()
     else
+        if event == "PLAYER_ENTERING_WORLD" then checkZone() end
         updateRoster()
         if event == "PLAYER_ENTERING_WORLD" then
             fighting = UnitAffectingCombat("player") and true or false
