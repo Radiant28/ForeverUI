@@ -154,6 +154,7 @@ function UnitHealth() return 60 end
 function UnitHealthMax() return 100 end
 function UnitIsDeadOrGhost() return false end
 function UnitIsConnected() return true end
+function UnitIsAFK() return false end
 function UnitInRange() return 1 end
 function UnitInRaid() return 1 end
 function UnitInParty() return false end
@@ -2228,10 +2229,10 @@ do
     end
     raidPage = findPage(ForeverUIOptions)
 end
-assert(raidPage and #raidPage.listItems == 14 and not raidPage.sectionTabs, "the raid page lists its parts instead of tabs")
+assert(raidPage and #raidPage.listItems == 15 and not raidPage.sectionTabs, "the raid page lists its parts instead of tabs")
 local ids = {}
 for i, item in ipairs(raidPage.listItems) do ids[item.section.id] = i end
-for _, id in ipairs({ "overview", "visibility", "position", "roleicon", "bars", "power", "hover", "drink", "leader",
+for _, id in ipairs({ "overview", "visibility", "position", "roleicon", "bars", "power", "hover", "drink", "afk", "leader",
     "ready", "buffs", "tracked", "debuffs", "indicators" }) do
     assert(ids[id], "list item " .. id)
 end
@@ -2707,6 +2708,9 @@ do
         local updates, savedTry = 0, CompactRaidFrameContainer_TryUpdate
         CompactRaidFrameContainer_TryUpdate = function() updates = updates + 1 end
         holdRoster = true
+        -- frames later than our own visibility pass (a hide right after it would count as caused by it)
+        tick(0.05)
+        tick(0.05)
         for _ = 1, 3 do
             container:Hide()
             fire("RAID_ROSTER_UPDATE")
@@ -2717,6 +2721,47 @@ do
         RF.RosterPass()
         assert(updates == 1, "and none when nothing was hidden")
         holdRoster = false
+        CompactRaidFrameContainer_TryUpdate = savedTry
+    end
+    -- the client relayout hides its party group and shows it again (each group is first marked unused). Our own
+    -- relayout after a hide must not start the next one: that looped every 0.15 s, hiding the hovered button for
+    -- a frame each time (tooltip blinking, 2026-12-05). A hide a frame later (deferred by the client) neither.
+    do
+        local updates, passes, savedTry, realPass = 0, 0, CompactRaidFrameContainer_TryUpdate, RF.RosterPass
+        local deferred = CreateFrame("Frame", nil, UIParent)
+        local hideNext = false
+        deferred:SetScript("OnUpdate", function()
+            if hideNext then
+                hideNext = false
+                party:Hide()
+                party:Show()
+            end
+        end)
+        CompactRaidFrameContainer_TryUpdate = function()
+            updates = updates + 1
+            party:Hide()
+            party:Show()
+            hideNext = true
+        end
+        RF.RosterPass = function() passes = passes + 1 return realPass() end
+        holdRoster = true
+        tick(0.05)
+        tick(0.05)
+        assert(party:IsShown() and container:IsShown(), "both forced shown")
+        party:Hide()   -- the client on a roster event
+        assert(party:IsShown() and RF.RosterPending(), "shown again at once, one client update queued")
+        for _ = 1, 30 do tick(0.05) end
+        assert(passes == 1 and updates == 1 and not RF.RosterPending(),
+            ("one pass and one client update, no loop (passes %d, updates %d)"):format(passes, updates))
+        assert(party:IsShown(), "still shown")
+        -- a real hide later still gets its client update
+        party:Hide()
+        assert(party:IsShown() and RF.RosterPending(), "a later hide is put back and updated again")
+        for _ = 1, 30 do tick(0.05) end
+        assert(passes == 2 and updates == 2, "one more pass for it")
+        deferred:SetScript("OnUpdate", nil)
+        holdRoster = false
+        RF.RosterPass = realPass
         CompactRaidFrameContainer_TryUpdate = savedTry
     end
     raidSettings.rfPartyShow, raidSettings.rfRaidShow = "hidden", "hidden"
@@ -3729,6 +3774,166 @@ do
     assert(Suite.DeleteProfile("Live reads") and CDM.Live() == cdmDb and CC.Live() == clicks, "and back")
     Suite.Part = realPart
     combat = wasCombat
+end
+
+-- Party/raid overlap guard, AFK indicator, and ready check fixes (2026-12-05).
+do
+    local raidSettings = Suite.Part("raid")
+    local container = CompactRaidFrameContainer
+    local party = CompactPartyFrame
+    local savedRaidNum, savedPartyNum = GetNumRaidMembers, GetNumPartyMembers
+    local savedUnitIsAFK, savedUnitIsConnected = UnitIsAFK, UnitIsConnected
+    local savedReadyStatus = GetReadyCheckStatus
+    local inRaidN, inPartyN = 0, 0
+    GetNumRaidMembers = function() return inRaidN end
+    GetNumPartyMembers = function() return inPartyN end
+
+    -- 1. Entering a raid hides CompactPartyFrame even with rfPartyShow = "always" or "client", and fades in combat.
+    raidSettings.rfPartyShow, raidSettings.rfRaidShow = "always", "client"
+    inRaidN, inPartyN = 0, 4
+    RF.ApplyVisibility()
+    assert(party:IsShown(), "party frame shown in party with always")
+    inRaidN, inPartyN = 10, 0
+    RF.ApplyVisibility()
+    assert(not party:IsShown(), "party frame hidden when entering raid (always)")
+    party:Show()
+    assert(not party:IsShown(), "OnShow guard keeps party frame hidden in raid")
+    raidSettings.rfPartyShow = "client"
+    RF.ApplyVisibility()
+    assert(not party:IsShown(), "party frame stays hidden in raid with client")
+    inRaidN, inPartyN = 0, 0
+    RF.ApplyVisibility()
+    assert(not party:IsShown(), "solo with client does not restore stale forced party frame")
+
+    -- Combat raid join: fades CompactPartyFrame to alpha 0, then hides and restores alpha after combat.
+    inRaidN, inPartyN = 0, 4
+    raidSettings.rfPartyShow = "always"
+    RF.ApplyVisibility()
+    assert(party:IsShown() and (party:GetAlpha() or 1) == 1)
+    combat = true
+    inRaidN, inPartyN = 10, 0
+    RF.GuardPartyInRaid()
+    assert(party:GetAlpha() == 0, "combat raid join fades party frame to 0")
+    combat = false
+    fire("PLAYER_REGEN_ENABLED")
+    assert(not party:IsShown() and party:GetAlpha() == 1, "post-combat hides party frame and restores alpha")
+    raidSettings.rfPartyShow = "client"
+    inRaidN, inPartyN = 0, 0
+    RF.ApplyVisibility()
+
+    -- 2. AFK indicator: PLAYER_FLAGS_CHANGED, offline/pet suppression, settings, preview.
+    local afkUnits = {}
+    UnitIsAFK = function(u) return afkUnits[u] == true end
+    local d1
+    RF.EachFrame(function(f, deco) if f == CompactRaidFrame1 then d1 = deco end end)
+    assert(d1 and d1.unit, "CompactRaidFrame1 decorated")
+    CompactRaidFrame1:Show()
+    d1.unitDirty = true
+    RF.MarkDirty()
+    tick(0.05)
+    afkUnits[d1.unit] = true
+    fire("PLAYER_FLAGS_CHANGED", d1.unit)
+    tick(0.05)
+    assert(d1.afk:IsShown() and d1.afkText:GetText() == "АФК", "AFK label shown on PLAYER_FLAGS_CHANGED")
+    UnitIsConnected = function(u) return u ~= d1.unit end
+    fire("UNIT_FLAGS", d1.unit)
+    tick(0.05)
+    assert(not d1.afk:IsShown(), "AFK hidden when offline")
+    UnitIsConnected = savedUnitIsConnected
+    fire("UNIT_FLAGS", d1.unit)
+    tick(0.05)
+    assert(d1.afk:IsShown(), "AFK back when online")
+    raidSettings.rfAfk = false
+    RF.Apply()
+    tick(0.05)
+    assert(not d1.afk:IsShown(), "rfAfk=false hides AFK")
+    raidSettings.rfAfk = true
+    RF.Apply()
+    tick(0.05)
+    assert(d1.afk:IsShown(), "rfAfk=true restores AFK")
+    afkUnits[d1.unit] = false
+    fire("PLAYER_FLAGS_CHANGED", d1.unit)
+    tick(0.05)
+    assert(not d1.afk:IsShown(), "AFK hidden when back")
+    assert(RF.AfkText(d1.unit, raidSettings, true) == nil, "pets never get AFK")
+    local afkPreview = RF.BuildPreview(UIParent, 120, 48, "dps", { afk = true })
+    assert(afkPreview.deco.afk:IsShown() and afkPreview.deco.afkText:GetText() == "АФК", "AFK shown in preview")
+
+    -- 3. Ready check fixes: nil status fallback on READY_CHECK, isReady=0 (not ready), zero-alpha client icon.
+    inRaidN, inPartyN = 10, 0
+    container:Show()
+    local savedUnitName = UnitName
+    UnitName = function(u) return u == "raid1" and "Member1" or (u == "raid2" and "Member2" or savedUnitName(u)) end
+    local d2
+    RF.EachFrame(function(f, deco) if deco.unit == "raid2" and f:IsVisible() then d2 = deco end end)
+    if not d2 then RF.EachFrame(function(f, deco) if deco.unit == "raid2" then d2 = deco end end) end
+    if d2 then
+        d2.frame:Show()
+        d2.unitDirty = true
+        RF.MarkDirty()
+        tick(0.05)
+    end
+    GetReadyCheckStatus = function() return nil end
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    assert(d1.ready:IsShown() and d1.ready:GetTexture() == RF.ReadyTexture("ready"),
+        "initiator gets ready even when GetReadyCheckStatus returns nil")
+    if d2 then
+        assert(d2.ready:IsShown() and d2.ready:GetTexture() == RF.ReadyTexture("waiting"),
+            "other connected members get waiting when GetReadyCheckStatus returns nil")
+        fire("READY_CHECK_CONFIRM", "raid2", 0)
+        tick(0.05)
+        assert(d2.ready:GetTexture() == RF.ReadyTexture("notready"),
+            "isReady=0 in 3.3.5a means notready, not ready")
+    end
+    local zeroClient = CompactRaidFrame1:CreateTexture()
+    zeroClient:Show()
+    zeroClient:SetAlpha(0)
+    CompactRaidFrame1.readyCheckIcon = zeroClient
+    RF.MarkReady()
+    tick(0.05)
+    assert(d1.ready:IsShown(), "zero-alpha client readyCheckIcon does not suppress ForeverUI ready icon")
+    CompactRaidFrame1.readyCheckIcon = nil
+    CompactRaidFrame1.foreverClientReady = nil
+
+    -- Client ready icon stored on readyCheckStatus hides ForeverUI's own ready icon.
+    local statusIcon = CompactRaidFrame1:CreateTexture()
+    statusIcon:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+    statusIcon:Show()
+    CompactRaidFrame1.readyCheckStatus = statusIcon
+    RF.MarkReady()
+    tick(0.05)
+    assert(RF.ClientBadge(CompactRaidFrame1, "ready") == statusIcon and RF.readyCheck.client
+        and not d1.ready:IsShown(), "readyCheckStatus hides ForeverUI ready icon")
+    CompactRaidFrame1.readyCheckStatus = nil
+    CompactRaidFrame1.foreverClientReady = nil
+    statusIcon:SetTexture(nil)
+    statusIcon:Hide()
+    fire("READY_CHECK_FINISHED")
+    tick(RF.ReadyStay() + 0.5)
+    tick(0.05)
+
+    -- Unnamed child texture showing ReadyCheck-Ready is detected by RF.FindClientReady and hides all own ready icons.
+    local childHolder = CreateFrame("Frame", nil, CompactRaidFrame1)
+    local childReady = childHolder:CreateTexture()
+    childReady:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
+    childReady:Show()
+    childHolder.GetRegions = function() return childReady end
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    tick(0.05)
+    assert(RF.FindClientReady(CompactRaidFrame1) == childReady and RF.readyCheck.client
+        and not d1.ready:IsShown() and (not d2 or not d2.ready:IsShown()),
+        "unnamed child ReadyCheck texture hides all ForeverUI ready icons")
+    childReady:Hide()
+    CompactRaidFrame1.foreverClientReady = nil
+    fire("READY_CHECK_FINISHED")
+    tick(RF.ReadyStay() + 0.5)
+    tick(0.05)
+
+    GetNumRaidMembers, GetNumPartyMembers = savedRaidNum, savedPartyNum
+    UnitName, UnitIsAFK, UnitIsConnected = savedUnitName, savedUnitIsAFK, savedUnitIsConnected
+    GetReadyCheckStatus = savedReadyStatus
 end
 
 print(("Suite OK:serializer, export strings, profiles and spec switch, cooldown engine (GCD, buffs, reminders, ICD, "

@@ -65,6 +65,9 @@ local SELF_WAIT = 1
 -- Bronze, dark stone. u/v: corner share of the frame file (128 source px of the cropped frame), inset: inner edge of
 -- the bronze border on screen, glow: how far the glow starts outside the frame, tail: tail height below the frame.
 local ART = [[Interface\AddOns\ForeverUI\Art\Bubbles\]]
+local SMILEY_TAG = "|T(Interface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley%-[^:|]+):(%d+)|t"
+local SMILEY_BLANK = [[Interface\AddOns\ForeverUI\Art\Smileys\Blank]]
+local BLANK_TAG = "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Blank:1:(%d+)|t"
 local LOOK = { index = 2, u = 0.1252, v = 0.2510, inset = 8, glow = 10.5, tail = 10 }
 CB.LOOK = LOOK
 local CORNER, GLOW_CORNER, GLOW_U, GLOW_V = 18, 24, 0.09375, 0.1875
@@ -144,6 +147,8 @@ local function prepare(text)
             if icon then return icon .. "0|t" end
         end)
     end
+    -- Smileys of the chat window (ChatExtras.lua, its own switch), at the bubble font height.
+    if ui.ChatExtras and ui.ChatExtras.BubbleText then text = ui.ChatExtras.BubbleText(text) end
     -- Links keep their colour code but lose the hyperlink wrapper (2026-12-02): nothing in a bubble is clickable,
     -- and a plain font string then never has to parse |H…|h.
     text = text:gsub("|H.-|h(.-)|h", "%1")
@@ -312,7 +317,13 @@ local function newBubble()
     text:SetShadowColor(0, 0, 0, 0.9)
     text:SetShadowOffset(1, -1)
     b.text = text
+    b.smileys = {}
     return b
+end
+
+local function hideSmileys(b, from)
+    if not b.smileys then return end
+    for i = from or 1, #b.smileys do b.smileys[i]:Hide() end
 end
 
 local function setGlow(b, a)
@@ -385,6 +396,8 @@ CB.Wrap = wrap
 
 -- Fits the box to the text: short messages get a tight box, long ones wrap at MAX_WIDTH. The text stays inside the
 -- bronze border, and the box never shrinks below two corners (and the gem) per side.
+-- Inline |T...|t smileys ignore Frame:SetAlpha() in 3.3.5a and do not expand FontString height, so ForeverUI smileys
+-- are replaced with transparent Blank spacers in the string and drawn as real Texture overlays on b.body.
 local function layout(b)
     local style = STYLES[b.kind] or STYLES.say
     local size = FONT_SIZE + style.size
@@ -393,19 +406,85 @@ local function layout(b)
     text:SetFont(FONT, size, "")
     text:SetWidth(MAX_WIDTH * 3)
     text:SetJustifyH("CENTER")
+    if text.SetSpacing then text:SetSpacing(0) end
     text:SetText("Йy")
     local lineHeight = max(text:GetStringHeight() or 0, size * 1.2)
-    local lines, widest = wrap(text, b.display, MAX_WIDTH)
+    local items = {}
+    local spaced = b.display:gsub(SMILEY_TAG, function(path, rawSize)
+        local sz = tonumber(rawSize) or 0
+        local px = sz > 0 and sz or size
+        items[#items + 1] = { path = path, px = px }
+        return ("|T%s:1:%d|t"):format(SMILEY_BLANK, px)
+    end)
+    local lines, widest = wrap(text, spaced, MAX_WIDTH)
+    if #items == 0 then
+        hideSmileys(b)
+        text:SetText(table.concat(lines, "\n"))
+        b.lines = #lines
+        -- No explicit height on the font string: a height a pixel too small makes the client drop the last line.
+        local height = ceil(max(#lines * lineHeight, text:GetStringHeight() or 0))
+        local boxWidth = max(ceil(widest) + 2 * padX, 2 * CORNER + GEM_SIZE)
+        local boxHeight = max(height + 2 * padY, 2 * CORNER)
+        b:SetWidth(boxWidth)
+        b:SetHeight(boxHeight)
+        text:ClearAllPoints()
+        text:SetPoint("TOP", b.body, "TOP", 0, -floor((boxHeight - height) / 2))
+        return
+    end
+    local placed, idx, maxIcon, maxTop, maxBot = {}, 0, 0, 0, 0
+    for li, line in ipairs(lines) do
+        local lineW = measure(text, line)
+        local pos = 1
+        while true do
+            local s, e = line:find(BLANK_TAG, pos)
+            if not s then break end
+            idx = idx + 1
+            local item = items[idx]
+            if item then
+                local prefix = line:sub(1, s - 1)
+                local preW = prefix == "" and 0 or measure(text, prefix)
+                local slotW = measure(text, line:sub(s, e))
+                placed[#placed + 1] = { li = li, x = -lineW / 2 + preW + slotW / 2, item = item }
+                maxIcon = max(maxIcon, item.px)
+                if li == 1 then maxTop = max(maxTop, item.px) end
+                if li == #lines then maxBot = max(maxBot, item.px) end
+            end
+            pos = e + 1
+        end
+    end
+    local spacing = (#lines > 1 and maxIcon > lineHeight) and ceil(maxIcon - lineHeight + 2) or 0
+    if text.SetSpacing then text:SetSpacing(spacing) end
+    text:SetText("Йy\nЙy")
+    local h2 = text:GetStringHeight() or 0
+    local lineStep = max(h2 - lineHeight, lineHeight + spacing)
+    local topExtra = max(0, ceil((maxTop - lineHeight) / 2))
+    local botExtra = max(0, ceil((maxBot - lineHeight) / 2))
     text:SetText(table.concat(lines, "\n"))
     b.lines = #lines
-    -- No explicit height on the font string: a height a pixel too small makes the client drop the last line.
-    local height = ceil(max(#lines * lineHeight, text:GetStringHeight() or 0))
+    local textHeight = ceil(max(lineHeight + (#lines - 1) * lineStep, text:GetStringHeight() or 0))
+    local contentHeight = textHeight + topExtra + botExtra
     local boxWidth = max(ceil(widest) + 2 * padX, 2 * CORNER + GEM_SIZE)
-    local boxHeight = max(height + 2 * padY, 2 * CORNER)
+    local boxHeight = max(contentHeight + 2 * padY, 2 * CORNER)
     b:SetWidth(boxWidth)
     b:SetHeight(boxHeight)
+    local contentTop = floor((boxHeight - contentHeight) / 2)
+    local textTop = contentTop + topExtra
     text:ClearAllPoints()
-    text:SetPoint("TOP", b.body, "TOP", 0, -floor((boxHeight - height) / 2))
+    text:SetPoint("TOP", b.body, "TOP", 0, -textTop)
+    for i, p in ipairs(placed) do
+        local tex = b.smileys[i]
+        if not tex then
+            tex = b.body:CreateTexture(nil, "OVERLAY")
+            b.smileys[i] = tex
+        end
+        tex:SetTexture(p.item.path)
+        tex:SetWidth(p.item.px)
+        tex:SetHeight(p.item.px)
+        tex:ClearAllPoints()
+        tex:SetPoint("CENTER", b.body, "TOP", p.x, -(textTop + (p.li - 1) * lineStep + lineHeight / 2))
+        tex:Show()
+    end
+    hideSmileys(b, #placed + 1)
 end
 
 local function anchorRegion(view)
@@ -550,6 +629,7 @@ local function release(key)
     local b = bubbles[key]
     if not b then return end
     bubbles[key] = nil
+    hideSmileys(b)
     b:Hide()
     b:ClearAllPoints()
     b:SetParent(UIParent)
@@ -643,9 +723,11 @@ end
 -- shows the message itself, so a linked item keeps its quality colour there.
 local function matchKey(text)
     if type(text) ~= "string" then return nil end
-    local key = text:gsub("||", "|"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
-        :gsub("|T.-|t", ""):gsub("%b{}", ""):gsub("[%p%s]", "")
-    return key
+    local clean = text:gsub("||", "|"):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H.-|h", ""):gsub("|h", "")
+        :gsub("|T.-|t", ""):gsub("%b{}", "")
+    local alnum = clean:gsub("[%p%s]", "")
+    if alnum ~= "" then return alnum end
+    return (clean:gsub("%s+", ""))
 end
 CB.MatchKey = matchKey
 
@@ -665,6 +747,20 @@ local function escaped(text, limit)
     return (text:sub(1, limit or 60):gsub("|", "||"))
 end
 
+local function restoreNativeText(n)
+    if n.renderedText and n.text and n.rawText then n.text:SetText(n.rawText) end
+    n.renderedText = nil
+end
+
+local function nativeRaw(frame, n)
+    local cur = nativeText(frame, n)
+    if cur ~= n.renderedText then
+        n.rawText = cur
+        n.renderedText = nil
+    end
+    return n.rawText
+end
+
 -- Quiets a client bubble, or brings it back. Frame alpha alone was not enough (2026-12-02: the user saw their
 -- message twice with a client bubble muted that way; most likely the client sets the bubble's alpha itself), so the
 -- text and the bronze chrome on it are hidden as regions too, and holdMuted() puts it all back every frame.
@@ -672,7 +768,11 @@ local function setMuted(frame, n, on)
     n.muted = on or nil
     frame:SetAlpha(on and 0 or 1)
     nativeText(frame, n)
-    if n.text and n.text.SetAlpha then n.text:SetAlpha(on and 0 or 1) end
+    if on then restoreNativeText(n) end
+    if n.text then
+        if n.text.SetAlpha then n.text:SetAlpha(on and 0 or 1) end
+        if on then n.text:Hide() else n.text:Show() end
+    end
     if n.chrome then showChrome(n.chrome, not on and n.skinned and true or false) end
 end
 
@@ -687,7 +787,8 @@ local function holdMuted()
     for frame, n in pairs(natives) do
         if n.muted then
             local back = (frame:GetAlpha() or 0) > 0.01
-                or (n.text and n.text.GetAlpha and (n.text:GetAlpha() or 0) > 0.01)
+                or (n.text and ((n.text.GetAlpha and (n.text:GetAlpha() or 0) > 0.01)
+                    or (n.text.IsShown and n.text:IsShown())))
             if back then
                 n.resets = (n.resets or 0) + 1
                 setMuted(frame, n, true)
@@ -702,7 +803,7 @@ local function findNative(p)
     local want = matchKey(p.text)
     local found, foundN
     for frame, n in pairs(natives) do
-        if frame:IsShown() and sameMessage(want, matchKey(nativeText(frame, n))) then
+        if frame:IsShown() and sameMessage(want, matchKey(nativeRaw(frame, n))) then
             if not n.claim then return frame, n end
             found, foundN = found or frame, foundN or n
         end
@@ -714,7 +815,7 @@ end
 local function attachSelf(p, frame, n, now)
     local b = fill(p.key, p.name, p.guid, p.text, p.kind, now, true)
     b.native, b.host, b.attachedAt, b.nativeLife = frame, frame, now, nil
-    b.nativeText = nativeText(frame, n)
+    b.nativeText = nativeRaw(frame, n)
     if b.pin then b.pin:Hide() end
     b:SetParent(WorldFrame or UIParent)
     b.view = nil
@@ -753,7 +854,7 @@ local function tickPending(now)
             -- What the client's bubbles said instead, for /fuibubble.
             entry.path, entry.want, entry.seen = "none", escaped(pending.text), {}
             for f, n in pairs(natives) do
-                if f:IsShown() and #entry.seen < 3 then entry.seen[#entry.seen + 1] = escaped(nativeText(f, n)) end
+                if f:IsShown() and #entry.seen < 3 then entry.seen[#entry.seen + 1] = escaped(nativeRaw(f, n)) end
             end
         end
         pending = nil
@@ -805,7 +906,7 @@ local function tickSelf(b, now)
     local f = b.native
     if f then
         local n = natives[f]
-        if not (n and f:IsShown() and nativeText(f, n) == b.nativeText) then pinSelf(b, now) end
+        if not (n and f:IsShown() and nativeRaw(f, n) == b.nativeText) then pinSelf(b, now) end
     end
     if not b:IsShown() then b:Show() end
     animate(b, now)
@@ -922,6 +1023,7 @@ end
 
 local function unskin(frame, n)
     if not n.skinned then return end
+    restoreNativeText(n)
     showChrome(n.chrome, false)
     for region, path in pairs(n.saved) do region:SetTexture(path) end
     n.saved, n.skinned = nil, nil
@@ -951,7 +1053,7 @@ function CB.ScanNatives()
     discover()
     local on = enabled()
     for frame, n in pairs(natives) do
-        local text = nativeText(frame, n)
+        local text = nativeRaw(frame, n)
         -- A client bubble that carried an own message stays quiet while it shows that text, also after our bubble
         -- has left (the client may keep its bubble longer than our reading time).
         if n.claim and not (on and frame:IsShown() and text == n.claim) then n.claim = nil end
@@ -968,7 +1070,29 @@ function CB.ScanNatives()
         elseif n.muted then
             setMuted(frame, n, false)
         end
+        if on and not muted and not pending and not n.claim and frame:IsShown() and type(text) == "string"
+            and ui.ChatExtras and ui.ChatExtras.BubbleText then
+            local converted = ui.ChatExtras.BubbleText(text, 0)
+            if converted ~= text then
+                if n.renderedText ~= converted and n.text then
+                    n.text:SetText(converted)
+                    n.renderedText = converted
+                end
+            else
+                restoreNativeText(n)
+            end
+        elseif not on or muted then
+            restoreNativeText(n)
+        end
     end
+end
+
+function CB.RefreshSmileys()
+    for _, b in pairs(bubbles) do
+        b.display = prepare(b.raw)
+        layout(b)
+    end
+    CB.ScanNatives()
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1066,7 +1190,7 @@ SlashCmdList.FOREVERUIBUBBLE = function(input)
         tostring(enabled()), tostring(platesActive()), count(), nativeCount,
         tostring(GetCVar and GetCVar("chatBubbles")), tostring(GetCVar and GetCVar("chatBubblesParty"))))
     for frame, n in pairs(natives) do
-        local text = nativeText(frame, n)
+        local text = nativeRaw(frame, n)
         ui.Print(("native shown=%s visible=%s alpha=%.2f textAlpha=%s strata=%s level=%s skinned=%s muted=%s self=%s resets=%d texts=%d text=%s"):format(
             tostring(frame:IsShown()), tostring(frame:IsVisible()), frame:GetAlpha() or 0,
             tostring(n.text and n.text.GetAlpha and n.text:GetAlpha()), tostring(frame:GetFrameStrata()),

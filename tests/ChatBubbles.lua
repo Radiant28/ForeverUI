@@ -46,20 +46,35 @@ local function region(kind, parent)
     function r:SetFont(f, size, flags) self.font = { f, size, flags } end
     function r:GetFont() return self.font and self.font[1], self.font and self.font[2] end
     function r:SetJustifyH() end function r:SetJustifyV() end
+    function r:SetSpacing(s) self.spacing = s end
     function r:SetShadowColor() end function r:SetShadowOffset() end
     function r:SetText(t) self.text = t end
     function r:GetText() return self.text end
     function r:SetTextColor(r_, g, b) self.textColor = { r_, g, b } end
     function r:GetTextColor() local c = self.textColor or { 1, 1, 1 }; return c[1], c[2], c[3] end
-    -- 6 px per byte is enough for the width logic; explicit "\n" lines: widest line, font size per line.
+    -- 6 px per byte is enough for the width logic; explicit "\n" lines: widest line, font size + spacing per line.
     function r:GetStringWidth()
-        local widest = 0
-        for line in ((self.text or "") .. "\n"):gmatch("(.-)\n") do widest = math.max(widest, #line * 6) end
+        local widest, fs = 0, (self.font and self.font[2] or 12)
+        for line in ((self.text or "") .. "\n"):gmatch("(.-)\n") do
+            local w = 0
+            local pos = 1
+            while true do
+                local s, e, h, tw = line:find("|T[^:|]+:(%d+):?(%d*)|t", pos)
+                if not s then
+                    w = w + #(line:sub(pos)) * 6
+                    break
+                end
+                w = w + #(line:sub(pos, s - 1)) * 6 + (tonumber(tw) or tonumber(h) or fs)
+                pos = e + 1
+            end
+            widest = math.max(widest, w)
+        end
         return widest
     end
     function r:GetStringHeight()
         local _, breaks = (self.text or ""):gsub("\n", "")
-        return (breaks + 1) * (self.font and self.font[2] or 12)
+        local h = self.font and self.font[2] or 12
+        return (breaks + 1) * h + breaks * (self.spacing or 0)
     end
     return r
 end
@@ -550,6 +565,113 @@ assert(report:find("resets=", 1, true) and report:find("textAlpha=0", 1, true) a
     "/fuibubble shows how the client's bubble is muted")
 
 -- 17. Driver sleeps when nothing is left.
+tick(40)
+assert(driver.scripts.OnUpdate == nil, "OnUpdate removed when idle")
+
+-- 18. Smileys in bubbles: Blank.tga spacer + real Texture overlays, fade/scale, spacing, own punctuation smileys,
+-- restyled client bubbles, and live RefreshSmileys().
+do
+    local bf = assert(io.open("Art/Smileys/Blank.tga", "rb"), "missing Blank.tga")
+    local bh = bf:read(18)
+    local bbody = bf:read("*a")
+    bf:close()
+    local bw, bh_ = bh:byte(13) + bh:byte(14) * 256, bh:byte(15) + bh:byte(16) * 256
+    assert(bh:byte(3) == 2 and bh:byte(17) == 32 and pow2(bw) and pow2(bh_), "Blank.tga: 32-bit pow2")
+    assert(#bbody == bw * bh_ * 4, "Blank.tga full body")
+    for i = 4, #bbody, 4 do assert(bbody:byte(i) == 0, "Blank.tga must be 100% transparent") end
+end
+
+local smileyEnabled, smileySize = true, 28
+ui.ChatExtras = {
+    BubbleText = function(t, size)
+        if not smileyEnabled then return t end
+        local sz = size or smileySize
+        local art = sz == 0 and "-32" or ""
+        t = t:gsub(":%)", "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-smile" .. art .. ":" .. sz .. "|t")
+        t = t:gsub(":%||%||", "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-neutral" .. art .. ":" .. sz .. "|t")
+        t = t:gsub("%^%^", "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-happy" .. art .. ":" .. sz .. "|t")
+        return t
+    end,
+}
+
+-- 18a. Own bubble above a plate: Blank spacer in FontString, Texture overlay on b.body, box height >= icon + padding.
+fire("CHAT_MSG_SAY", "Привет :)", "Алиса", "0x0000000000000001")
+local sb = bubbleOf("0x0000000000000001")
+assert(sb and sb.text.text:find("Blank:1:28|t", 1, true) and not sb.text.text:find("Smiley%-", 1, false),
+    "FontString uses Blank spacer, not inline Smiley")
+assert(sb.smileys and #sb.smileys >= 1 and sb.smileys[1].shown and sb.smileys[1].parent == sb.body
+    and sb.smileys[1].texture == "Interface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-smile"
+    and sb.smileys[1].width == 28 and sb.smileys[1].height == 28, "real Texture overlay on b.body")
+assert(sb.height >= 28 + 2 * (look.inset + 3), "box tall enough for 28 px smiley: " .. sb.height)
+assert(sb.alpha == 0, "starts invisible with bubble alpha=0 (overlay inherits parent alpha)")
+tick(0.05)
+assert(sb.alpha > 0 and sb.alpha < 1 and sb.smileys[1].shown, "fades in together")
+tick(0.25)
+assert(sb.alpha == 1, "fully visible after intro")
+
+-- 18b. Multi-line bubble with 28 px smileys sets line spacing so lines do not overlap.
+fire("CHAT_MSG_SAY", "Первая строка :) и вторая длинная строка текста чтобы перенеслось :)", "Алиса",
+    "0x0000000000000001")
+assert(sb.lines >= 2 and sb.text.spacing and sb.text.spacing > 0,
+    "multi-line smiley bubble adds line spacing: " .. tostring(sb.text.spacing))
+assert(sb.smileys[1].shown and sb.smileys[2].shown, "both smileys placed")
+
+-- 18c. Disappearance (OUTRO) and expiry: fades out and hides overlays; plain text reuse hides old overlays.
+tick(sb.expire - now - 0.15)
+assert(sb.alpha > 0 and sb.alpha < 1 and sb.smileys[1].shown, "fading out")
+tick(0.25)
+assert(not bubbleOf("0x0000000000000001") and not sb.shown and not sb.smileys[1].shown and not sb.smileys[2].shown,
+    "expired and all smiley overlays hidden")
+fire("CHAT_MSG_SAY", "Без смайла", "Алиса", "0x0000000000000001")
+sb = bubbleOf("0x0000000000000001")
+assert(not sb.smileys[1].shown, "reused bubble for plain text keeps overlays hidden")
+
+-- 18d. Own character sending punctuation-only smileys (:), :||, ^^): matchKey keeps punctuation, bubble attaches,
+-- client text hidden + alpha=0, and fades out via pin when client hides early.
+assert(CB.MatchKey(":)") == ":)" and CB.MatchKey(":||") == ":|" and CB.MatchKey("^^") == "^^",
+    "matchKey preserves punctuation-only messages")
+selfNative:Show()
+selfText:SetText(":)")
+selfText:Show()
+fire("CHAT_MSG_SAY", ":)", me, mine)
+local ownSmiley = bubbleOf(mine)
+assert(ownSmiley and not CB.Pending() and ownSmiley.native == selfNative,
+    "own punctuation-only smiley attached immediately")
+assert(ownSmiley.smileys[1].shown and ownSmiley.smileys[1].texture:find("Smiley%-smile$"),
+    "own smiley overlay created")
+assert(selfNative.alpha == 0 and selfText.alpha == 0 and not selfText.shown,
+    "muted client bubble hides text region too")
+selfText:Show()
+tick(0.05)
+assert(not selfText.shown and sn.resets >= 1, "holdMuted re-hides client text if client shows it")
+selfNative:Hide()
+tick(0.05)
+assert(ownSmiley.host == ownSmiley.pin, "pinned on early client hide")
+tick(0.5)
+assert(not bubbleOf(mine) and not ownSmiley.smileys[1].shown, "own smiley bubble expired and overlays hidden")
+
+-- 18e. Restyled client bubble (speaker without plate) converts smileys at font height (size=0) & restores on disable.
+local npcNative = frame("Frame", WorldFrame)
+local npcBg = npcNative:CreateTexture(); npcBg:SetTexture("Interface\\Tooltips\\ChatBubble-Background")
+local npcText = npcNative:CreateFontString(); npcText:SetText("Ок :)"); npcText:SetTextColor(1, 1, 1)
+CB.ScanNatives()
+local nn = CB.Natives()[npcNative]
+assert(nn and nn.renderedText and npcText.text:find("Smiley-smile-32:0|t", 1, true),
+    "restyled native bubble renders smileys at font height")
+assert(nn.rawText == "Ок :)", "raw text preserved")
+
+-- 18f. Live RefreshSmileys() updates active own bubbles and native bubbles when size or toggle changes.
+smileySize = 36
+CB.RefreshSmileys()
+assert(sb.smileys and not sb.smileys[1].shown, "plain bubble unchanged")
+fire("CHAT_MSG_SAY", "Ещё ^^", "Алиса", "0x0000000000000001")
+sb = bubbleOf("0x0000000000000001")
+assert(sb.smileys[1].width == 36, "updated size 36")
+smileyEnabled = false
+CB.RefreshSmileys()
+assert(not sb.smileys[1].shown and sb.text.text == "Ещё ^^", "smiley disabled live on active own bubble")
+assert(npcText.text == "Ок :)" and not nn.renderedText, "native bubble restored to raw text when smileys disabled")
+
 tick(40)
 assert(driver.scripts.OnUpdate == nil, "OnUpdate removed when idle")
 

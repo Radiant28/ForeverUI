@@ -177,6 +177,7 @@ ui.Merchant = { Apply = recorder("merchant") }
 ui.ActionBars = { Apply = recorder("bars") }
 ui.MicroMenu = { ApplyColors = recorder("micro"), ApplyLayout = recorder("microLayout") }
 ui.Chat = { Apply = recorder("chat") }
+ui.ChatExtras = { Apply = recorder("chatExtras"), PlayAlert = recorder("chatSound"), CanFlash = function() return true end }
 ui.Tooltip = { Apply = recorder("tooltip") }
 ui.HealerMana = { Apply = recorder("healerMana"), Test = recorder("healerManaTest") }
 ui.EditMode = { Open = recorder("editOpen"), Apply = recorder("edit"), ApplyLayout = recorder("editLayout") }

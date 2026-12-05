@@ -48,6 +48,8 @@ local focus = {
         { "dps", { hover = true }, L("Под курсором", "Under the cursor") } } },
     drink = { mask = { drink = true }, frames = {
         { "healer", { drink = true }, L("Пьёт (42% маны)", "Drinking (42% mana)") } } },
+    afk = { mask = { afk = true }, frames = {
+        { "dps", { afk = true }, L("Игрок отошёл (АФК)", "Player is away (AFK)") } } },
     leader = { mask = { leader = true }, frames = {
         { "tank", nil, L("Лидер группы или рейда", "Party or raid leader") },
         { "healer", nil, L("Помощник рейда", "Raid assistant") } } },
@@ -70,7 +72,7 @@ local focus = {
 -- Which part a setting belongs to, by key prefix.
 local keyParts = {
     { "rfHealth", "health" }, { "rfPower", "power" }, { "rfBackground", "frame" },
-    { "rfHover", "hover" }, { "rfDrink", "drink" }, { "rfLeader", "leader" }, { "rfReady", "ready" },
+    { "rfHover", "hover" }, { "rfDrink", "drink" }, { "rfAfk", "afk" }, { "rfLeader", "leader" }, { "rfReady", "ready" },
     { "rfBuff", "buffs" }, { "rfAuraTimer", "buffs" }, { "rfDispelScale", "debuffs" }, { "rfDebuff", "debuffs" },
     { "rfIndicator", "indicators" },
 }
@@ -812,6 +814,19 @@ ui.RegisterOptions("raidframes", {
             { "range", "rfDrinkY", L("Смещение Y", "Offset Y"), min = -40, max = 40, step = 1, default = 2, depends = "rfDrink" },
             { "range", "rfDrinkScale", L("Масштаб", "Scale"), min = 0.5, max = 2.5, step = 0.05, default = 1,
                 depends = "rfDrink" },
+        } },
+        { id = "afk", title = L("АФК", "AFK"), group = G_TEXT,
+            description = L("Метка «АФК» на фрейме игрока, пока он отошёл от компьютера.",
+                "The “AFK” label on a member's frame while they are away."), options = {
+            { "toggle", "rfAfk", L("Показывать АФК", "Show AFK"), default = true },
+            { "select", "rfAfkAnchor", L("Позиция", "Position"), values = anchors, default = "TOPRIGHT",
+                depends = "rfAfk" },
+            { "range", "rfAfkX", L("Смещение X", "Offset X"), min = -40, max = 40, step = 1, default = -2,
+                depends = "rfAfk" },
+            { "range", "rfAfkY", L("Смещение Y", "Offset Y"), min = -40, max = 40, step = 1, default = -2,
+                depends = "rfAfk" },
+            { "range", "rfAfkScale", L("Масштаб", "Scale"), min = 0.5, max = 2.5, step = 0.05, default = 1,
+                depends = "rfAfk" },
         } },
         { id = "leader", title = L("Лидер", "Leader"), group = G_TEXT,
             description = L("Корона у лидера группы или рейда, флажок у помощников рейда. Если клиент рисует свой "

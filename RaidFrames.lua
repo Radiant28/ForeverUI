@@ -52,6 +52,7 @@ local DEFAULTS = {
     -- the middle. Drawn by ForeverUI only where the client draws no icon of its own (RF.ClientBadge).
     rfLeader = true, rfLeaderAssist = true, rfLeaderSize = 12, rfLeaderAnchor = "TOPLEFT", rfLeaderX = -2, rfLeaderY = 5,
     rfReady = true, rfReadySize = 16, rfReadyAnchor = "CENTER", rfReadyX = 0, rfReadyY = 0,
+    rfAfk = true, rfAfkAnchor = "TOPRIGHT", rfAfkX = -2, rfAfkY = -2, rfAfkScale = 1,
 }
 RF.defaults = DEFAULTS
 -- Frame level of the badges above the click-through layer: over every indicator (each takes two levels).
@@ -441,6 +442,15 @@ local function createDeco(frame)
     deco.leader:Hide()
     deco.ready = badges:CreateTexture(nil, "OVERLAY")
     deco.ready:Hide()
+    deco.afk = CreateFrame("Frame", nil, badges)
+    deco.afk:EnableMouse(false)
+    deco.afk:Hide()
+    deco.afkBack = deco.afk:CreateTexture(nil, "BACKGROUND")
+    deco.afkBack:SetTexture(white)
+    deco.afkBack:SetVertexColor(0, 0, 0, 0.72)
+    deco.afkBack:SetAllPoints(deco.afk)
+    deco.afkText = deco.afk:CreateFontString(nil, "OVERLAY")
+    deco.afkText:SetPoint("CENTER", deco.afk, "CENTER", 0, 0)
     return deco
 end
 
@@ -654,6 +664,7 @@ applyStyle = function(deco)
         RF.UpdateClientRole(deco)
     end
     RF.StyleDrink(deco, settings)
+    RF.StyleAfk(deco, settings)
     RF.StyleBadges(deco, settings)
     for _, icon in ipairs(deco.buffs) do icon.styled = nil end
     for _, icon in ipairs(deco.debuffs) do icon.styled = nil end
@@ -1210,11 +1221,22 @@ end
 local driver = CreateFrame("Frame")
 local anyDirty = false
 -- Clocks and pending work of the loop: timers, sweep, roster burst, client layout, layout snapshot.
-local sched = { timer = 0, sweep = 0, learnAt = 0 }
+local sched = { timer = 0, sweep = 0, learnAt = 0, frame = 0, ownUpdate = -10 }
 -- Auras of one button are redrawn at most this often; health, name and the rest stay immediate.
 RF.AURA_INTERVAL = 0.1
 
 function RF.MarkDirty() anyDirty = true end
+
+-- Our own client updates (a relayout of the container, its size, the visibility pass) make the client hide its
+-- frames and show them again (its relayout hides every group first). Such a hide, during the update or on the
+-- next frame, is put back at once but is no reason for another update: that looped every RF.ROSTER_DELAY with
+-- "always" shown frames, each pass hiding the buttons for a frame (tooltip blinking, 35 ms/s; 2026-12-05).
+function RF.MarkOwnUpdate() sched.ownUpdate = sched.frame end
+function RF.OwnUpdateRecent() return sched.frame - sched.ownUpdate <= 1 end
+-- Counted in /fuiraid perf next to the events.
+function RF.CountPerf(name)
+    if perf.on then perf.events[name] = (perf.events[name] or 0) + 1 end
+end
 
 function RF.ShownCount()
     local count = 0
@@ -1238,7 +1260,7 @@ local function refreshUnit(deco)
     -- Only another player needs a new aura walk and drinking label. The same player under another token
     -- (the raid tokens shift when someone leaves) keeps what is drawn: same auras, same label.
     if moved or deco.auraSeen == nil then
-        deco.auraDirty, deco.drinkDirty = true, true
+        deco.auraDirty, deco.drinkDirty, deco.afkDirty = true, true, true
         deco.auraAt, deco.drinking, deco.auraSeen = nil, nil, nil
         deco.leaderDirty, deco.readyDirty = true, true
     end
@@ -1285,6 +1307,11 @@ local function process()
             if deco.drinkDirty then
                 started = perfStart()
                 RF.UpdateDrink(deco)
+                perfStop("text", started)
+            end
+            if deco.afkDirty then
+                started = perfStart()
+                RF.UpdateAfk(deco)
                 perfStop("text", started)
             end
             if deco.powerLayoutDirty and not InCombatLockdown() then RF.LayoutPower(deco) end
@@ -1337,6 +1364,7 @@ function RF.RosterPending() return sched.rosterDue ~= nil end
 function RF.RosterPass()
     sched.rosterDue, sched.rosterLatest = nil, nil
     RF.rosterSerial = RF.rosterSerial + 1
+    RF.readySerial = (RF.readySerial or 0) + 1
     local started = perfStart()
     RF.MarkNamesStale()
     if not InCombatLockdown() then RF.Scan() end
@@ -1360,6 +1388,7 @@ function RF.RosterPass()
         end
     end
     if not InCombatLockdown() and (RF.PerLine() > 0 or RF.lines.ownW) then RF.ApplyLines() end
+    RF.GuardPartyInRaid()
     perfStop("roster", started)
 end
 
@@ -1379,6 +1408,7 @@ end
 
 driver:SetScript("OnUpdate", function(_, elapsed)
     local now = GetTime()
+    sched.frame = sched.frame + 1
     if perf.on then
         perf.frames = perf.frames + 1
         perf.fps = perf.fps + (GetFramerate and GetFramerate() or 0)
@@ -1418,11 +1448,27 @@ driver:SetScript("OnUpdate", function(_, elapsed)
             setHover(hoveredDeco, false)
         end
         local enabled = cfg().rfEnabled
+        RF.GuardPartyInRaid()
+        local check = RF.readyCheck
         for _, deco in ipairs(ordered) do
             if deco.frame:IsVisible() then
                 if unitOf(deco.frame) ~= deco.unit then
                     deco.unitDirty = true
                     anyDirty = true
+                end
+                if deco.unit and not deco.preview and not RF.IsPetDeco(deco) then
+                    if UnitIsAFK and (UnitIsAFK(deco.unit) and true or false) ~= (deco.afkSeen or false) then
+                        deco.afkDirty = true
+                        anyDirty = true
+                    end
+                    if check.active and deco.guid and GetReadyCheckStatus and UnitGUID(deco.unit) == deco.guid then
+                        local val = GetReadyCheckStatus(deco.unit)
+                        if (val == "ready" or val == "notready" or val == "waiting") and check.status[deco.guid] ~= val then
+                            check.status[deco.guid] = val
+                            deco.readyDirty = true
+                            anyDirty = true
+                        end
+                    end
                 end
                 -- The client put its own bar texture back (setup outside the hooked functions): restyle.
                 if enabled and deco.styledTexture and RF.BarTexture(deco) ~= deco.styledTexture then
@@ -1449,8 +1495,9 @@ end
 local events = CreateFrame("Frame")
 -- No health events: health, its text and colour, incoming heals and absorbs are the client's (2026-11-26).
 for _, event in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "UNIT_AURA", "PARTY_MEMBERS_CHANGED",
-    "RAID_ROSTER_UPDATE", "UNIT_PET", "PLAYER_REGEN_ENABLED", "UNIT_NAME_UPDATE", "UNIT_FLAGS", "UNIT_DISPLAYPOWER",
-    "PLAYER_REGEN_DISABLED", "PARTY_LEADER_CHANGED", "READY_CHECK", "READY_CHECK_CONFIRM", "READY_CHECK_FINISHED" }) do
+    "RAID_ROSTER_UPDATE", "UNIT_PET", "PLAYER_REGEN_ENABLED", "UNIT_NAME_UPDATE", "UNIT_FLAGS", "PLAYER_FLAGS_CHANGED",
+    "UNIT_DISPLAYPOWER", "PLAYER_REGEN_DISABLED", "PARTY_LEADER_CHANGED", "READY_CHECK", "READY_CHECK_CONFIRM",
+    "READY_CHECK_FINISHED" }) do
     events:RegisterEvent(event)
 end
 RF.events = events
@@ -1470,9 +1517,12 @@ events:SetScript("OnEvent", function(_, event, unit, arg2)
         markGUID(unit, "auraDirty")
     elseif event == "READY_CHECK" or event == "READY_CHECK_CONFIRM" or event == "READY_CHECK_FINISHED" then
         RF.ReadyCheckEvent(event, unit, arg2)
+    elseif event == "PLAYER_FLAGS_CHANGED" then
+        markGUID(unit, "afkDirty")
     elseif event == "UNIT_FLAGS" or event == "UNIT_DISPLAYPOWER" or event == "UNIT_MANA" or event == "UNIT_MAXMANA" then
         -- Only a drinking member can lose the label (entering combat, another power) or change its %.
         markGUID(unit, "drinkDirty", true)
+        if event == "UNIT_FLAGS" then markGUID(unit, "afkDirty") end
     elseif event == "PLAYER_REGEN_DISABLED" then
         if RF.templateShown then RF.SetTemplate(false) end
         for _, deco in ipairs(ordered) do
@@ -1570,6 +1620,7 @@ local function installHooks()
     -- The anchor size and the layout snapshot wait for the next frame, once per burst of client layouts.
     hookGlobal("CompactRaidFrameContainer_LayoutFrames", function()
         local started = perfStart()
+        RF.GuardPartyInRaid()
         RF.MarkDirty()
         RF.LayoutDone()
         perfStop("hookLayout", started)
@@ -2050,6 +2101,7 @@ function RF.Rehook()
     hookContainer(raid)
     hookContainer(party)
     RF.Scan()
+    RF.GuardPartyInRaid()
 end
 
 local lateEvents = CreateFrame("Frame")
@@ -2366,6 +2418,56 @@ function RF.UpdateDrink(deco)
 end
 
 ---------------------------------------------------------------------------------------------------
+-- AFK indicator: the label "АФК" / "AFK" while UnitIsAFK(unit) is true (non-pet connected players).
+---------------------------------------------------------------------------------------------------
+local AFK_SIZE = 9
+
+function RF.StyleAfk(deco, settings)
+    settings = settings or cfg()
+    local size = max(6, floor(AFK_SIZE * (tonumber(settings.rfAfkScale) or 1) + 0.5))
+    deco.afkText:SetFont(Suite.art.font, size, "OUTLINE")
+    deco.afkText:SetTextColor(1, 0.8, 0.25)
+    deco.afk:SetHeight(size + 4)
+    deco.afk:ClearAllPoints()
+    local point = settings.rfAfkAnchor or "TOPRIGHT"
+    deco.afk:SetPoint(point, deco.health or deco.frame, point, tonumber(settings.rfAfkX) or 0,
+        tonumber(settings.rfAfkY) or 0)
+    deco.afkKey = nil
+    deco.afkDirty = true
+end
+
+function RF.AfkText(unit, settings, isPet)
+    settings = settings or cfg()
+    if isPet or not (settings.rfEnabled and settings.rfAfk) or not unit or not UnitExists(unit) then return nil end
+    if UnitIsConnected and not UnitIsConnected(unit) then return nil end
+    if UnitIsAFK and UnitIsAFK(unit) then return L("АФК", "AFK") end
+    return nil
+end
+
+function RF.DrawAfk(deco, text)
+    if not text then
+        if deco.afk:IsShown() then deco.afk:Hide() end
+        return
+    end
+    if deco.afkKey ~= text then
+        deco.afkKey = text
+        deco.afkText:SetText(text)
+        deco.afk:SetWidth(max(1, (deco.afkText:GetStringWidth() or 0) + 6))
+    end
+    if not deco.afk:IsShown() then deco.afk:Show() end
+end
+
+function RF.UpdateAfk(deco)
+    deco.afkDirty = nil
+    if deco.preview then return end
+    local unit = deco.unit
+    if unit and UnitGUID(unit) ~= deco.guid then unit = nil end
+    local text = RF.AfkText(unit, nil, RF.IsPetDeco(deco))
+    deco.afkSeen = text ~= nil
+    RF.DrawAfk(deco, text)
+end
+
+---------------------------------------------------------------------------------------------------
 -- Badges: the leader (and raid assistants) and the ready check status. Rule of the project: what the client
 -- draws is not drawn twice. The retail compact frames keep a ready check icon (frame.readyCheckIcon) and no
 -- leader icon; the Lua of Nozdor's Custom_CompactRaidFrames was never seen, so both are looked up on the
@@ -2379,7 +2481,10 @@ end
 RF.ranks = {}   -- guid -> 2 leader, 1 assistant
 RF.readyCheck = { status = {} }   -- active (running), shown (running or held), hideAt, client, status[guid]
 RF.READY_FADE = 1.5
-RF.clientBadgeFields = { leader = { "leaderIcon", "LeaderIcon" }, ready = { "readyCheckIcon", "ReadyCheckIcon" } }
+RF.clientBadgeFields = {
+    leader = { "leaderIcon", "LeaderIcon" },
+    ready = { "readyCheckIcon", "ReadyCheckIcon", "readyCheckStatus", "ReadyCheckStatus" },
+}
 RF.leaderTextures = { [2] = "Interface\\GroupFrame\\UI-Group-LeaderIcon",
     [1] = "Interface\\GroupFrame\\UI-Group-AssistantIcon" }
 
@@ -2403,30 +2508,37 @@ function RF.ClientBadge(frame, kind)
         end
     end
     if kind == "leader" then return RF.FindClientLeader(frame) end
+    if kind == "ready" then return RF.FindClientReady(frame) end
 end
 
--- A leader icon of the client under another name: a texture of the button (or of its direct child frames,
--- ForeverUI's layer left out) showing the crown or assistant file. Found once and kept; while not found, looked
--- for again at most once per roster pass (the client may set the picture later).
+-- A leader or ready-check icon of the client under another name: a texture of the button (or of its direct child
+-- frames, ForeverUI's layer left out) showing the picture. Found once and kept; while not found, looked for again
+-- at most once per roster/ready pass (the client may set the picture later).
 RF.rosterSerial = 0
+RF.readySerial = 0
 function RF.IsLeaderPicture(texture)
     if type(texture) ~= "string" then return false end
     local lower = texture:lower()
     return lower:find("leadericon", 1, true) ~= nil or lower:find("assistanticon", 1, true) ~= nil
 end
 
-function RF.FindClientLeader(frame)
-    local found = frame.foreverClientLeader
+function RF.IsReadyPicture(texture)
+    if type(texture) ~= "string" then return false end
+    return texture:lower():find("readycheck", 1, true) ~= nil
+end
+
+local function findClientPicture(frame, cacheKey, scanKey, serial, pred)
+    local found = frame[cacheKey]
     if found then return found end
-    if frame.foreverLeaderScan == RF.rosterSerial or not frame.GetRegions then return nil end
-    frame.foreverLeaderScan = RF.rosterSerial
+    if frame[scanKey] == serial or not frame.GetRegions then return nil end
+    frame[scanKey] = serial
     local deco = decos[frame]
     local function look(...)
         for i = 1, select("#", ...) do
             local region = select(i, ...)
             if type(region) == "table" and region.GetTexture and region.SetAlpha and region.IsShown
                 and (not deco or (region ~= deco.leader and region ~= deco.ready))
-                and RF.IsLeaderPicture(region:GetTexture()) then
+                and pred(region:GetTexture()) then
                 return region
             end
         end
@@ -2440,8 +2552,16 @@ function RF.FindClientLeader(frame)
             end
         end
     end
-    frame.foreverClientLeader = found
+    frame[cacheKey] = found
     return found
+end
+
+function RF.FindClientLeader(frame)
+    return findClientPicture(frame, "foreverClientLeader", "foreverLeaderScan", RF.rosterSerial, RF.IsLeaderPicture)
+end
+
+function RF.FindClientReady(frame)
+    return findClientPicture(frame, "foreverClientReady", "foreverReadyScan", RF.readySerial, RF.IsReadyPicture)
 end
 
 function RF.ReadRanks()
@@ -2539,13 +2659,18 @@ local function clientBadgeShown(deco, kind, settings)
             RF.MarkDirty()
         end)
     end
+    local shown = (icon.IsVisible and icon:IsVisible() or icon:IsShown()) and true or false
+    if shown and icon.foreverBadgeAlpha == nil and icon.GetAlpha and (icon:GetAlpha() or 0) <= 0.01 then
+        shown = false
+    end
     local on = kind == "ready" and settings.rfReady or kind == "leader" and settings.rfLeader
     local alpha = (settings.rfEnabled and not on) and 0 or 1
-    if icon.foreverBadgeAlpha ~= alpha then
-        icon.foreverBadgeAlpha = alpha
-        icon:SetAlpha(alpha)
+    if shown or icon.foreverBadgeAlpha ~= nil then
+        if icon.foreverBadgeAlpha ~= alpha then
+            icon.foreverBadgeAlpha = alpha
+            icon:SetAlpha(alpha)
+        end
     end
-    local shown = icon:IsShown() and true or false
     if shown and kind == "leader" and not RF.clientLeaderSeen then
         -- The client draws the leader itself: ForeverUI draws no crown of its own on any button from now on
         -- (the two could disagree on who leads: two crowns).
@@ -2604,14 +2729,20 @@ function RF.DrawReady(deco, settings)
         status = check.status[deco.guid]
         if status == nil and check.active and deco.unit and GetReadyCheckStatus and UnitGUID(deco.unit) == deco.guid then
             -- A member the first read missed (a button that showed them later).
-            status = GetReadyCheckStatus(deco.unit) or false
-            if check.finished and status == "waiting" then status = "notready" end
-            check.status[deco.guid] = status
+            local val = GetReadyCheckStatus(deco.unit)
+            if val == "ready" or val == "notready" or val == "waiting" then
+                status = val
+                if check.finished and status == "waiting" then status = "notready" end
+                check.status[deco.guid] = status
+            end
         end
     end
     local texture = settings.rfEnabled and settings.rfReady and status and RF.ReadyTexture(status) or nil
     if not deco.preview then
-        if clientBadgeShown(deco, "ready", settings) then check.client = true end
+        if clientBadgeShown(deco, "ready", settings) and not check.client then
+            check.client = true
+            RF.MarkReady()
+        end
         -- Once the client is seen drawing this check, it keeps it to the end (its own hold and fade).
         if check.client then texture = nil end
     end
@@ -2625,14 +2756,25 @@ function RF.MarkReady()
 end
 
 function RF.ReadyCheckEvent(event, unit, isReady)
+    RF.readySerial = RF.readySerial + 1
     local check = RF.readyCheck
     local status = check.status
     if event == "READY_CHECK" then
         for guid in pairs(status) do status[guid] = nil end
         check.active, check.shown, check.finished, check.client, check.hideAt = true, true, nil, nil, nil
+        local initiator = type(unit) == "string" and (unit:gsub("%-.*$", "")) or nil
+        check.initiator = initiator
         for _, token in ipairs(groupTokens) do
             local guid = UnitExists(token) and UnitGUID(token)
-            if guid and GetReadyCheckStatus then status[guid] = GetReadyCheckStatus(token) or false end
+            if guid then
+                local val = GetReadyCheckStatus and GetReadyCheckStatus(token)
+                if val == "ready" or val == "notready" or val == "waiting" then
+                    status[guid] = val
+                elseif status[guid] == nil and (not UnitIsConnected or UnitIsConnected(token)) then
+                    local name = UnitName and UnitName(token)
+                    status[guid] = (initiator and name and name == initiator) and "ready" or "waiting"
+                end
+            end
         end
         RF.FadeReady(1)
         RF.MarkReady()
@@ -2640,9 +2782,13 @@ function RF.ReadyCheckEvent(event, unit, isReady)
         local guid = unit and UnitGUID(unit)
         if not guid then return end
         local value = GetReadyCheckStatus and GetReadyCheckStatus(unit)
-        if value ~= "ready" and value ~= "notready" then value = isReady and "ready" or "notready" end
+        if value ~= "ready" and value ~= "notready" then
+            value = (isReady == true or isReady == 1) and "ready" or "notready"
+        end
+        if not check.shown then RF.FadeReady(1) end
         status[guid] = value
-        check.shown = true
+        check.active = check.active or not check.finished
+        check.shown, check.hideAt = true, nil
         markGUID(unit, "readyDirty")
     elseif event == "READY_CHECK_FINISHED" then
         -- Whoever did not answer is not ready; the icons stay a few seconds, then fade.
@@ -2718,7 +2864,7 @@ function RF.DescribeBadges()
                 for _, name in ipairs(RF.clientBadgeFields[kind]) do
                     if deco.frame[name] == icon then fields[kind] = name end
                 end
-                fields[kind] = fields[kind] or "picture"   -- found by its file (RF.FindClientLeader)
+                fields[kind] = fields[kind] or "picture"   -- found by its file (RF.FindClientLeader / RF.FindClientReady)
             end
         end
         if deco.leader:IsVisible() then counts.ownLeader = counts.ownLeader + 1 end
@@ -2804,6 +2950,7 @@ end
 local visibilityForced = {}   -- frame -> its shown state before ForeverUI first forced it
 local visibilityApplying
 local lastVisibility          -- RF.VisibilityKey() when the visibility was last applied
+local partyRaidFaded          -- true while CompactPartyFrame was faded to alpha 0 in combat during a raid
 
 -- What the visibility depends on besides the frames' own OnShow/OnHide: the two settings and whether
 -- the player is in a raid, in a party or alone. A roster change inside the same kind of group changes
@@ -2823,8 +2970,9 @@ local function desiredVisibility(frame)
     local inRaid = (GetNumRaidMembers and GetNumRaidMembers() or 0) > 0
     local partyFrame = _G.CompactPartyFrame
     if frame == partyFrame then
+        if inRaid then return false end
         if party == "hidden" then return false end
-        if party == "always" and not inRaid then return true end
+        if party == "always" then return true end
         return nil
     elseif frame == _G.CompactRaidFrameContainer then
         if raid == "always" then return true end
@@ -2913,6 +3061,7 @@ local function fillPartyMembers(show)
                 visibilityApplying = true
                 self:Show()
                 visibilityApplying = nil
+                if RF.OwnUpdateRecent() then return end
                 sched.visibilityFull = true
                 RF.QueueRoster()
             end)
@@ -2941,10 +3090,15 @@ function RF.ReassertVisibility(frame)
     ui.Widgets.SetVisible(frame, want)
     if want then revealChain(frame) end
     visibilityApplying = nil
-    if want then
-        sched.visibilityRefresh = true
-        RF.QueueRoster()
+    if not want then return end
+    -- Hidden by our own update a moment ago: the client has just laid it out, nothing more to do.
+    if RF.OwnUpdateRecent() then
+        RF.CountPerf("visibility put back (own update)")
+        return
     end
+    RF.CountPerf("visibility put back")
+    sched.visibilityRefresh = true
+    RF.QueueRoster()
 end
 
 -- Once per roster burst after RF.ReassertVisibility showed a frame again: the client lays out the raid
@@ -2957,16 +3111,46 @@ function RF.RefreshShownContainers()
     local container = _G.CompactRaidFrameContainer
     if container and container:IsShown() and desiredVisibility(container) == true
         and type(_G.CompactRaidFrameContainer_TryUpdate) == "function" then
+        RF.MarkOwnUpdate()
         pcall(_G.CompactRaidFrameContainer_TryUpdate, container)
     end
     RF.Scan()
+    RF.GuardPartyInRaid()
+end
+
+function RF.GuardPartyInRaid()
+    local party = _G.CompactPartyFrame
+    if not party then return end
+    local inRaid = (GetNumRaidMembers and GetNumRaidMembers() or 0) > 0
+    if inRaid then
+        if not party.foreverVisibilityHooked and not InCombatLockdown() then
+            RF.ApplyVisibility()
+            return
+        end
+        if party:IsShown() then
+            if InCombatLockdown() then
+                if party.SetAlpha and not RF.templateFaded then
+                    partyRaidFaded = true
+                    party:SetAlpha(0)
+                end
+                ui.RunOutOfCombat("rfVisibility", RF.ApplyVisibility)
+            else
+                RF.ReassertVisibility(party)
+            end
+        end
+    elseif partyRaidFaded then
+        partyRaidFaded = nil
+        if party.SetAlpha and not RF.templateFaded then party:SetAlpha(1) end
+    end
 end
 
 function RF.ApplyVisibility()
     if InCombatLockdown() then
+        RF.GuardPartyInRaid()
         ui.RunOutOfCombat("rfVisibility", RF.ApplyVisibility)
         return
     end
+    RF.MarkOwnUpdate()
     visibilityApplying = true
     local released = false
     for _, frame in ipairs(visibilityFrames()) do
@@ -2984,7 +3168,13 @@ function RF.ApplyVisibility()
             if want ~= true then restoreParent(frame) end
             if want == nil then
                 if visibilityForced[frame] ~= nil then
-                    ui.Widgets.SetVisible(frame, visibilityForced[frame])
+                    local restore = visibilityForced[frame]
+                    if frame == _G.CompactPartyFrame then
+                        local inGroup = (GetNumRaidMembers and GetNumRaidMembers() or 0) > 0
+                            or (GetNumPartyMembers and GetNumPartyMembers() or 0) > 0
+                        if not inGroup then restore = false end
+                    end
+                    ui.Widgets.SetVisible(frame, restore)
                     visibilityForced[frame] = nil
                     released = true
                 end
@@ -3009,6 +3199,10 @@ function RF.ApplyVisibility()
         if frame and desiredVisibility(frame) == true then revealChain(frame) end
     end
     visibilityApplying = nil
+    if partyRaidFaded and party and not RF.templateFaded then
+        partyRaidFaded = nil
+        if party.SetAlpha then party:SetAlpha(1) end
+    end
     lastVisibility = RF.VisibilityKey()
     if (container and desiredVisibility(container) == true) or (party and desiredVisibility(party) == true) then
         RF.Scan()
@@ -3197,6 +3391,11 @@ function RF.BuildPreview(parent, width, height, variant, override)
             drinkText = RF.DrinkLabel(settings.rfDrinkStyle, 42)
         end
         RF.DrawDrink(deco, drinkText)
+        local afkText
+        if data.afk and on("afk") and settings.rfEnabled and settings.rfAfk then
+            afkText = L("АФК", "AFK")
+        end
+        RF.DrawAfk(deco, afkText)
         -- Leader and ready check badges of the sample (data.leader, data.ready).
         deco.previewRank = on("leader") and data.leader or nil
         deco.previewReady = on("ready") and data.ready or nil
@@ -3725,8 +3924,15 @@ end
 local function setContainerSize(container, w, h)
     local state = RF.lines
     state.sizing = true
-    if abs((container:GetWidth() or 0) - w) > 0.5 then container:SetWidth(w) end
-    if abs((container:GetHeight() or 0) - h) > 0.5 then container:SetHeight(h) end
+    -- A new size makes the client lay its frames out again (see RF.MarkOwnUpdate).
+    if abs((container:GetWidth() or 0) - w) > 0.5 then
+        RF.MarkOwnUpdate()
+        container:SetWidth(w)
+    end
+    if abs((container:GetHeight() or 0) - h) > 0.5 then
+        RF.MarkOwnUpdate()
+        container:SetHeight(h)
+    end
     state.sizing = nil
 end
 

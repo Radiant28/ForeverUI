@@ -481,6 +481,8 @@ local function report()
             or "-"))
     print(("rollsOnly=%s money=%s serverMoney=%s"):format(tostring(enabled("chatLootRollsOnly")),
         tostring(enabled("chatLootMoney")), serverMoneyAt > 0 and ("%.0f s ago"):format(GetTime() - serverMoneyAt) or "never"))
+    -- Chat extras (ChatExtras.lua): what the client offers and what they did.
+    if ui.ChatExtras and ui.ChatExtras.Report then ui.ChatExtras.Report() end
 end
 
 SLASH_FOREVERUICHAT1 = "/fuichat"
