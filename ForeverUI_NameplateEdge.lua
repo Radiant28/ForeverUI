@@ -25,7 +25,11 @@ local E = {
     TURN = 0.35,        -- radians of turning after which the pinned plate moves to the middle of the edge
     MARKER_LIFE = 6,    -- seconds a marker stays without news
     MAX_MARKERS = 6,
-    markerElapsed = 0, last = {}, seen = {}, before = {}, markers = {}, pool = {}, list = {},
+    -- Motion (2026-12-06): moves and fades ease at the plates' speed (wfn.Ease); the step runs only while something
+    -- moves (E.animating). A move ends this close to its goal (frame units), a fade this close to its alpha.
+    CLOSE = 0.1, ALPHA_CLOSE = 0.01,
+    SAME_SPOT = 6,      -- screen px: the real plate came back this close to ours, so ours goes without a fade
+    markerElapsed = 0, last = {}, seen = {}, before = {}, markers = {}, pool = {}, list = {}, fading = {},
     ARROW = [[Interface\Buttons\Arrow-Up-Up]],
     RAID = [[Interface\TargetingFrame\UI-RaidTargetingIcons]],
 }
@@ -88,6 +92,9 @@ end
 
 -- Bar colour as the client paints plates: hostile red, neutral yellow, friendly green, players in class colours
 -- when those are on, a mob tapped by someone else grey.
+-- The client's own colour of this target's plate comes first (2026-12-06): the plates take the colour of the client's
+-- bar, so ours takes the one it had when it was last seen (E.last.r/g/b); the colours below are only for a target
+-- whose plate was never seen. Class colours and threat go on top, as on the plates.
 function E.TargetColour(db)
     local unit = "target"
     if UnitIsTapped(unit) and not UnitIsTappedByPlayer(unit) then return 0.5, 0.5, 0.5 end
@@ -97,6 +104,8 @@ function E.TargetColour(db)
         local c = class and RAID_CLASS_COLORS and RAID_CLASS_COLORS[class]
         if c then return c.r, c.g, c.b end
     end
+    local last = E.last
+    if last.r and last.guid and last.guid == UnitGUID(unit) then return last.r, last.g, last.b end
     if friendly then
         if UnitIsPlayer(unit) then return 0, 0, 1 end
         return 0, 1, 0
@@ -169,9 +178,10 @@ function E.NameColour(db)
 end
 
 -- Size, look and spot of the plate (x: horizontal centre in screen px, scale: the effective scale the plate had,
--- so the size matches). Only what changed is touched: the spot is snapped to whole pixels and set again only
--- when it moves, so the plate never shimmers.
-function E.PlaceTarget(x, scale, barTop)
+-- so the size matches). Only what changed is touched. The spot is the goal: the plate eases there (E.Animate), or
+-- stands there at once with `snap` and after a change of size. It is drawn on whole pixels and set again only when
+-- it moves, so the plate never shimmers.
+function E.PlaceTarget(x, scale, barTop, snap)
     local db = wfn.db
     local frame = E.target or E.BuildTarget()
     local worldScale = WorldFrame:GetEffectiveScale()
@@ -186,33 +196,83 @@ function E.PlaceTarget(x, scale, barTop)
     local nameSize = friendly and db.nameSizeFriend or db.nameSizeEnemy
     if frame.scale ~= scale or frame.width ~= width or frame.height ~= height or frame.revision ~= wfn.revision then
         frame.scale, frame.width, frame.height, frame.pixel, frame.revision = scale, width, height, pixel, wfn.revision
-        frame.spotX, frame.spotY = nil, nil
+        frame.spotX, frame.spotY, snap = nil, nil, true
         frame:SetScale(scale / worldScale)
         frame:SetSize(width, height)
         frame.chromeWidth = width
         wfn.LayoutRim(frame.rim, frame, width, height, pixel)
         frame.health:SetStatusBarTexture(db.barTexture)
         frame.chromeHeight = height
-        frame.raid:SetSize(height + 4, height + 4)
+        frame.raid:SetSize(wfn.RAID_ICON_SIZE, wfn.RAID_ICON_SIZE)
         E.StyleName(frame, db, nameSize, width)
     end
     frame.friendly = friendly
     -- Pinned under the edge: the name (and its gap) over the bar must stay on screen too. Offsets are in the
     -- frame's own units, so screen px are divided by its effective scale.
     local left = (WorldFrame:GetLeft() or 0) * worldScale
-    local spotX = math.floor((x - left) / scale / pixel + 0.5) * pixel
     -- The bar stands where the real bar stood last (it was clamped under the edge there, auras included), never
     -- higher than the name allows.
     local top = (WorldFrame:GetTop() or 0) * worldScale
     local highest = top - E.MARGIN - (nameSize + 2 + (db.nameLift or 0)) * scale
     local bar = barTop and math.min(barTop, highest) or highest
-    local spotY = math.floor((bar - top) / scale / pixel + 0.5) * pixel
-    if frame.spotX ~= spotX or frame.spotY ~= spotY then
-        frame.spotX, frame.spotY = spotX, spotY
-        frame:ClearAllPoints()
-        frame:SetPoint("TOP", WorldFrame, "TOPLEFT", spotX, spotY)
-    end
+    frame.point, frame.screenX = "TOP", x
+    frame.goalX, frame.goalY = (x - left) / scale, (bar - top) / scale
+    if snap or not frame.drawX then frame.drawX, frame.drawY = frame.goalX, frame.goalY end
+    E.Pin(frame)
+    if frame.drawX ~= frame.goalX or frame.drawY ~= frame.goalY then E.animating = true end
     return true
+end
+
+---------------------------------------------------------------------------------------------------
+-- Motion: the target plate and the markers ease to their spot and fade in and out (2026-12-06)
+---------------------------------------------------------------------------------------------------
+-- One step from `value` towards `goal` (`k` from wfn.Ease); nil starts on the goal. Returns the value and whether
+-- it still moves.
+function E.Approach(value, goal, k, close)
+    if value == nil or value == goal then return goal, false end
+    value = value + (goal - value) * k
+    if math.abs(goal - value) <= close then return goal, false end
+    return value, true
+end
+
+-- Sets the drawn spot (drawX/drawY, frame units from the screen's top left) on whole pixels, only when it moved.
+function E.Pin(region)
+    local pixel = region.pixel or 1
+    local x = math.floor(region.drawX / pixel + 0.5) * pixel
+    local y = math.floor(region.drawY / pixel + 0.5) * pixel
+    if region.spotX ~= x or region.spotY ~= y then
+        region.spotX, region.spotY = x, y
+        region:ClearAllPoints()
+        region:SetPoint(region.point, WorldFrame, "TOPLEFT", x, y)
+    end
+end
+
+-- One step of a plate or a marker: spot and alpha. True while it still moves.
+function E.Step(region, k)
+    local movesX, movesY, fades
+    region.drawX, movesX = E.Approach(region.drawX, region.goalX, k, E.CLOSE)
+    region.drawY, movesY = E.Approach(region.drawY, region.goalY, k, E.CLOSE)
+    region.drawAlpha, fades = E.Approach(region.drawAlpha, region.alphaGoal or 1, k, E.ALPHA_CLOSE)
+    if region:GetAlpha() ~= region.drawAlpha then region:SetAlpha(region.drawAlpha) end
+    if region.drawX then E.Pin(region) end
+    return movesX or movesY or fades
+end
+
+-- Runs from the driver while E.animating; clears it once nothing moves, so a still edge costs nothing more.
+function E.Animate(delta)
+    local k = wfn.Ease and wfn.Ease(delta) or 1
+    local busy = false
+    local frame = E.target
+    if frame and frame:IsShown() then
+        busy = E.Step(frame, k) or busy
+        if frame.leaving and frame.drawAlpha == 0 then E.HideTarget(true) end
+    end
+    for _, marker in pairs(E.markers) do busy = E.Step(marker, k) or busy end
+    for marker in pairs(E.fading) do
+        busy = E.Step(marker, k) or busy
+        if marker.drawAlpha == 0 then E.DropMarker(marker) end
+    end
+    E.animating = busy
 end
 
 -- What the plate shows, from the target; runs every frame while the plate is up, so health and cast move smoothly.
@@ -221,9 +281,24 @@ function E.FillTarget(now)
     if not frame or not UnitExists("target") then return end
     local db = wfn.db
     wfn.StyleRim(frame.rim, true, frame.friendly)
+    -- Health as on the plates (2026-12-06): a loss drains smoothly through the plates' own drain (wfn.SetHealth),
+    -- a gain or a new range is drawn at once.
     local maxHealth = UnitHealthMax("target") or 0
-    frame.health:SetMinMaxValues(0, maxHealth > 0 and maxHealth or 1)
-    frame.health:SetValue(UnitHealth("target") or 0)
+    local high = maxHealth > 0 and maxHealth or 1
+    if frame.low ~= 0 or frame.high ~= high then
+        frame.low, frame.high, frame.value = 0, high, nil
+        frame.health:SetMinMaxValues(0, high)
+        if wfn.ResetHealth then wfn.ResetHealth(frame) end
+    end
+    local value = UnitHealth("target") or 0
+    if value ~= frame.value then
+        if wfn.SetHealth then
+            wfn.SetHealth(frame, value)
+        else
+            frame.value = value
+            frame.health:SetValue(value)
+        end
+    end
     frame.health:SetStatusBarColor(E.BarColour(db))
     local cut = wfn.CutLetters and wfn.CutLetters(UnitName("target") or "", db.nameMaxLetters) or UnitName("target")
     frame.name:SetText(cut or "")
@@ -261,20 +336,50 @@ function E.FillTarget(now)
     end
 end
 
--- Both at once, for the look that brings the plate up.
-function E.DrawTarget(now, x, scale, barTop)
-    if not E.PlaceTarget(x, scale, barTop) then return end
+-- Up and not fading out.
+function E.TargetUp()
+    local frame = E.target
+    return frame and frame:IsShown() and not frame.leaving or false
+end
+
+-- Both at once, for the look that brings the plate up. In place of the real plate (`fade` false) it stands on its
+-- spot at full alpha at once: it takes over where the real one was, so nothing blinks. Elsewhere (the middle of the
+-- edge) it fades in. A plate still fading out comes back from where it is.
+function E.DrawTarget(now, x, scale, barTop, fade)
+    local fresh = not (E.target and E.target:IsShown())
+    if not E.PlaceTarget(x, scale, barTop, fresh or not fade) then return end
+    local frame = E.target
+    local full = wfn.db.targetAlpha or 1
+    frame.leaving, frame.alphaGoal = nil, full
+    if fresh then
+        frame.drawAlpha = fade and 0 or full
+    elseif not fade then
+        frame.drawAlpha = full
+    end
+    frame:SetAlpha(frame.drawAlpha)
+    if frame.drawAlpha ~= full then E.animating = true end
     E.auraDirty = true
     E.WatchAuras(true)
     E.FillTarget(now)
-    E.target:Show()
+    frame:Show()
 end
 
-function E.HideTarget()
-    if E.target and E.target:IsShown() then
-        E.target:Hide()
-        E.WatchAuras(false)
+-- Fades the plate out (its data stands still meanwhile); `instant` hides it at once: a new target (the plate would
+-- show the new target's data) or the real plate back on the same spot.
+function E.HideTarget(instant)
+    local frame = E.target
+    if not frame or not frame:IsShown() then return end
+    if not instant then
+        if not frame.leaving then
+            frame.leaving, frame.alphaGoal, E.animating = true, 0, true
+            frame.cast:Hide()
+        end
+        return
     end
+    frame:Hide()
+    frame.leaving, frame.drawX, frame.drawY, frame.value = nil, nil, nil, nil
+    if wfn.ResetHealth then wfn.ResetHealth(frame) end
+    E.WatchAuras(false)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -460,13 +565,25 @@ local function hostile(view)
     return r > 0.9 and g < 0.1
 end
 
+-- A marker that goes fades out (E.fading) and only then returns to the pool (E.DropMarker); the others close up.
 function E.ForgetMarker(key)
     local marker = E.markers[key]
     if not marker then return end
-    marker:Hide()
     E.markers[key] = nil
-    E.pool[#E.pool + 1] = marker
     E.markersDirty = true
+    if marker:IsShown() then
+        marker.leaving, marker.alphaGoal = true, 0
+        E.fading[marker], E.animating = true, true
+    else
+        E.DropMarker(marker)
+    end
+end
+
+function E.DropMarker(marker)
+    marker:Hide()
+    marker.leaving, marker.drawX, marker.drawY, marker.drawAlpha = nil, nil, nil, nil
+    E.fading[marker] = nil
+    E.pool[#E.pool + 1] = marker
 end
 
 function E.AddMarker(key, entry, now)
@@ -477,6 +594,9 @@ function E.AddMarker(key, entry, now)
         if count >= E.MAX_MARKERS then return end
         marker = table.remove(E.pool) or E.BuildMarker()
         E.markers[key] = marker
+        -- New: fades in on its first spot (E.LayoutMarkers).
+        marker.point, marker.drawAlpha, marker.alphaGoal = "TOPLEFT", 0, 1
+        marker:SetAlpha(0)
     end
     E.markersDirty = true
     marker.until_, marker.x = now + E.MARKER_LIFE, entry.x
@@ -496,7 +616,7 @@ end
 local function byX(a, b) return (a.x or 0) < (b.x or 0) end
 
 -- Markers along the top edge, left to right; a marker too close to the previous one drops a row. Laid out only
--- when the set changed: they do not move on their own.
+-- when the set changed: they do not move on their own. A new marker starts on its spot, the others ease to theirs.
 function E.LayoutMarkers(now)
     for key, marker in pairs(E.markers) do
         if now > marker.until_ then E.ForgetMarker(key) end
@@ -510,15 +630,18 @@ function E.LayoutMarkers(now)
     local worldScale = WorldFrame:GetEffectiveScale()
     local left = (WorldFrame:GetLeft() or 0) * worldScale
     local row, lastRight = 0, nil
+    local pixel = pixelSize(worldScale)
     for _, marker in ipairs(list) do
         local width = 16 + (marker.raid:IsShown() and 13 or 0) + (marker.text:GetStringWidth() or 60)
         marker:SetWidth(width)
         local x = ((marker.x or 0) - left) / worldScale - width / 2
         if lastRight and x < lastRight + 4 then row = row + 1 else row = 0 end
         lastRight = x + width
-        marker:ClearAllPoints()
-        marker:SetPoint("TOPLEFT", WorldFrame, "TOPLEFT", x, -(E.MARGIN / worldScale) - row * 15)
+        marker.pixel, marker.goalX, marker.goalY = pixel, x, -(E.MARGIN / worldScale) - row * 15
+        if not marker.drawX then marker.drawX, marker.drawY = x, marker.goalY end
+        E.Pin(marker)
         marker:Show()
+        E.animating = true
     end
     E.registerDeaths(#list > 0)
 end
@@ -558,15 +681,15 @@ function E.TickTarget(now, top)
     -- plate was over the edge got ours only after the player turned (2026-12-02). Not until the scan looked for it.
     local scanned = wfn.targetScanGUID
     if view and scanned ~= nil and scanned ~= (UnitGUID("target") or false) then view = nil end
-    local shown = E.target and E.target:IsShown()
+    -- Up and not fading out; a plate fading out is brought back by DrawTarget.
+    local shown = E.TargetUp()
     -- Where the player faced when this target was picked (for a target whose plate was never seen).
     if guid ~= E.pickedGUID then
         E.pickedGUID, E.pickedFacing, E.pickedAt = guid, GetPlayerFacing and GetPlayerFacing() or nil, now
-        -- A new target starts without ours: the old one belonged to the previous target.
-        if shown then
-            E.HideTarget()
-            shown = false
-        end
+        -- A new target starts without ours: the old one belonged to the previous target (at once, also one fading
+        -- out: it would show the new target's data).
+        E.HideTarget(true)
+        shown = false
     end
     if guid and view and view:IsShown() then
         local x = view:GetCenter()
@@ -578,9 +701,22 @@ function E.TickTarget(now, top)
         last.barTop = barTop and barTop * last.scale or nil
         last.facing = GetPlayerFacing and GetPlayerFacing() or nil
         last.goneSince = nil
+        -- The client's bar colour and the drawn health, for ours when the plate goes (E.TargetColour, CarryHealth).
+        if view.nativeHealth then last.r, last.g, last.b = view.nativeHealth:GetStatusBarColor() end
+        last.shownValue, last.value, last.low, last.high = view.shownValue, view.value, view.low, view.high
         if shown then
-            last.backSince = last.backSince or now
-            if now - last.backSince >= E.LEAVE then E.HideTarget() end
+            if not last.backSince then
+                last.backSince = now
+                -- The real bar drains on from ours.
+                if wfn.CarryHealth then wfn.CarryHealth(view, E.target) end
+            end
+            -- Back on our spot: ours stays LEAVE (the client may blink it) and goes at once, both stand there.
+            -- Back elsewhere (ours was in the middle): ours fades out now.
+            if math.abs((E.target.screenX or last.x) - last.x) > E.SAME_SPOT then
+                E.HideTarget()
+            elseif now - last.backSince >= E.LEAVE then
+                E.HideTarget(true)
+            end
         end
         return view
     end
@@ -595,13 +731,18 @@ function E.TickTarget(now, top)
         local x, barTop = last.x, last.barTop
         if turned then x, barTop = E.MiddleX(), nil end
         if shown then
+            -- After a turn it eases to the middle (E.Animate).
             E.PlaceTarget(x, E.TargetScale(), barTop)
         else
-            E.DrawTarget(now, x, E.TargetScale(), barTop)
+            -- In place of the real plate at once, its bar draining on from the real one; in the middle it fades in.
+            E.DrawTarget(now, x, E.TargetScale(), barTop, turned)
+            if E.TargetUp() and wfn.CarryHealth then wfn.CarryHealth(E.target, last) end
         end
         return
     end
-    if guid ~= last.guid then last.guid, last.top, last.x, last.goneSince = nil, nil, nil, nil end
+    if guid ~= last.guid then
+        last.guid, last.top, last.x, last.goneSince, last.r, last.shownValue = nil, nil, nil, nil, nil, nil
+    end
     -- Picked while its plate was already over the edge (a tall mob targeted with its head off screen) or never on
     -- screen at all: no spot to keep, ours stands in the middle of the top edge, at any distance and whichever way
     -- the player faces (the user's choices, 2026-12-01). Not before UNSEEN_WAIT (the scan finds a new target's
@@ -631,10 +772,12 @@ function E.TickTarget(now, top)
         if shown then
             E.PlaceTarget(E.MiddleX(), scale)
         else
-            E.DrawTarget(now, E.MiddleX(), scale)
+            -- Never seen: nothing to take over, it fades in.
+            E.DrawTarget(now, E.MiddleX(), scale, nil, true)
         end
         return
     end
+    -- Dead, gone away from the edge, facing it again: ours fades out.
     E.HideTarget()
 end
 
@@ -717,12 +860,14 @@ E.driver = CreateFrame("Frame")
 E.driver:SetScript("OnUpdate", function(_, delta)
     if not wfn.active then return end
     local now = GetTime()
-    -- While our target plate is up, health and cast follow every frame.
-    if E.target and E.target:IsShown() then E.FillTarget(now) end
+    -- While our target plate is up, health and cast follow every frame (not while it fades out: its data stands).
+    if E.TargetUp() then E.FillTarget(now) end
     E.markerElapsed = E.markerElapsed + delta
     local markers = E.markerElapsed >= E.MARKER_STEP
     if markers then E.markerElapsed = 0 end
     E.Tick(now, markers)
+    -- Moves and fades, only while something moves.
+    if E.animating then E.Animate(delta) end
 end)
 E.driver:RegisterEvent("PLAYER_REGEN_ENABLED")
 E.driver:SetScript("OnEvent", function() E.ClearMarkers() end)

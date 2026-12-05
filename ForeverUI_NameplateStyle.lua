@@ -11,6 +11,17 @@ function wfn.Visible(region, shown)
 end
 local Visible = wfn.Visible
 
+-- Easing shared by the plates and the plates at the top edge (ForeverUI_NameplateEdge.lua): the share of the way to
+-- the goal covered in `delta` seconds, exponential, so the speed does not depend on the frame rate. EASE_RATE is the
+-- speed of the plate list, the scale and the fades of the plates.
+wfn.EASE_RATE = 12
+-- Raid mark left of the bar, on the plates and on the target plate at the top edge (14 until 2026-12-06, the user
+-- asked for larger marks).
+wfn.RAID_ICON_SIZE = 28
+function wfn.Ease(delta, rate)
+    return 1 - math.exp(-(rate or wfn.EASE_RATE) * delta)
+end
+
 function wfn.Sprite(parent, name, layer, sublevel)
     local tex = parent:CreateTexture(nil, layer, nil, sublevel or 0)
     local x = boxSprites[name]

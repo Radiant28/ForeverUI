@@ -135,7 +135,7 @@ ui.RegisterOptions("chatextras", {
                     .. ":v: :wave: o/ \\o/ :clap: :pray: :muscle: :salute: o7 :fp: :deal:. A code stands alone or "
                     .. "after a word. \"https://\", \"12:30\", \"1)\" of a list and a bracket closing \"(\" are left alone.") },
             { "range", "chatSmileyLine", L("Размер смайлика в чате", "Smiley size in the chat"),
-                min = 0, max = 40, step = 1, default = 23, suffix = " px", depends = "chatSmileys",
+                min = 0, max = 40, step = 1, default = 20, suffix = " px", depends = "chatSmileys",
                 tooltip = L("0 — по высоте текста. Смайлик крупнее текста делает свою строку выше: время и ник этой "
                     .. "строки могут заходить на строку выше.",
                     "0: the text height. A smiley taller than the text makes its line taller: the time and name of "

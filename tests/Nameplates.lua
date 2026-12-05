@@ -364,6 +364,7 @@ assert(under and under.parent == view.health and under:GetFrameLevel() < view.he
 assert(view.chrome.halo.parent == under and view.chrome.fill.parent == under and view.threatGlow.parent == under)
 assert(view.cast.art.under and view.cast.art.under:GetFrameLevel() < view.cast.status:GetFrameLevel())
 assert(view.raid:IsShown() and view.raid:GetTexture() == "raid-marker")
+assert(view.raid.width == 28 and view.raid.height == 28, "larger raid marks (2026-12-06)")
 assert(a.regions[2]:GetTexture() == nil and not a.regions[2]:IsShown())
 assert(a.regions[5]:GetTexture() == "cast-icon" and a.regions[10]:GetTexture() == "raid-marker")
 for _, i in ipairs({7, 8, 12}) do
@@ -2217,11 +2218,14 @@ do
         "the target's own plate at the edge")
     assert(frame.points[1][1] == "TOP" and frame.points[1][2] == WorldFrame and frame.points[1][3] == "TOPLEFT"
         and math.abs(frame.points[1][4] - 420) <= 1 and frame.points[1][5] < 0, "pinned under the top edge, same x")
-    assert(frame.raid.raidIndex == 8 and frame.raid:IsShown(), "raid mark")
-    -- Health and cast follow every frame while it is up (the driver fills it between looks).
+    assert(frame.raid.raidIndex == 8 and frame.raid:IsShown() and frame.raid.width == 28, "raid mark, as large as on the plates")
+    -- Health and cast follow every frame while it is up (the driver fills it between looks); since 2026-12-06 the
+    -- loss drains as on the plates (the drain itself is checked in the block after this one).
     units.target.health = 300
     E.driver.scripts.OnUpdate(E.driver, 0.01)
-    assert(frame.health.value == 300, "health every frame")
+    assert(frame.value == 300 and frame.health.value == 600, "health read every frame, the loss drains")
+    -- Moves and fades run on E.Animate; a global helper: no new locals in this block (Lua limit of 200).
+    function settleEdge() for _ = 1, 80 do ui.wfn.topEdge.Animate(0.05) end end
     -- Threat colours as on the plates: the client's red becomes the plates' red; in combat orange while about to
     -- pull, magenta while the target is on you; off with "Bar colour on threat".
     -- (no new locals here: the test's main chunk is at the Lua limit of 200)
@@ -2296,14 +2300,18 @@ do
     -- After a clear turn the old spot is wrong: the middle of the edge.
     facing = 1 + 0.6
     E.Tick(now)
+    assert(math.abs(frame.points[1][4] - 420) <= 1, "after a turn it does not jump (2026-12-06)")
+    settleEdge()
     assert(math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1, "middle of the edge after a turn")
     facing = 1
-    -- The client shows the real plate again: ours stays LEAVE seconds (same spot), then goes.
+    -- The client shows the real plate again away from ours (ours stood in the middle): ours fades out at once.
+    -- (The same spot, LEAVE seconds and then gone at once, is checked in the block after this one.)
     wfn.targetView = tall
     E.Tick(now)
-    assert(frame:IsShown(), "no gap while the real plate comes back")
+    assert(frame:IsShown() and frame.leaving and not E.TargetUp(), "no gap while the real plate comes back, ours fades")
     now = now + E.LEAVE
     E.Tick(now)
+    settleEdge()
     assert(not frame:IsShown(), "the real plate is back")
     -- A plate that vanished away from the edge (behind the camera, out of range) gets no substitute.
     tall.top = 400
@@ -2317,7 +2325,9 @@ do
     assert(frame:IsShown() and math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1, "turned away: in the middle")
     facing = 1
     E.Tick(now)
-    assert(not frame:IsShown(), "facing it again, away from the edge: gone")
+    assert(not E.TargetUp() and frame.leaving, "facing it again, away from the edge: fades out")
+    settleEdge()
+    assert(not frame:IsShown(), "faded out: gone")
     -- Picked right after a target whose plate was on screen (2026-12-02): until the next scan wfn.targetView is
     -- still the old target's plate; its spot must not become the new target's (ours then waited for a turn).
     units.target = { guid = "UNSEEN", name = "Высокий", health = 5, healthMax = 10, reaction = 2 }
@@ -2349,7 +2359,7 @@ do
         "a never-seen target gets ours in the middle of the edge, dim namesakes on screen")
     wfn.targetMatches = 2
     E.Tick(now)
-    assert(not frame:IsShown(), "two bright namesakes appear: ours steps aside")
+    assert(not E.TargetUp(), "two bright namesakes appear: ours steps aside (fades out)")
     wfn.targetMatches = 0
     E.Tick(now)
     assert(frame:IsShown(), "back once they are dim")
@@ -2406,7 +2416,9 @@ do
     assert(marker and marker:IsShown() and marker.text.text == "Мотылёк", "marker at the edge")
     assert(E.listening, "deaths are watched while markers are up")
     E.events.scripts.OnEvent(E.events, "COMBAT_LOG_EVENT_UNFILTERED", 0, "UNIT_DIED", nil, nil, 0, "MOB1", "Мотылёк")
-    assert(E.markers.MOB1 == nil and not marker:IsShown(), "a dead mob leaves no marker")
+    assert(E.markers.MOB1 == nil and marker.leaving and E.fading[marker], "a dead mob leaves no marker (it fades)")
+    settleEdge()
+    assert(not marker:IsShown() and not E.fading[marker], "faded out and back in the pool")
     wfn.visiblePlates = { mobPlate = mob }
     E.Tick(now)
     wfn.visiblePlates = {}
@@ -2421,12 +2433,169 @@ do
     wfn.visiblePlates = {}
     E.Tick(now)
     assert(next(E.markers) == nil, "markers off")
+    settleEdge()
+    assert(next(E.fading) == nil and not E.animating, "nothing moves: no animation step")
     cfg.edgeMarkers = true
     units.target, WorldFrame.rect, wfn.targetView, wfn.visiblePlates, inCombat =
         saved.target, saved.rect, saved.view, saved.plates, saved.combat
     cfg.auraTimerAnimation, cfg.targetScale, wfn.targetScanGUID = saved.animation, saved.targetScale, saved.scanned
     wfn.targetMatches = saved.matches
+    settleEdge()
 end
+
+-- Top edge motion (2026-12-06): the edge plates move like the plates. The client's bar colour, the health draining
+-- on through both handovers, the slide to the middle, fades in and out, the markers closing up, no step at rest.
+-- A function of its own: the main chunk is at the Lua limit of 200 locals.
+;(function()
+    local wfn, E = ui.wfn, ui.wfn.topEdge
+    local saved = { target = units.target, rect = WorldFrame.rect, view = wfn.targetView, plates = wfn.visiblePlates,
+        combat = inCombat, targetScale = cfg.targetScale, targetAlpha = cfg.targetAlpha, dead = UnitIsDeadOrGhost,
+        facing = GetPlayerFacing, scanned = wfn.targetScanGUID, matches = wfn.targetMatches }
+    local facing = 1
+    GetPlayerFacing = function() return facing end
+    UnitIsDeadOrGhost = function(unit) return units[unit] and units[unit].dead or false end
+    cfg.targetScale, cfg.targetAlpha, wfn.targetScanGUID, wfn.targetMatches = 1, 0.8, nil, 0
+    WorldFrame.rect = { 0, 1600, 900, 0 }
+    local function fake(top, x, r, g, b)
+        local v = { top = top, x = x, shown = true, auraAbove = 0, infoActive = true, low = 0, high = 1000 }
+        function v:GetTop() return self.top end
+        function v:GetCenter() return self.x, self.top - 7 end
+        function v:GetEffectiveScale() return 1 end
+        function v:IsShown() return self.shown end
+        v.name = { IsShown = function() return true end, GetTop = function() return v.top + 14 end }
+        v.raid = { IsShown = function() return false end }
+        v.nativeHealth = { GetStatusBarColor = function() return r or 1, g or 0, b or 0 end }
+        v.health = { SetValue = function(self, value) self.value = value end }
+        return v
+    end
+    local function settle(steps) for _ = 1, steps or 80 do E.Animate(0.05) end end
+    local function drain(steps)
+        for _ = 1, steps do tick() end
+        wfn.targetScanGUID, wfn.targetMatches = nil, 0
+    end
+    wfn.visiblePlates = {}
+    units.target = { guid = "EDGE2", name = "Скальный змей", health = 500, healthMax = 1000, reaction = 2 }
+    -- Seen at the top edge in the client's own (not the stock) colour, its bar still draining from 800 to 500.
+    local real = fake(870, 420, 0.9, 0.2, 0.1)
+    real.value, real.shownValue = 500, 800
+    wfn.targetView = real
+    E.Tick(now)
+    wfn.targetView, real.shown = nil, false
+    E.Tick(now)
+    local frame = E.target
+    assert(E.TargetUp() and frame.drawAlpha == 0.8 and frame.alpha == 0.8, "in place of the real plate: at once, at the target alpha")
+    assert(frame.health.color[1] == 0.9 and frame.health.color[2] == 0.2 and frame.health.color[3] == 0.1,
+        "the client's colour of this plate, as on the plates")
+    -- Health: ours drains on from where the real bar was.
+    assert(frame.value == 500 and frame.health.value == 800, "the drawn health is carried over: " .. tostring(frame.health.value))
+    drain(1)
+    local mid = frame.health.value
+    assert(mid < 800 and mid > 500, "drains smoothly: " .. tostring(mid))
+    drain(60)
+    assert(frame.health.value == 500, "the drain ends on the value")
+    units.target.health = 900
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.health.value == 900, "a gain is drawn at once")
+    units.target.health = 600
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.health.value == 900 and frame.value == 600, "a loss drains")
+    -- Threat goes on top of the client's colour.
+    inCombat, units.target.threat = true, 3
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.health.color[1] == 1 and frame.health.color[2] == 0.15, "threat over the client's colour")
+    inCombat, units.target.threat = false, nil
+    -- The real plate comes back on our spot: its bar drains on from ours; ours goes after LEAVE, at once.
+    real.shown, real.value, real.shownValue = true, 600, 600
+    wfn.targetView = real
+    E.Tick(now)
+    assert(real.shownValue == 900 and real.health.value == 900, "the real bar takes over ours: " .. tostring(real.shownValue))
+    assert(E.TargetUp(), "ours stays while the client may blink the real one")
+    now = now + E.LEAVE
+    E.Tick(now)
+    assert(not frame:IsShown() and not frame.leaving, "the same spot: gone at once, no fade")
+    drain(60)
+    wfn.targetView = real
+    E.Tick(now)
+    -- Gone again, then the player turns: ours slides to the middle on whole pixels instead of jumping.
+    wfn.targetView, real.shown = nil, false
+    E.Tick(now)
+    assert(E.TargetUp() and math.abs(frame.points[1][4] - 420) <= 1)
+    facing = 1.6
+    E.Tick(now)
+    assert(math.abs(frame.points[1][4] - 420) <= 1 and E.animating, "no jump")
+    E.Animate(0.05)
+    local x, pixel = frame.points[1][4], frame.pixel
+    local middle = 800 + cfg.plateOffsetX
+    assert(middle > 440 and x > 421 and x < middle - 1, "on its way: " .. tostring(x) .. " to " .. middle)
+    assert(math.abs(x / pixel - math.floor(x / pixel + 0.5)) < 1e-6, "on whole pixels")
+    settle()
+    assert(math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1 and not E.animating, "in the middle, at rest")
+    -- Death: ours fades out, its data stands still meanwhile.
+    units.target.dead, units.target.health = true, 0
+    E.Tick(now)
+    assert(frame:IsShown() and frame.leaving and not E.TargetUp(), "a dead target fades out")
+    E.driver.scripts.OnUpdate(E.driver, 0.01)
+    assert(frame.value == 600 and frame.drawAlpha < 0.8 and frame.drawAlpha > 0, "frozen while it fades: " .. tostring(frame.drawAlpha))
+    settle()
+    assert(not frame:IsShown() and not E.animating, "faded out")
+    -- A never-seen target in the middle fades in; another target cuts a fading plate at once.
+    units.target = { guid = "EDGE3", name = "Гарпия", health = 50, healthMax = 100, reaction = 2 }
+    facing = 1
+    E.Tick(now)
+    now = now + E.UNSEEN_WAIT + 0.01
+    E.Tick(now)
+    assert(frame:IsShown() and frame.drawAlpha == 0 and math.abs(frame.points[1][4] - (800 + cfg.plateOffsetX)) <= 1,
+        "a never-seen target starts transparent in the middle")
+    E.Animate(0.05)
+    assert(frame.drawAlpha > 0 and frame.drawAlpha < 0.8, "fades in")
+    settle()
+    assert(frame.drawAlpha == 0.8, "to the target alpha")
+    units.target.dead = true
+    E.Tick(now)
+    assert(frame.leaving)
+    units.target = { guid = "EDGE4", name = "Другой", health = 1, healthMax = 1, reaction = 2 }
+    E.Tick(now)
+    assert(not frame:IsShown() and not frame.leaving, "a new target: the old plate goes at once")
+    units.target = nil
+    E.Tick(now)
+    settle()
+    -- Markers: a new one fades in on its spot; when one goes, the other slides up a row instead of jumping.
+    inCombat = true
+    local a, b = fake(876, 300), fake(876, 330)
+    a.identityGUID, a.identityName, b.identityGUID, b.identityName = "MOBA", "Волк", "MOBB", "Волчица"
+    wfn.visiblePlates = { a = a, b = b }
+    E.Tick(now)
+    wfn.visiblePlates = {}
+    E.Tick(now)
+    local ma, mb = E.markers.MOBA, E.markers.MOBB
+    assert(ma and mb and ma:IsShown() and mb:IsShown() and ma.drawAlpha == 0 and mb.drawAlpha == 0, "markers start transparent")
+    local rowY = mb.points[1][5]
+    assert(rowY < ma.points[1][5], "the second one a row lower")
+    E.Animate(0.05)
+    assert(ma.drawAlpha > 0 and ma.drawAlpha < 1 and mb.points[1][5] == rowY, "fade in on their spot")
+    settle()
+    assert(ma.drawAlpha == 1 and not E.animating)
+    E.events.scripts.OnEvent(E.events, "COMBAT_LOG_EVENT_UNFILTERED", 0, "UNIT_DIED", nil, nil, 0, "MOBA", "Волк")
+    E.Tick(now)
+    assert(ma.leaving and E.fading[ma] and mb.points[1][5] == rowY, "the dead one fades, the other has not jumped")
+    E.Animate(0.05)
+    assert(mb.points[1][5] > rowY and mb.points[1][5] < ma.points[1][5], "slides up: " .. tostring(mb.points[1][5]))
+    settle()
+    assert(math.abs(mb.points[1][5] - ma.points[1][5]) < 1e-6 and not ma:IsShown() and not E.fading[ma],
+        "up on the first row; the dead one back in the pool")
+    -- At rest no animation step runs.
+    E.ClearMarkers()
+    settle()
+    local steps, animate = 0, E.Animate
+    E.Animate = function(...) steps = steps + 1; return animate(...) end
+    for _ = 1, 5 do E.driver.scripts.OnUpdate(E.driver, 0.02) end
+    E.Animate = animate
+    assert(steps == 0 and not E.animating, "nothing moves: no step")
+    units.target, WorldFrame.rect, wfn.targetView, wfn.visiblePlates, inCombat =
+        saved.target, saved.rect, saved.view, saved.plates, saved.combat
+    cfg.targetScale, cfg.targetAlpha, UnitIsDeadOrGhost, GetPlayerFacing = saved.targetScale, saved.targetAlpha, saved.dead, saved.facing
+    wfn.targetScanGUID, wfn.targetMatches = saved.scanned, saved.matches
+end)()
 
 -- A pack of same-named mobs (2026-12-02): plates find their GUID from the target only when it is safe, and one
 -- GUID is never on two plates, so combat text goes to the mob that was hit.

@@ -44,6 +44,7 @@ function methods:GetAlpha() return self.alpha end
 function methods:GetStringWidth() return #((self.text or ""):gsub("|T.-|t", "##")) * 5 end
 function wipe(t) for k in pairs(t) do t[k] = nil end return t end
 function methods:SetSpacing(n) self.spacing = n end
+function methods:SetTextColor(r, g, b, a) self.colour = { r, g, b, a } end
 function methods:GetSpacing() return self.spacing or 0 end
 function methods:CreateTexture() return new("Texture", self) end
 function methods:CreateFontString() return new("FontString", self) end
@@ -180,10 +181,10 @@ end
 assert(CE.IsUrl("vk.com") and CE.IsUrl("youtube.com/watch") and not CE.IsUrl("a..ru") and not CE.IsUrl("x.lua"))
 
 -- 2. Smileys: alone, after a word, repeated brackets, longest code first; never inside https:// or C:/ or 12:30.
-local smile = "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-smile:23|t"
+local smile = "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-smile-32:20|t"
 assert(run("привет :)") == "привет " .. smile, "smile")
 assert(run("ок:)))") == "ок" .. smile, "after a word, repeated brackets are one smiley")
-local function icon(key) return (smile:gsub("smile:", key .. ":")) end
+local function icon(key) return (smile:gsub("smile%-32:", key .. "-32:")) end
 -- Bare signs: ")" ")))" after a word or alone, "((" at the end of a word, "D" and "/" as words of their own.
 assert(run("привет)))") == "привет" .. smile and run(")") == smile and run("ок ) да") == "ок " .. smile .. " да")
 assert(run("1) первое 2) второе") == nil, "list numbers")
@@ -194,7 +195,7 @@ assert(run("3D Dота") == nil, "D inside words")
 assert(run("и / или") == "и " .. icon("confused") .. " или" and run("1/2") == nil and run("/") == icon("confused"))
 assert(run("(www.site.com)"):sub(-5) == "|h|r)" and not run("(www.site.com)"):find("Smiley", 1, true),
     "brackets around a link stay brackets")
-assert(run(">:(") == "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-angry:23|t", "angry, not sad")
+assert(run(">:(") == "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-angry-32:20|t", "angry, not sad")
 assert(run("хаха xD"):find("Smiley-laugh", 1, true) and run("boxD") == nil, "xD only as a word")
 assert(run("ну :|| ладно"):find("Smiley-neutral", 1, true), "escaped pipe")
 assert(run("^^ и o_O"):find("Smiley-happy", 1, true) and run("^^ и o_O"):find("Smiley-shocked", 1, true))
@@ -238,10 +239,13 @@ assert(not run("https://wow.ru/:/"):find("Smiley", 1, true), "link text is prote
 local item = "|cff1eff00|Hitem:1:0|h[Меч :)]|h|r :)"
 assert(run(item) == "|cff1eff00|Hitem:1:0|h[Меч :)]|h|r " .. smile, "item link untouched")
 settings.chatSmileySize = 16
-assert(run(":D"):find("Smiley-grin:23|t", 1, true), "in the chat 23 px where the client puts it, not the bubble size")
-settings.chatSmileyLine, settings.chatSmileyLine23 = 24, nil
+assert(run(":D"):find("Smiley-grin-32:20|t", 1, true), "in the chat 20 px where the client puts it, not the bubble size")
+settings.chatSmileyLine, settings.chatSmileyLine20 = 18, nil
 CE.Apply()
-assert(settings.chatSmileyLine == 23 and settings.chatSmileyLine23, "a saved 24 becomes 23 once")
+assert(settings.chatSmileyLine == 20 and settings.chatSmileyLine20, "a saved 18 becomes 20 once")
+settings.chatSmileyLine, settings.chatSmileyLine20 = 23, nil
+CE.Apply()
+assert(settings.chatSmileyLine == 20 and settings.chatSmileyLine20, "a saved 23 becomes 20 once")
 settings.chatSmileyLine = 24
 CE.Apply()
 assert(settings.chatSmileyLine == 24, "a 24 chosen later stays")
@@ -249,16 +253,16 @@ settings.chatSmileyLine = nil
 settings.chatSmileyLine = 0
 assert(run(":D"):find("Smiley-grin-32:0|t", 1, true), "0: the text height, small on screen: the 32 px file")
 settings.chatSmileyLine = nil
--- The file follows the size on screen: 23 UI px at 1080 lines and scale 1 is 32.3 px (64 px file); at UI scale 0.64
--- (the user's chat) 20.7 px (32 px file); at 1600x900 and scale 1 27 px (32 px file); at 2560x1440 43 px (64 px).
+-- The file follows the size on screen: 20 UI px at 1080 lines and scale 1 is 28.1 px (32 px file); at UI scale 0.64
+-- (the user's chat) 18.0 px (32 px file); at 1600x900 and scale 1 23.4 px (32 px file); at 2560x1440 37.5 px (64 px).
 general.scale = 0.64
 function general:GetEffectiveScale() return self.scale or 1 end
-assert(run(":D"):find("Smiley-grin-32:23|t", 1, true), "small chat: 32 px file")
+assert(run(":D"):find("Smiley-grin-32:20|t", 1, true), "small chat: 32 px file")
 general.scale = nil
 cvars.gxResolution = "1600x900"
-assert(run(":D"):find("Smiley-grin-32:23|t", 1, true), "1600x900: 32 px file")
+assert(run(":D"):find("Smiley-grin-32:20|t", 1, true), "1600x900: 32 px file")
 cvars.gxResolution = "2560x1440"
-assert(run(":D"):find("Smiley-grin:23|t", 1, true), "2560x1440: 64 px file")
+assert(run(":D"):find("Smiley-grin:20|t", 1, true), "2560x1440: 64 px file")
 cvars.gxResolution = nil
 settings.chatLineSpacing, settings.chatSmileyBig, settings.chatSmileyShift, settings.chatSmileyLift = 3, 24, 2, 7
 CE.Apply()
@@ -347,6 +351,24 @@ general:AddMessage("ну :|| " .. "|TInterface\\AddOns\\ForeverUI\\Art\\Smileys\
 local lines = CE.OpenCopy(general)
 assert(#lines == 3 and lines[3] == "[" .. clock .. "] ну :|| :|| [Меч]", lines[3])
 assert(ForeverStockUIChatCopy:IsShown() and ForeverStockUIChatCopy.title:GetText() == "Текст вкладки «Общий»")
+-- Chat colours: the edit box text is invisible, every line is drawn under it in its colours with the same signs.
+local win = ForeverStockUIChatCopy
+assert(win.box.colour[4] == 0, "the edit box text is invisible")
+assert(win.paint.level > win.box.level and win.lines[1].parent == win.paint, "coloured lines above the selection")
+assert(not win.scripts.OnDragStart and win.grip.scripts.OnDragStart, "the window moves only by its title strip")
+assert(win.count == 3 and win.lines[3]:IsShown(), "a coloured line per entry")
+assert(win.lines[3].text == "|cff8c8c8c[" .. clock .. "]|r ну :|| :|| |cff1eff00[Меч]|r", win.lines[3].text)
+assert(win.lines[3].text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") == lines[3], "the same signs as the copy")
+-- The scroll height follows the edit box until it settles and the end stays in sight (the last line was cut).
+assert(win.sizer:IsShown(), "height follower on")
+for _ = 1, 12 do if win.sizer:IsShown() then win.sizer.scripts.OnUpdate(win.sizer) end end
+assert(not win.sizer:IsShown() and win.scroll.content == 308 and win.scroll.to == math.huge, "settled at the end")
+win.scroll.to = nil
+win.box.scripts.OnCursorChanged(win.box, 0, -500, 0, 14)
+assert(win.scroll.to == 500 + 14 - 300, "the cursor below the view is scrolled to")
+win.scroll.to = nil
+win.box.scripts.OnCursorChanged(win.box, 0, -100, 0, 14)
+assert(win.scroll.to == nil, "a cursor in sight does not scroll")
 local button = CE.copyButtons[general]
 assert(button and not CE.copyButtons[combatLog], "copy button, none on the combat log")
 mouseOver = false
@@ -379,7 +401,7 @@ for i = 1, 4 do third:AddMessage("строка " .. i, 1, 1, 1) end
 CE.SaveHistory()
 local saved = settings.chatHistoryChars["Zerotwo - Dune"]
 assert(#saved[3] == 2 and saved[3][2].s == "строка 4" and not saved[2], "saved, combat log not")
-saved[3][1].s = saved[3][1].s .. " " .. smile:gsub(":23|t", ":28|t")   -- saved while chat smileys were 28 px
+saved[3][1].s = saved[3][1].s .. " " .. smile:gsub(":20|t", ":28|t")   -- saved while chat smileys were 28 px
 local fresh = chatFrame(3)
 assert(loadfile("ChatExtras.lua"))("ForeverUI", ui)
 CE = ui.ChatExtras
@@ -432,7 +454,7 @@ ChatEdit_SetLastTellTarget("Друг")
 assert(general.tellTimer and general.tellTimer > now + 1000, "client whisper sound muted")
 
 -- 15. Bubbles get the smileys at their font height, with their own switch.
-assert(CE.BubbleText("ну :)") == "ну " .. smile:gsub(":23|t", ":28|t"))
+assert(CE.BubbleText("ну :)") == "ну " .. smile:gsub("%-32:20|t", ":28|t"))
 settings.chatSmileyBubbles = false
 assert(CE.BubbleText("ну :)") == "ну :)")
 settings.chatSmileyBubbles = nil
@@ -493,6 +515,38 @@ SlashCmdList.FOREVERUICOPY()
 assert(ForeverStockUIChatCopy:IsShown())
 printed = {}
 CE.Report()
-assert(#printed == 4 and printed[3]:find("chat=23", 1, true), "report lines")
+assert(#printed == 4 and printed[3]:find("chat=20", 1, true), "report lines")
+-- Messages with smileys add exactly one line (no extra spacer line).
+do
+    local beforeLines, beforeEntries = #fresh.lines, #CE.Entries(fresh)
+    fresh:AddMessage("обычный текст", 1, 1, 1)
+    assert(#fresh.lines == beforeLines + 1 and #CE.Entries(fresh) == beforeEntries + 1, "plain text: 1 line")
+    fresh:AddMessage("привет " .. smile, 1, 1, 1)
+    assert(#fresh.lines == beforeLines + 2
+        and fresh.lines[#fresh.lines][1]:find("Smiley-smile-32:20|t", 1, true),
+        "smiley message adds 1 line without spacer")
+    assert(#CE.Entries(fresh) == beforeEntries + 2, "copy buffer gets 1 entry")
+end
+
+-- 18. Maximum 4 smileys per message in chat, bubbles, and the smiley picker.
+do
+    local six = run(":) :D :( ;) :P :O")
+    assert(six == icon("smile") .. " " .. icon("grin") .. " " .. icon("sad") .. " " .. icon("wink") .. " :P :O",
+        "chat converts only first 4 smileys: " .. tostring(six))
+    local across = run(":) :D |cff1eff00|Hitem:1:0|h[Меч :)]|h|r :( ;) :P")
+    assert(across == icon("smile") .. " " .. icon("grin")
+        .. " |cff1eff00|Hitem:1:0|h[Меч :)]|h|r " .. icon("sad") .. " " .. icon("wink") .. " :P",
+        "4-smiley cap carries across protected links")
+    local bub = CE.BubbleText(":) :D :( ;) :P :O")
+    assert(select(2, bub:gsub("Smiley%-", "")) == 4 and bub:find(":P :O", 1, true),
+        "bubbles also cap at 4 smileys")
+    inserted = nil
+    activeBox:SetText(":) :| :poop: ;)")
+    local _, ok = CE.InsertSmiley(":D")
+    assert(ok == false and inserted == nil, "picker refuses to insert a 5th smiley")
+    activeBox:SetText(":) :D :( |cff1eff00|Hitem:1:0|h[Меч :)]|h|r")
+    local _, ok2 = CE.InsertSmiley(":P")
+    assert(ok2 ~= false and inserted == " :P ", "picker allows 4th smiley when link text has :)")
+end
 print("ChatExtras OK: links, smileys, own name, class colours, short channels, time and copy buffer, clicks, "
     .. "shift-click, copy window and tab menu, client timestamps, arrows, whisper windows, history, sounds, bubbles")

@@ -248,6 +248,7 @@ end
 -- state = { size, opened }: the open brackets carry over the parts of one message. A part next to a link or an
 -- icon is padded with a letter on that side, so a bracket or a "D" there is not taken for a word of its own.
 local function smileys(part, state, first, last)
+    if state.left and state.left <= 0 then return part end
     if not part:find("[:;=<>%^xXoO8B3%(%)D/\\]") then return part end
     local size, opened, art = state.size, state.opened, state.art
     local text = (first and "" or "a") .. part .. (last and "" or "a")
@@ -276,11 +277,18 @@ local function smileys(part, state, first, last)
             length = key and step
         end
         if key then
-            out = out or {}
-            out[#out + 1] = text:sub(from, i - 1)
-            out[#out + 1] = smileyIcon(key, size, art)
-            i = i + length
-            from = i
+            if state.count then
+                state.count = state.count + 1
+                i = i + length
+            else
+                if state.left and state.left <= 0 then break end
+                if state.left then state.left = state.left - 1 end
+                out = out or {}
+                out[#out + 1] = text:sub(from, i - 1)
+                out[#out + 1] = smileyIcon(key, size, art)
+                i = i + length
+                from = i
+            end
         else
             i = i + step
         end
@@ -291,11 +299,12 @@ local function smileys(part, state, first, last)
     return concat(out)
 end
 CE.SMILEY_SIZE = 28
+CE.MAX_SMILEYS = 4
 -- Chat smileys sit in the line at CE.CHAT_SIZE (chatSmileyLine, 0 = the text height). Tried and removed on
 -- 2026-12-05 at the user's request: a gap between all chat lines (SetSpacing) and big smileys drawn over the line.
 -- The 3.3.5 chat frame does not make a line taller for a taller picture, so the time and name of a line with a big
 -- smiley can ride up over the line above.
-CE.CHAT_SIZE = 23   -- 24 at first; the user asked for 1 px less (2026-12-05)
+CE.CHAT_SIZE = 20   -- 20 px in chat (2026-12-05)
 local function chatSmileyPx()
     return math.max(0, math.floor(tonumber(settings().chatSmileyLine) or CE.CHAT_SIZE))
 end
@@ -334,9 +343,19 @@ CE.ArtFor = artFor
 
 local function withSmileys(text, size, art)
     size = size or smileySize()
-    return eachPlain(text, smileys, { size = size, opened = 0, art = art or artFor(nil, size) })
+    return eachPlain(text, smileys, { size = size, opened = 0, art = art or artFor(nil, size), left = CE.MAX_SMILEYS })
 end
 CE.Smileys = withSmileys
+
+local function countSmileys(text)
+    if type(text) ~= "string" or text == "" then return 0 end
+    local state = { size = 0, opened = 0, art = "", count = 0 }
+    eachPlain(text, function(part, st, first, last)
+        return smileys(part:gsub("|", "||"), st, first, last)
+    end, state)
+    return state.count
+end
+CE.CountSmileys = countSmileys
 
 -- Bubbles above the plates (ChatBubbles prepare): their own size, chatSmileySize.
 function CE.BubbleText(text, size)
@@ -621,6 +640,21 @@ local function lineText(entry)
     return text
 end
 
+-- The same line with the chat colours kept (name colours, links, the grey time): the same signs as lineText, so it
+-- wraps the same. The message colour is the colour of the font string (|r returns to it).
+local function tinted(text)
+    text = text:gsub("|T[^|]-Smiley%-(%a+)[^|]*|t", function(key) return codeOf[key] or "" end)
+    text = text:gsub("|T.-|t", ""):gsub("|K.-|k", "?")
+    return (text:gsub("|H.-|h(.-)|h", "%1"))
+end
+
+local function lineTinted(entry)
+    local text = tinted(entry.text)
+    if on("chatTime") then text = "|c" .. TIME_COLOUR .. "[" .. clock(entry.t) .. "]|r " .. text end
+    return text
+end
+CE.LineTinted = lineTinted
+
 function CE.CanCopyToClipboard() return type(CopyToClipboard) == "function" end
 function CE.CanFlash() return type(FlashWindow) == "function" end
 
@@ -690,8 +724,60 @@ function CE.CopyLine(id)
     copyOut(lineText(entry), L("Строка чата", "Chat line"))
 end
 
--- The whole tab in a WoW Forever window, selected for Ctrl+C.
+-- The whole tab in a WoW Forever window, selected for Ctrl+C. The edit box text is invisible (alpha 0): every line
+-- is drawn again in its chat colours by a font string of the same font and width, so Ctrl+C still copies plain text
+-- (an edit box copies colour codes as they are). The coloured lines lie on a frame above the edit box (mouse off):
+-- the selection of the edit box is under the text, not over it (2026-12-06: the selection hid the selected text).
+-- 2026-12-06: the last lines could hang below the window with no scroll bar: the scroll height was read once, a
+-- frame after SetText, before the long lines had wrapped. Now the height follows the edit box until it settles.
+local COPY_SETTLE, COPY_WAIT = 10, 120   -- frames of an unchanged height; frames at most
+local COPY_GRIP = 36                      -- the title strip that moves the window
 local copyWin
+local function copyFont() return ChatFontNormal or W.fonts.value end
+
+local function copyContentHeight(f)
+    local height = f.box:GetHeight() or 0
+    local last, top = f.lines[f.count or 0], f.box:GetTop()
+    if last and top and last:GetBottom() then height = math.max(height, top - last:GetBottom()) end
+    return height + 8
+end
+
+local function fitCopy(f)
+    local height = copyContentHeight(f)
+    if height ~= f.content then
+        f.content = height
+        f.scroll:SetContentHeight(height)
+    end
+    return height
+end
+
+local function paintCopy(f, list)
+    local width = f.box:GetWidth()
+    for i, entry in ipairs(list) do
+        local fs = f.lines[i]
+        if not fs then
+            fs = f.paint:CreateFontString(nil, "ARTWORK")
+            fs:SetFontObject(copyFont())
+            fs:SetJustifyH("LEFT")
+            fs:SetJustifyV("TOP")
+            if fs.SetNonSpaceWrap then fs:SetNonSpaceWrap(true) end   -- a long word breaks as in the edit box
+            if i == 1 then
+                fs:SetPoint("TOPLEFT", f.box, "TOPLEFT", 0, 0)
+            else
+                fs:SetPoint("TOPLEFT", f.lines[i - 1], "BOTTOMLEFT", 0, 0)
+            end
+            f.lines[i] = fs
+        end
+        fs:SetWidth(width)
+        fs:SetTextColor(entry.r or 1, entry.g or 1, entry.b or 1)
+        local text = lineTinted(entry)
+        fs:SetText(text ~= "" and text or " ")
+        fs:Show()
+    end
+    for i = #list + 1, #f.lines do f.lines[i]:Hide() end
+    f.count = #list
+end
+
 local function buildCopyWindow()
     local f = CreateFrame("Frame", "ForeverStockUIChatCopy", UIParent)
     f:SetSize(640, 440)
@@ -701,9 +787,6 @@ local function buildCopyWindow()
     f:SetClampedToScreen(true)
     f:EnableMouse(true)
     f:SetMovable(true)
-    f:RegisterForDrag("LeftButton")
-    f:SetScript("OnDragStart", f.StartMoving)
-    f:SetScript("OnDragStop", f.StopMovingOrSizing)
     f:Hide()
     tinsert(UISpecialFrames, f:GetName())
     local base = f:GetFrameLevel()
@@ -711,6 +794,18 @@ local function buildCopyWindow()
     local header = CreateFrame("Frame", nil, f)
     header:SetAllPoints(f)
     header:SetFrameLevel(base + 8)
+    -- The window moves only by its title strip (2026-12-06, user): a drag over the text or the empty space under it
+    -- no longer carries the window off; a click there puts the cursor in the text.
+    local grip = CreateFrame("Frame", nil, f)
+    grip:SetPoint("TOPLEFT", f, "TOPLEFT", 0, 0)
+    grip:SetPoint("TOPRIGHT", f, "TOPRIGHT", -32, 0)
+    grip:SetHeight(COPY_GRIP)
+    grip:SetFrameLevel(base + 9)
+    grip:EnableMouse(true)
+    grip:RegisterForDrag("LeftButton")
+    grip:SetScript("OnDragStart", function() f:StartMoving() end)
+    grip:SetScript("OnDragStop", function() f:StopMovingOrSizing() end)
+    f.grip = grip
     local title = W.Text(header, W.fonts.title)
     title:SetPoint("CENTER", header, "TOP", 0, f.chromeArt.headerY)
     local hint = W.Text(header, W.fonts.small)
@@ -728,19 +823,53 @@ local function buildCopyWindow()
     box:SetMultiLine(true)
     box:SetAutoFocus(false)
     box:SetMaxLetters(0)
-    box:SetFontObject(ChatFontNormal or W.fonts.value)
+    box:SetFontObject(copyFont())
+    box:SetTextColor(1, 1, 1, 0)        -- the coloured lines under it are what is seen
     box:SetPoint("TOPLEFT", scroll.child, "TOPLEFT", 0, 0)
     box:SetWidth(560)
     box:SetScript("OnEscapePressed", function() f:Hide() end)
-    scroll:HookScript("OnSizeChanged", function(_, width) if width and width > 0 then box:SetWidth(width) end end)
-    -- The edit box grows with its text a frame later; then the scroll range and the end of the text are shown.
-    local sizer = CreateFrame("Frame", nil, f)
-    sizer:SetScript("OnUpdate", function(self)
-        self:Hide()
-        scroll:SetContentHeight((box:GetHeight() or 0) + 4)
-        scroll:ScrollTo(math.huge)
+    if box.SetHighlightColor then box:SetHighlightColor(0.3, 0.55, 1, 0.45) end
+    local paint = CreateFrame("Frame", nil, scroll.child)   -- the coloured lines, above the edit box
+    paint:SetAllPoints(scroll.child)
+    paint:SetFrameLevel((box:GetFrameLevel() or 1) + 2)
+    paint:EnableMouse(false)
+    f.title, f.box, f.scroll, f.lines, f.paint = title, box, scroll, {}, paint
+    scroll:HookScript("OnSizeChanged", function(_, width)
+        if not width or width <= 0 then return end
+        box:SetWidth(width)
+        for _, fs in ipairs(f.lines) do fs:SetWidth(width) end
     end)
-    f.title, f.box, f.scroll, f.sizer = title, box, scroll, sizer
+    box:SetScript("OnSizeChanged", function() fitCopy(f) end)
+    f:SetScript("OnMouseDown", function() box:SetFocus() end)
+    scroll:EnableMouse(true)
+    scroll:SetScript("OnMouseDown", function()
+        box:SetFocus()
+        if box.SetCursorPosition then box:SetCursorPosition(#(box:GetText() or "")) end
+    end)
+    -- The cursor (arrows, Page Down, a click) stays in sight.
+    box:SetScript("OnCursorChanged", function(_, _, y, _, h)
+        local top, view = -(y or 0), scroll:GetHeight() or 0
+        local offset = scroll:GetVerticalScroll() or 0
+        if top < offset then
+            scroll:ScrollTo(top)
+        elseif top + (h or 0) > offset + view then
+            fitCopy(f)
+            scroll:ScrollTo(top + (h or 0) - view)
+        end
+    end)
+    -- After SetText the lines wrap over a few frames: the height is followed, and the end shown, until it settles.
+    local sizer = CreateFrame("Frame", nil, f)
+    sizer:Hide()
+    sizer:SetScript("OnShow", function(self) self.frames, self.still, self.height = 0, 0, nil end)
+    sizer:SetScript("OnUpdate", function(self)
+        self.frames = (self.frames or 0) + 1
+        local height = fitCopy(f)
+        if height == self.height then self.still = (self.still or 0) + 1 else self.still = 0 end
+        self.height = height
+        scroll:ScrollTo(math.huge)
+        if self.still >= COPY_SETTLE or self.frames >= COPY_WAIT then self:Hide() end
+    end)
+    f.sizer = sizer
     copyWin = f
 end
 
@@ -748,14 +877,16 @@ function CE.OpenCopy(frame)
     frame = frame or SELECTED_CHAT_FRAME or DEFAULT_CHAT_FRAME
     if not frame then return end
     if not copyWin then buildCopyWindow() end
-    local lines = {}
-    for _, entry in ipairs(entries(frame)) do lines[#lines + 1] = lineText(entry) end
+    local list, lines = entries(frame), {}
+    for _, entry in ipairs(list) do lines[#lines + 1] = lineText(entry) end
     local name = frame.GetID and GetChatWindowInfo and GetChatWindowInfo(frame:GetID())
     copyWin.title:SetText(L("Текст вкладки", "Tab text") .. (name and name ~= "" and (" «" .. name .. "»") or ""))
     copyWin:Show()
+    paintCopy(copyWin, list)
     copyWin.box:SetText(concat(lines, "\n"))
     copyWin.box:SetFocus()
     copyWin.box:HighlightText()
+    copyWin.sizer:Hide()
     copyWin.sizer:Show()
     return lines
 end
@@ -879,6 +1010,7 @@ function CE.InsertSmiley(code)
     end
     if not box then return end
     local text = box:GetText() or ""
+    if countSmileys(text) >= CE.MAX_SMILEYS then return box, false end
     local gap = (text == "" or text:find("%s$")) and "" or " "
     box:Insert(gap .. code .. " ")
     return box
@@ -1031,10 +1163,13 @@ local REMOVED_KEYS = { "chatLineSpacing", "chatLineSpacing3", "chatLineSpacing10
 local function forgetRemoved()
     local db = settings()
     for _, key in ipairs(REMOVED_KEYS) do db[key] = nil end
-    -- A saved 24 (the first default) follows the new default once.
-    if not db.chatSmileyLine23 then
-        if tonumber(db.chatSmileyLine) == 24 then db.chatSmileyLine = CE.CHAT_SIZE end
-        db.chatSmileyLine23 = true
+    -- Saved old defaults (18, 23 or 24) follow the new default (20) once.
+    if not db.chatSmileyLine20 then
+        local line = tonumber(db.chatSmileyLine)
+        if line == 18 or line == 23 or line == 24 then db.chatSmileyLine = CE.CHAT_SIZE end
+        db.chatSmileyLine18 = nil
+        db.chatSmileyLine23 = nil
+        db.chatSmileyLine20 = true
     end
 end
 

@@ -79,6 +79,23 @@ local function DrainHealth(delta)
     end
 end
 
+-- The target plate of the top edge (ForeverUI_NameplateEdge.lua) drains through the same table. Fields, not locals:
+-- the main chunk is at the Lua 5.1 limit of 200 locals.
+wfn.SetHealth, wfn.ResetHealth = SetHealth, ResetHealth
+
+-- Hands the drawn bar over from one plate to another (the real target plate and ours at the top edge, both ways):
+-- the receiver drains on from where the other one was instead of jumping. `from` carries shownValue, low and high;
+-- ranges may differ, so the share of the bar is carried. Only a loss still being drawn is carried.
+function wfn.CarryHealth(view, from)
+    local shown, value = from and (from.shownValue or from.value), view.value
+    local low, high, fromLow, fromHigh = view.low or 0, view.high, from and from.low or 0, from and from.high
+    if not shown or not value or not high or not fromHigh or high <= low or fromHigh <= fromLow then return end
+    shown = min(high, low + (shown - fromLow) / (fromHigh - fromLow) * (high - low))
+    if shown <= value then return end
+    view.shownValue, draining[view] = shown, true
+    view.health:SetValue(shown)
+end
+
 local auraRevision = { target = 0, mouseover = 0 }
 local plateCount = 0
 local elapsed, childCount = 0, -1
@@ -1245,7 +1262,7 @@ local function AddPlate(plate)
     view.dragon = dragon
 
     local raidIcon = top:CreateTexture(nil, "OVERLAY")
-    raidIcon:SetSize(14, 14)
+    raidIcon:SetSize(wfn.RAID_ICON_SIZE, wfn.RAID_ICON_SIZE)
     raidIcon:SetPoint("RIGHT", view, "LEFT", -13, 0)
     raidIcon:Hide()
     view.raid = raidIcon
@@ -2511,7 +2528,7 @@ local function ScanWorldFrame(_, delta)
     if next(draining) ~= nil then DrainHealth(delta) end
     elapsed = elapsed + delta
     if elapsed < INTERVAL then return end
-    local blend = 1 - exp(-12 * elapsed)
+    local blend = wfn.Ease(elapsed)
     elapsed = 0
     local count = world:GetNumChildren()
     if count ~= childCount then
@@ -2585,7 +2602,7 @@ local function ScanWorldFrame(_, delta)
             local last = view.syncedAt
             view.syncedAt = now
             view.nextSync = crowded and now + CROWD_INTERVAL * (0.75 + random() * 0.5) or nil
-            local viewBlend = last and now - last > INTERVAL * 1.5 and 1 - exp(-12 * (now - last)) or blend
+            local viewBlend = last and now - last > INTERVAL * 1.5 and wfn.Ease(now - last) or blend
             SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDungeon, now, viewBlend,
                 unit == "mouseover" and wfn.hoverGuessed)
         end

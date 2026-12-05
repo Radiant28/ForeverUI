@@ -303,10 +303,16 @@ assert(b.alpha > 0 and b.alpha < 1 and b.scale < 1 and b.rise < 0, "fades, shrin
 tick(0.5)
 assert(not bubbleOf("0x0000000000000001") and not b.shown, "expired and released")
 
--- 8. Raid icons; pooled frame reused.
+-- 8. Raid icons; pooled frame reused (zero |T in FontString).
 fire("CHAT_MSG_SAY", "Бей {звезда}!", "Алиса", "0x0000000000000001")
-assert(bubbleOf("0x0000000000000001").text.text:find("UI-RaidTargetingIcon_1:0|t", 1, true), "raid icon tag")
-local reused = bubbleOf("0x0000000000000001")
+local rb = bubbleOf("0x0000000000000001")
+assert(rb and rb.display:find("UI-RaidTargetingIcon_1:0|t", 1, true), "raid icon tag in display")
+assert(not rb.text.shown and (rb.text.text or "") == "", "b.text hidden when icon overlay is used")
+assert(rb.smileys[1] and rb.smileys[1].shown and rb.smileys[1].texture == "Interface\\TargetingFrame\\UI-RaidTargetingIcon_1",
+    "raid icon rendered as Texture overlay")
+assert(rb.segs[1] and rb.segs[1].shown and rb.segs[1].text == "Бей"
+    and rb.segs[2] and rb.segs[2].shown and rb.segs[2].text == "!", "plain text segments around raid icon")
+local reused = rb
 assert(reused == b or reused == y, "a pooled frame is reused")
 b = reused
 
@@ -594,11 +600,19 @@ ui.ChatExtras = {
     end,
 }
 
--- 18a. Own bubble above a plate: Blank spacer in FontString, Texture overlay on b.body, box height >= icon + padding.
+local function assertNoInlineTex(b, label)
+    assert(not (b.text.text or ""):find("|T", 1, true), label .. ": b.text has |T")
+    for i, seg in ipairs(b.segs or {}) do
+        if seg.shown then assert(not (seg.text or ""):find("|T", 1, true), label .. ": seg " .. i .. " has |T") end
+    end
+end
+
+-- 18a. Own bubble above a plate: pooled FontString segments + Texture overlay on b.body (zero |T in FontString), box height >= icon + padding.
 fire("CHAT_MSG_SAY", "Привет :)", "Алиса", "0x0000000000000001")
 local sb = bubbleOf("0x0000000000000001")
-assert(sb and sb.text.text:find("Blank:1:28|t", 1, true) and not sb.text.text:find("Smiley%-", 1, false),
-    "FontString uses Blank spacer, not inline Smiley")
+assert(sb and not sb.text.shown and (sb.text.text or "") == "", "main FontString hidden for smiley bubble")
+assertNoInlineTex(sb, "18a")
+assert(sb.segs and sb.segs[1] and sb.segs[1].shown and sb.segs[1].text == "Привет", "plain text segment")
 assert(sb.smileys and #sb.smileys >= 1 and sb.smileys[1].shown and sb.smileys[1].parent == sb.body
     and sb.smileys[1].texture == "Interface\\AddOns\\ForeverUI\\Art\\Smileys\\Smiley-smile"
     and sb.smileys[1].width == 28 and sb.smileys[1].height == 28, "real Texture overlay on b.body")
@@ -609,25 +623,28 @@ assert(sb.alpha > 0 and sb.alpha < 1 and sb.smileys[1].shown, "fades in together
 tick(0.25)
 assert(sb.alpha == 1, "fully visible after intro")
 
--- 18b. Multi-line bubble with 28 px smileys sets line spacing so lines do not overlap.
+-- 18b. Multi-line bubble with 28 px smileys puts smileys on separate rows without |T or overlapping height.
 fire("CHAT_MSG_SAY", "Первая строка :) и вторая длинная строка текста чтобы перенеслось :)", "Алиса",
     "0x0000000000000001")
-assert(sb.lines >= 2 and sb.text.spacing and sb.text.spacing > 0,
-    "multi-line smiley bubble adds line spacing: " .. tostring(sb.text.spacing))
-assert(sb.smileys[1].shown and sb.smileys[2].shown, "both smileys placed")
+assertNoInlineTex(sb, "18b")
+assert(sb.lines >= 2 and sb.height >= 2 * 28 + 2 * (look.inset + 3),
+    "multi-line smiley bubble expands height for rows: " .. tostring(sb.height))
+assert(sb.smileys[1].shown and sb.smileys[2].shown
+    and sb.smileys[1].points[1][5] ~= sb.smileys[2].points[1][5], "both smileys placed on distinct rows")
 
--- 18c. Disappearance (OUTRO) and expiry: fades out and hides overlays; plain text reuse hides old overlays.
+-- 18c. Disappearance (OUTRO) and expiry: fades out and hides overlays & segments; plain text reuse restores b.text.
 tick(sb.expire - now - 0.15)
 assert(sb.alpha > 0 and sb.alpha < 1 and sb.smileys[1].shown, "fading out")
 tick(0.25)
-assert(not bubbleOf("0x0000000000000001") and not sb.shown and not sb.smileys[1].shown and not sb.smileys[2].shown,
-    "expired and all smiley overlays hidden")
+assert(not bubbleOf("0x0000000000000001") and not sb.shown and not sb.smileys[1].shown and not sb.smileys[2].shown
+    and not sb.segs[1].shown, "expired and all smiley overlays and segments hidden")
 fire("CHAT_MSG_SAY", "Без смайла", "Алиса", "0x0000000000000001")
 sb = bubbleOf("0x0000000000000001")
-assert(not sb.smileys[1].shown, "reused bubble for plain text keeps overlays hidden")
+assert(sb.text.shown and sb.text.text == "Без смайла" and not sb.smileys[1].shown and not sb.segs[1].shown,
+    "reused bubble for plain text restores b.text and hides overlays/segments")
 
 -- 18d. Own character sending punctuation-only smileys (:), :||, ^^): matchKey keeps punctuation, bubble attaches,
--- client text hidden + alpha=0, and fades out via pin when client hides early.
+-- client text hidden + alpha=0, zero |T in FontString, and fades out via pin when client hides early.
 assert(CB.MatchKey(":)") == ":)" and CB.MatchKey(":||") == ":|" and CB.MatchKey("^^") == "^^",
     "matchKey preserves punctuation-only messages")
 selfNative:Show()
@@ -637,6 +654,7 @@ fire("CHAT_MSG_SAY", ":)", me, mine)
 local ownSmiley = bubbleOf(mine)
 assert(ownSmiley and not CB.Pending() and ownSmiley.native == selfNative,
     "own punctuation-only smiley attached immediately")
+assertNoInlineTex(ownSmiley, "18d")
 assert(ownSmiley.smileys[1].shown and ownSmiley.smileys[1].texture:find("Smiley%-smile$"),
     "own smiley overlay created")
 assert(selfNative.alpha == 0 and selfText.alpha == 0 and not selfText.shown,
@@ -650,17 +668,16 @@ assert(ownSmiley.host == ownSmiley.pin, "pinned on early client hide")
 tick(0.5)
 assert(not bubbleOf(mine) and not ownSmiley.smileys[1].shown, "own smiley bubble expired and overlays hidden")
 
--- 18e. Restyled client bubble (speaker without plate) converts smileys at font height (size=0) & restores on disable.
+-- 18e. Restyled client bubble (speaker without plate) keeps raw text without injecting |T...|t onto WorldFrame.
 local npcNative = frame("Frame", WorldFrame)
 local npcBg = npcNative:CreateTexture(); npcBg:SetTexture("Interface\\Tooltips\\ChatBubble-Background")
 local npcText = npcNative:CreateFontString(); npcText:SetText("Ок :)"); npcText:SetTextColor(1, 1, 1)
 CB.ScanNatives()
 local nn = CB.Natives()[npcNative]
-assert(nn and nn.renderedText and npcText.text:find("Smiley-smile-32:0|t", 1, true),
-    "restyled native bubble renders smileys at font height")
-assert(nn.rawText == "Ок :)", "raw text preserved")
+assert(nn and not nn.renderedText and npcText.text == "Ок :)",
+    "restyled native bubble does not inject |T onto WorldFrame")
 
--- 18f. Live RefreshSmileys() updates active own bubbles and native bubbles when size or toggle changes.
+-- 18f. Live RefreshSmileys() updates active own bubbles and reverts cleanly to b.text when disabled.
 smileySize = 36
 CB.RefreshSmileys()
 assert(sb.smileys and not sb.smileys[1].shown, "plain bubble unchanged")
@@ -669,8 +686,9 @@ sb = bubbleOf("0x0000000000000001")
 assert(sb.smileys[1].width == 36, "updated size 36")
 smileyEnabled = false
 CB.RefreshSmileys()
-assert(not sb.smileys[1].shown and sb.text.text == "Ещё ^^", "smiley disabled live on active own bubble")
-assert(npcText.text == "Ок :)" and not nn.renderedText, "native bubble restored to raw text when smileys disabled")
+assert(not sb.smileys[1].shown and not sb.segs[1].shown and sb.text.shown and sb.text.text == "Ещё ^^",
+    "smiley disabled live on active own bubble")
+assert(npcText.text == "Ок :)", "native bubble stays raw text")
 
 tick(40)
 assert(driver.scripts.OnUpdate == nil, "OnUpdate removed when idle")
