@@ -10,6 +10,22 @@ ui.RegisterOptions("micromenu", {
     sections = {
         { options = {
             { "toggle", "microEnabled", L("Значки WoW: Forever", "WoW: Forever icons"), default = true, reload = true },
+            -- Stored as the micro menu's Edit Mode scale, so the editor slider and this one are the same value.
+            { "range", "scale", L("Размер кнопок", "Button size"), min = 0.4, max = 2, step = 0.05, default = 1,
+                noNormalize = true, protected = true,
+                db = function()
+                    if ui.MicroMenu and ui.MicroMenu.ScaleConfig then return ui.MicroMenu.ScaleConfig() end
+                    local settings = ui.Settings()
+                    if type(settings.editLayout) ~= "table" then settings.editLayout = {} end
+                    if type(settings.editLayout.CharacterMicroButton) ~= "table" then
+                        settings.editLayout.CharacterMicroButton = {}
+                    end
+                    return settings.editLayout.CharacterMicroButton
+                end,
+                format = function(value) return math.floor(value * 100 + 0.5) .. "%" end,
+                apply = function() if ui.MicroMenu and ui.MicroMenu.ApplyScale then ui.MicroMenu.ApplyScale() end end,
+                tooltip = L("Масштаб всего микроменю; тот же, что ползунок масштаба в Edit Mode.",
+                    "Scale of the whole micro menu; the same value as the Edit Mode scale slider.") },
             { "color", "microHoverColor", L("Подсветка при наведении", "Hover glow"), default = { 1, 0.84, 0.65 },
                 apply = function() if ui.MicroMenu then ui.MicroMenu.ApplyColors() end end },
             { "range", "microSpacing", L("Отступ между кнопками (Retail)", "Button spacing (Retail)"), min = 0, max = 20,

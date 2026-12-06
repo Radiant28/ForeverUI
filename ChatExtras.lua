@@ -985,7 +985,7 @@ if hooksecurefunc and FCFOptionsDropDown_Initialize and UIDropDownMenu_AddButton
 end
 
 ---------------------------------------------------------------------------------------------------
--- Smiley picker: a button under the chat menu button and a panel of every smiley; a click types its code
+-- Smiley picker: a standalone button next to the chat (movable in Edit Mode) and a panel of every smiley; a click types its code
 ---------------------------------------------------------------------------------------------------
 local picker, pickerButton, targetBox
 local PICK_COLUMNS, PICK_CELL, PICK_ICON = 9, 40, 32
@@ -1067,16 +1067,20 @@ end
 local function applyPicker()
     local want = on("chatSmileys") and on("chatSmileyPicker")
     if want and not pickerButton then
-        local anchor = ChatFrameMenuButton
-        local parent = anchor and anchor:GetParent() or ChatFrame1
+        local parent = UIParent
         if not parent then return end
         local b = CreateFrame("Button", "ForeverStockUISmileyButton", parent)
         b:SetSize(24, 24)
-        b:SetFrameLevel((parent:GetFrameLevel() or 1) + 4)
-        if anchor then
-            b:SetPoint("TOP", anchor, "BOTTOM", 0, -4)
+        b:SetFrameStrata("MEDIUM")
+        b:SetFrameLevel(10)
+        b:SetClampedToScreen(true)
+        if ChatFrame1 then
+            b:SetPoint("TOPRIGHT", ChatFrame1, "BOTTOMLEFT", -6, -5)
         else
-            b:SetPoint("BOTTOMRIGHT", parent, "BOTTOMLEFT", -4, 0)
+            b:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 8, 12)
+        end
+        if ui.RegisterEditFrame then
+            ui.RegisterEditFrame(b, L("Кнопка смайликов", "Smiley button"), "chat")
         end
         local icon = b:CreateTexture(nil, "ARTWORK")
         icon:SetTexture(SMILEY_PATH .. "smile" .. artFor(b, 24))
@@ -1089,8 +1093,9 @@ local function applyPicker()
         b:SetScript("OnMouseDown", function() targetBox = activeBox() end)
         b:SetScript("OnClick", function(self) CE.TogglePicker(self) end)
         b:SetScript("OnEnter", function(self)
-            W.ShowTooltip(self, L("Смайлики", "Smileys"), L("Выберите смайлик: его код встанет в строку ввода.",
-                "Pick a smiley: its code goes into the input line."))
+            W.ShowTooltip(self, L("Смайлики", "Smileys"),
+                L("Выберите смайлик: его код встанет в строку ввода. Позицию можно поменять в режиме редактирования.",
+                    "Pick a smiley: its code goes into the input line. Move it in Edit Mode."))
         end)
         b:SetScript("OnLeave", function() if GameTooltip_Hide then GameTooltip_Hide() end end)
         pickerButton = b

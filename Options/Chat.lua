@@ -147,9 +147,11 @@ ui.RegisterOptions("chatextras", {
                 tooltip = L("0 — по высоте текста. Размер в чате — «Размер смайлика в чате».",
                     "0: the text height. The chat size is \"Smiley size in the chat\".") },
             { "toggle", "chatSmileyPicker", L("Кнопка выбора смайликов", "Smiley picker button"), default = true,
-                depends = "chatSmileys", tooltip = L("Кнопка-смайлик слева от чата, под кнопкой меню чата. Щелчок по "
-                    .. "смайлику в панели ставит его код в строку ввода.", "A smiley button left of the chat, under the "
-                    .. "chat menu button. A click on a smiley in the panel types its code into the input line.") },
+                depends = "chatSmileys", tooltip = L("Отдельная кнопка-смайлик под стрелкой в конец чата, слева от "
+                    .. "поля ввода (можно перенести в режиме редактирования). Щелчок по смайлику в панели ставит его "
+                    .. "код в строку ввода.",
+                    "A standalone smiley button under the scroll-to-bottom arrow, left of the input box (movable in "
+                    .. "Edit Mode). A click on a smiley in the panel types its code into the input line.") },
         } },
         { title = L("Копирование и ввод", "Copying and input"), options = {
             { "toggle", "chatCopyButton", L("Кнопка копирования в углу чата", "Copy button in the chat corner"),

@@ -31,6 +31,8 @@ function methods:GetText() return self.text end
 function methods:SetAlpha(a) self.alpha = a end
 function methods:GetFrameLevel() return self.level end
 function methods:SetFrameLevel(l) self.level = l end
+function methods:SetFrameStrata(s) self.strata = s end
+function methods:SetPoint(...) self.points[#self.points + 1] = { ... } end
 function methods:GetHeight() return 300 end
 function methods:GetParent() return self.parent end
 function methods:GetFont() return "font", self.fontSize or 14 end
@@ -56,8 +58,12 @@ function tinsert(t, v) table.insert(t, v) end
 
 local settings = { chatExtras = true }
 local printed = {}
+local registeredEdit
 local ui = { Settings = function() return settings end, russian = true,
-    L = function(ru) return ru end, Print = function(text) printed[#printed + 1] = text end }
+    L = function(ru) return ru end, Print = function(text) printed[#printed + 1] = text end,
+    RegisterEditFrame = function(frame, label, category)
+        registeredEdit = { frame = frame, label = label, category = category }
+    end }
 local W = { UV = { ddBg = {} }, fonts = {} }
 function W.Text(parent) return new("FontString", parent) end
 function W.NineSlice() return {} end
@@ -474,7 +480,13 @@ CE.Apply()
 assert(settings.chatSmileySize == 24 and settings.chatSmileySize28, "an own size stays")
 settings.chatSmileySize = nil
 local pick = CE.pickerButton
-assert(pick and pick:IsShown() and pick.parent == ChatFrameMenuButton.parent, "picker button next to the menu button")
+assert(pick and pick:IsShown() and pick.parent == UIParent and pick.parent ~= ChatFrameMenuButton.parent,
+    "standalone picker button on UIParent, separate from chat button frame")
+assert(pick.points[1][1] == "TOPRIGHT" and pick.points[1][2] == ChatFrame1 and pick.points[1][3] == "BOTTOMLEFT"
+    and pick.points[1][4] == -6 and pick.points[1][5] == -5,
+    "picker button anchored under the scroll-to-bottom arrow, left of the input box")
+assert(registeredEdit and registeredEdit.frame == pick and registeredEdit.category == "chat",
+    "picker button registered in Edit Mode")
 pick.scripts.OnClick(pick)
 local panel = ForeverStockUISmileyPicker
 assert(panel and panel:IsShown() and #panel.cells == #CE.SMILEYS, "panel with every smiley")

@@ -33,17 +33,11 @@ local absorbs = ui.CombatMeterAbsorbs or { spells = {}, fireWard = {}, frostWard
     rank = function() return 0 end }
 local SHIELD_LINGER = 0.1
 -- "Overall" as Details: a fight joins it when it ends; inside an instance a fight of OVERALL_MIN seconds or less does
--- not (minimum_overall_combat_time). A raid fight with a new boss clears it first (overall_clear_newboss): raid boss
--- NPC IDs from Details (CombatMeterBosses.lua).
+-- not (minimum_overall_combat_time).
 local OVERALL_MIN = 10
 -- Inside an instance a fight shorter than this is thrown away (not in history, not in "overall"), unless there is no
 -- earlier fight to show (Details' minimum_combat_time).
 local FIGHT_MIN = 5
-local bosses = ui.CombatMeterBosses or {}
-local npcControl = COMBATLOG_OBJECT_CONTROL_NPC or 0x200
-local lastBoss, lastBoss2
--- A boss seen before the group's first hit (it hit first) names the fight that starts next.
-local pendingBoss
 local shields = {}
 local members, pets, summons = {}, {}, {}
 local active, latest, entered, leftAt
@@ -113,7 +107,6 @@ end
 local function addToOverall(segment, zone)
     local time = math.max(0, segment.ended - segment.started)
     if zone ~= "none" and time <= OVERALL_MIN then return end
-    if segment.boss and zone == "raid" and lastBoss ~= lastBoss2 then clearOverall() end
     overall.elapsed = overall.elapsed + time
     for kind = 1, 2 do
         local banks = overall.activity[kind]
@@ -151,9 +144,6 @@ local function finishCombat(now)
     local _, zone
     if IsInInstance then _, zone = IsInInstance() end
     zone = zone or "none"
-    -- As Details: the last two raid bosses fought; "overall" is cleared when they differ.
-    if active.boss and zone == "raid" then lastBoss2, lastBoss = lastBoss, active.boss end
-    pendingBoss = nil
     if zone ~= "none" and active.ended - active.started < FIGHT_MIN and data.history[1] then
         active, leftAt = nil, nil
         return
@@ -309,7 +299,6 @@ local function record(kind, member, id, spellName, amount, minion, targetName)
     if not active then
         if kind == 2 then return end
         active = newSegment(now, now)
-        active.boss, pendingBoss = pendingBoss, nil
     end
     active.last = now
     if not active.name and kind == 1 then active.name = targetName end
@@ -321,19 +310,6 @@ end
 local function activityOnly(kind, member)
     if not active then return end
     touch(active, kind, member, GetTime())
-end
-
--- The raid boss of a damage event (source or target), as Details' check_boss: NPC ID from the GUID, inside an
--- instance only. The first boss seen names the fight's encounter.
-local function bossOf(guid, flags)
-    if type(guid) ~= "string" or type(flags) ~= "number" or band(flags, npcControl) == 0 then return end
-    return bosses[tonumber(guid:sub(8, 12), 16) or 0]
-end
-local function noteBoss(source, sourceFlags, target, targetFlags)
-    if active and active.boss or not active and pendingBoss then return end
-    local boss = bossOf(target, targetFlags) or bossOf(source, sourceFlags)
-    if not boss or not (IsInInstance and IsInInstance()) then return end
-    if active then active.boss = boss else pendingBoss = boss end
 end
 
 local function isFriendlyUnit(guid, flags)
@@ -468,7 +444,6 @@ local function onCombatLog(_, token, source, sourceName, sourceFlags, target, ta
     end
     if missType == "ABSORB" then absorbed = missAmount end
     if not healing then creditShield(target, targetFlags, school, absorbed) end
-    if not healing and not missed then noteBoss(source, sourceFlags, target, targetFlags) end
 
     local member = memberFor(source, sourceName, sourceFlags)
     if not member then return end
@@ -492,7 +467,6 @@ local function onCombatLog(_, token, source, sourceName, sourceFlags, target, ta
     end
     local minion = source ~= member.guid and (sourceName or "?") or nil
     record(healing and 2 or 1, member, id, spellName, amount, minion, targetName)
-    if not healing then noteBoss(source, sourceFlags, target, targetFlags) end
 end
 
 -- The player is in a battleground or an arena now. Details switches every window to the activity time there, past
@@ -524,7 +498,7 @@ events:SetScript("OnEvent", function(_, event, ...)
         if active then leftAt = GetTime() end
     elseif event == "PLAYER_LEAVING_WORLD" then
         if active then finishCombat(leftAt or active.last) end
-        fighting, entered, held, pendingBoss = false, nil, false, nil
+        fighting, entered, held = false, nil, false
         wipe(summons)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         checkZone()

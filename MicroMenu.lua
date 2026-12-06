@@ -54,7 +54,24 @@ local retailNames = { Character = "character", Spellbook = "spellbook", Talent =
     Collections = "collections", Store = "store", EncounterJournal = "adventure" }
 local skins, stockSizes, stockInsets, stockPoints = {}, {}, {}, {}
 
+-- Button size: the micro menu's scale in Edit Mode (editLayout.CharacterMicroButton.scale, all buttons together).
+local function scaleConfig()
+    local settings = ui.Settings()
+    if type(settings.editLayout) ~= "table" then settings.editLayout = {} end
+    local layout = settings.editLayout
+    if type(layout.CharacterMicroButton) ~= "table" then layout.CharacterMicroButton = {} end
+    return layout.CharacterMicroButton
+end
+
 ui.MicroMenu = {
+    ScaleConfig = scaleConfig,
+    ApplyScale = function()
+        if InCombatLockdown() then return end
+        local value = tonumber(scaleConfig().scale) or 1
+        if ui.EditMode and ui.EditMode.SetScale and ui.EditMode.SetScale("CharacterMicroButton", value) then
+            if ui.MicroMenu.Centre then ui.MicroMenu.Centre() end
+        end
+    end,
     ApplyLayout = function() if ui.MicroMenu.layout then ui.MicroMenu.layout() end end,
     ApplyColors = function()
         local value = ui.Settings().microHoverColor

@@ -4,7 +4,7 @@
 -- Conventions as in Details (user's choice 2026-12-04): overkill and absorbed parts count, shields are healing,
 -- active time runs from a player's first event to the end of the fight and a pause of 10 s or more counts as 1 s
 -- (3 s in PvP); damage and healing keep their own time. A fight starts at a group member's first hit on an enemy and
--- joins "overall" when it ends (not short ones in instances); a new raid boss clears "overall".
+-- joins "overall" when it ends (not short ones in instances).
 local now = 0
 local scripts = {}
 local inCombat = {}
@@ -32,7 +32,6 @@ end
 
 local ui = { russian = false }
 assert(loadfile("CombatMeterAbsorbs.lua"))("ForeverUI", ui)
-assert(loadfile("CombatMeterBosses.lua"))("ForeverUI", ui)
 assert(loadfile("CombatMeterData.lua"))("ForeverUI", ui)
 local data = ui.CombatMeterData
 
@@ -409,37 +408,6 @@ IsInInstance = nil
 fightAt(1040, 4)
 assert(data.history[1] ~= five, "outside instances a short fight stays")
 near(overallDamage(), before + 400, "outside instances every fight is")
-
--- Raids: a new boss clears overall first (Details' overall_clear_newboss); the same boss again or trash does not.
--- Boss NPC IDs from Details: Lord Marrowgar 36612 (0x8F04), Lady Deathwhisper 36855 (0x8FF7).
-local marrowgar = { guid = "0xF130008F04000101", name = "Lord Marrowgar", flags = 0xa48 }
-local deathwhisper = { guid = "0xF130008FF7000102", name = "Lady Deathwhisper", flags = 0xa48 }
-IsInInstance = function() return true, "raid" end
--- A 3 s pull of the new boss: thrown away, but it is the boss remembered last (as Details).
-local previous = data.history[1]
-assert(fightAt(1090, 3, marrowgar) == previous, "a 3 s raid fight is thrown away")
-near(overallDamage(), before + 400, "the thrown away pull clears nothing")
-local boss1 = fightAt(1100, 20, marrowgar)
-assert(boss1.boss == "605:1", "the boss is known from its NPC ID")
-near(overallDamage(), before + 600, "the same boss after the thrown away pull keeps overall")
-local trash = fightAt(1140, 15)
-assert(not trash.boss, "trash has no boss")
-near(overallDamage(), before + 800, "trash joins overall")
-fightAt(1180, 20, marrowgar)
-near(overallDamage(), before + 1000, "the same boss again keeps overall")
-log(1220, "SWING_DAMAGE", deathwhisper, me, 100, 0, 1)                           -- the boss hits first
-now = 1220
-inCombat.player = true
-fire("PLAYER_REGEN_DISABLED")
-swing(1221, me, mob, 100)
-swing(1240, me, mob, 100)
-now = 1240
-inCombat.player = false
-fire("PLAYER_REGEN_ENABLED")
-at(1240.5)
-assert(data.history[1].boss == "605:2", "a boss hitting the group names the fight")
-near(overallDamage(), 200, "a new boss clears overall")
-IsInInstance = nil
 
 -- Reset in combat restarts the clock.
 now = 500

@@ -175,7 +175,8 @@ ui.Minimap = { Layout = recorder("minimap") }
 ui.Performance = { Apply = recorder("perf") }
 ui.Merchant = { Apply = recorder("merchant") }
 ui.ActionBars = { Apply = recorder("bars") }
-ui.MicroMenu = { ApplyColors = recorder("micro"), ApplyLayout = recorder("microLayout") }
+ui.MicroMenu = { ApplyColors = recorder("micro"), ApplyLayout = recorder("microLayout"),
+    ApplyScale = recorder("microScale") }
 ui.Chat = { Apply = recorder("chat") }
 ui.ChatExtras = { Apply = recorder("chatExtras"), PlayAlert = recorder("chatSound"), CanFlash = function() return true end }
 ui.Tooltip = { Apply = recorder("tooltip") }

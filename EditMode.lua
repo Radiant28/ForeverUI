@@ -1914,6 +1914,16 @@ ui.EditMode = {
         return true
     end,
     Place = place,
+    -- Scale of an entry and its members, as the editor's scale slider sets it (value: 1 = 100%).
+    SetScale = function(name, value)
+        local entry = byName[name]
+        if not entry or not entry.config or not settings or InCombatLockdown() or held(entry) then return false end
+        if entry.slider or entry.changeScale then return false end
+        entry.config.scale = value
+        setScale(entry, value)
+        schedule()
+        return true
+    end,
     Size = function(name)
         local entry = byName[name]
         if entry then return entrySize(entry) end
