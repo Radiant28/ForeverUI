@@ -41,6 +41,7 @@ local function newFrame(kind, name, parent)
     function f:GetHeight() return self.h or 0 end
     function f:GetEffectiveScale() return scaleOf(self) end
     function f:EnableMouse(on) self.mouse = on end
+    function f:SetHitRectInsets(l, r, t, b) self.hit = { l, r, t, b } end
     function f:SetScript(event, fn) self.scripts[event] = fn end
     function f:RegisterEvent(e) self.events[e] = true end
     function f:SetFrameLevel(l) self.level = l end
@@ -57,6 +58,8 @@ local function newFrame(kind, name, parent)
         local s = region()
         function s:SetFont() end
         function s:SetText(t) self.text = t end
+        function s:GetText() return self.text end
+        function s:GetStringWidth() return #(self.text or "") * 5 end
         function s:SetTextColor(r, g, b) self.colour = { r, g, b } end
         return s
     end
@@ -64,7 +67,22 @@ local function newFrame(kind, name, parent)
     frames[#frames + 1] = f
     return f
 end
-function CreateFrame(kind, name, parent) return newFrame(kind, name, parent) end
+local mapTip   -- our tooltip on WorldMapFrame (GameTooltip is hidden with UIParent over the full-screen map)
+function CreateFrame(kind, name, parent, template)
+    if kind == "GameTooltip" then
+        assert(name == "ForeverStockUIAllyMapTooltip", "tooltip name " .. tostring(name))
+        assert(parent == WorldMapFrame and template == "GameTooltipTemplate", "map tooltip on WorldMapFrame")
+        mapTip = { lines = {}, made = true }
+        function mapTip:SetOwner(o) self.owner = o; self.lines = {} end
+        function mapTip:AddLine(t) self.lines[#self.lines + 1] = t end
+        function mapTip:Show() self.visible = true end
+        function mapTip:Hide() self.visible = false end
+        function mapTip:SetFrameStrata(s) self.strata = s end
+        _G[name] = mapTip
+        return mapTip
+    end
+    return newFrame(kind, name, parent)
+end
 
 STANDARD_TEXT_FONT = "font"
 RAID_CLASS_COLORS = { MAGE = { r = 0.4, g = 0.8, b = 1 }, PRIEST = { r = 1, g = 1, b = 1 }, ROGUE = { r = 1, g = 0.96, b = 0.41 } }
@@ -197,7 +215,9 @@ for _, f in ipairs(frames) do if f.parent == layer and f.shown then pins[#pins +
 assert(#pins == 2, "two pins (Ann+Bob cluster, Cid arrow): " .. #pins)
 local cluster, arrow
 for _, p in ipairs(pins) do if p.cluster.edge then arrow = p else cluster = p end end
-assert(cluster.label.text == "Ann +1", "cluster label " .. tostring(cluster.label.text))
+-- a cluster shows only the count: the names are in its list
+assert(cluster.label.text == "2", "cluster label " .. tostring(cluster.label.text))
+assert(cluster.label.colour[1] == 1 and cluster.label.colour[2] == 0.82, "count in gold")
 assert(cluster.icon.texture:find("AllyDot"), "dot inside")
 local pt = cluster.points[1]
 assert(pt[1] == "CENTER" and pt[3] == "CENTER" and near(pt[4], 0) and near(pt[5], 6, 1e-3), "cluster at Ann")
@@ -205,11 +225,22 @@ assert(arrow.icon.texture:find("AllyArrow") and arrow.label.text == "Cid", "edge
 local ap = arrow.points[1]
 assert(near(ap[4], 70 - 6 - 1, 1e-6) and near(ap[5], 0), "arrow on the right rim " .. ap[4])
 assert(arrow.label.points[1][1] == "RIGHT", "edge name towards the centre")
+-- mouse zone: icon + HOVER_PAD on every side + the label ("2" = 5 px wide on the right, "Cid" = 15 px on the left)
+local pad = P.HOVER_PAD
+assert(pad == 5, "hover pad")
+local h = cluster.hit
+assert(h[1] == -pad and h[2] == -6 and h[3] == -pad and h[4] == -pad, ("cluster hit %s %s %s %s"):format(h[1], h[2], h[3], h[4]))
+h = arrow.hit
+assert(h[1] == -16 and h[2] == -pad, ("arrow hit over its name on the left %s %s"):format(h[1], h[2]))
+-- the client world map list is closed when ours opens
+WorldMapTooltip = { visible = true, Hide = function(self) self.visible = false end }
 assert(near(arrow.icon.coords[1], P.RotationCoords(-math.pi / 2)), "arrow turned right")
 assert(arrow.icon.colour[1] == 1 and arrow.icon.colour[3] == 0.41, "class colour")
 -- hover: list of names
 cluster:Fire("OnEnter")
 assert(tip.owner == cluster and #tip.lines == 3, "tooltip header + 2 names: " .. #tip.lines)
+assert(not WorldMapTooltip.visible, "client list hidden")
+WorldMapTooltip = nil
 assert(tip.lines[2]:find("^Ann") and tip.lines[2]:find("20 ярд"), "Ann with distance: " .. tip.lines[2])
 assert(tip.lines[3]:find("^Bob"), "Bob listed")
 -- tooltip follows changes while hovered
@@ -224,6 +255,7 @@ assert(not tip.visible, "tooltip hidden")
 opts.mapAllyNames = false
 step()
 assert(cluster.label.text == "2" and arrow.label.text == "", "names off -> count only")
+assert(arrow.hit[1] == -pad, "no label -> pad only")
 opts.mapAllyNames = true
 
 -- zoom: the pin moves in the same frame (hook on Minimap:SetZoom), no timer wait
@@ -273,12 +305,15 @@ assert(not layer.shown and not cluster.shown, "minimap pins off")
 opts.mapAllyPins = true
 
 -- 3. World map ------------------------------------------------------------------------------------
+WorldMapPlayer = newFrame("Frame", "WorldMapPlayer", WorldMapButton)
+WorldMapPlayer:SetFrameLevel(40)
 WorldMapFrame.shown = true
 step()
 assert(_G.WorldMapParty1.alpha == 0 and _G.WorldMapParty1.mouse == false and _G.WorldMapRaid7.alpha == 0, "stock icons hidden")
 local wlayer
 for _, f in ipairs(frames) do if f.parent == WorldMapButton and f.kind == "Frame" then wlayer = f end end
 assert(wlayer and wlayer.shown, "world layer")
+assert(wlayer.level > WorldMapPlayer.level, "world pins above the client player arrow: " .. wlayer.level)
 local wpins = {}
 for _, f in ipairs(frames) do if f.parent == wlayer and f.shown then wpins[#wpins + 1] = f end end
 assert(#wpins == 2, "world: Ann+Bob cluster and Cid: " .. #wpins)
@@ -294,6 +329,21 @@ local function checkWorld()
     end
 end
 checkWorld()
+-- hover on the world map: the list goes into our tooltip on WorldMapFrame, not into GameTooltip
+local wcluster
+for _, p in ipairs(wpins) do if #p.cluster.members == 2 then wcluster = p end end
+assert(wcluster and wcluster.label.text == "2", "world cluster shows the count")
+assert(wcluster.hit and wcluster.hit[3] == -P.HOVER_PAD, "world pin hover zone")
+tip.lines, tip.visible = {}, false
+wcluster:Fire("OnEnter")
+assert(mapTip and mapTip.strata == "TOOLTIP" and mapTip.visible and mapTip.owner == wcluster, "world list in the map tooltip")
+assert(#mapTip.lines == 3 and mapTip.lines[2]:find("^Ann"), "world list lines: " .. #mapTip.lines)
+assert(not tip.visible and #tip.lines == 0, "GameTooltip not used on the world map")
+assert(P.stats.worldEnter == 1, "world hover counted")
+wcluster:Fire("OnLeave")
+assert(not mapTip.visible, "world list hidden on leave")
+-- closing the map while hovered hides the list too
+wcluster:Fire("OnEnter")
 -- zoom in (values from Gatherer's world_map_scale.lua): pins move with the map, the cluster stays one
 mapScale, pinScale = 1.4607784748077, 0.8400000333786
 driver:Fire("OnUpdate", 0.001)   -- every frame while the map is open, not only on the 0.05 s tick
@@ -312,6 +362,7 @@ opts.mapAllyWorld = true
 WorldMapFrame.shown = false
 step()
 assert(not wlayer.shown, "world pins hidden with the map")
+assert(not mapTip.visible, "world list hidden with the map")
 
 -- 4. Raid: player excluded, group number in the tooltip ------------------------------------------
 for k in pairs(roster) do roster[k] = nil end
@@ -325,7 +376,7 @@ UnitIsUnit = function(a, b) return (a == "raid1" and b == "player") or realIsUni
 step()
 pins = {}
 for _, f in ipairs(frames) do if f.parent == layer and f.shown then pins[#pins + 1] = f end end
-assert(#pins == 1 and pins[1].label.text == "Eve +1", "raid cluster without the player")
+assert(#pins == 1 and pins[1].label.text == "2", "raid cluster without the player")
 pins[1]:Fire("OnEnter")
 assert(tip.lines[2]:find("гр%. 2") and tip.lines[3]:find("гр%. 4"), "raid groups listed")
 pins[1]:Fire("OnLeave")
@@ -333,6 +384,107 @@ pins[1]:Fire("OnLeave")
 pos.raid3 = nil
 step()
 assert(pins[1].label.text == "Eve", "ally without position dropped")
+
+-- 4b. More than MINIMAP_NAMES_MAX (8) allies on the minimap: no names, only the pins; arrows still work
+assert(P.MINIMAP_NAMES_MAX == 8, "name limit 8")
+for k in pairs(roster) do roster[k] = nil end
+for k in pairs(pos) do if k ~= "player" then pos[k] = nil end end
+roster.raid1 = { name = "Me", class = "MAGE", group = 1 }
+-- 8 allies on a 40 px circle around the player (27 px apart: no clusters), one far east (edge arrow)
+for i = 1, 8 do
+    local a = (i - 1) * math.pi / 4
+    roster["raid" .. (i + 1)] = { name = "Ally" .. i, class = "PRIEST", group = 2 }
+    pos["raid" .. (i + 1)] = { 0.5 + 40 * 10 / 3 / 3000 * math.cos(a), 0.5 + 40 * 10 / 3 / 2000 * math.sin(a) }
+end
+roster.raid10 = { name = "Far", class = "ROGUE", group = 3 }
+pos.raid10 = { 0.9, 0.5 }
+raid = 10
+local function shownPins()
+    local out = {}
+    for _, f in ipairs(frames) do if f.parent == layer and f.shown then out[#out + 1] = f end end
+    return out
+end
+step()
+pins = shownPins()
+assert(#pins == 9, "9 allies -> 9 pins: " .. #pins)
+local dots, arrows = 0, 0
+for _, p in ipairs(pins) do
+    assert(p.label.text == "", "9 allies -> no name: " .. tostring(p.label.text))
+    if p.icon.texture:find("AllyArrow") then arrows = arrows + 1 else dots = dots + 1 end
+end
+assert(dots == 8 and arrows == 1, ("dots %d arrows %d"):format(dots, arrows))
+-- the tooltip still lists the name
+for _, p in ipairs(pins) do
+    if p.cluster.edge then
+        p:Fire("OnEnter")
+        assert(tip.lines[1]:find("^Far"), "tooltip name without a label: " .. tostring(tip.lines[1]))
+        p:Fire("OnLeave")
+    end
+end
+said = {}
+SlashCmdList.FUIALLIES("")
+assert(table.concat(said, "\n"):find("minimap allies=9 names=off"), table.concat(said, "\n"))
+-- the world map keeps its names
+WorldMapFrame.shown = true
+step()
+local named = 0
+for _, f in ipairs(frames) do
+    if f.parent == wlayer and f.shown and f.label.text ~= "" then named = named + 1 end
+end
+assert(named == 9, "world map names stay: " .. named)
+WorldMapFrame.shown = false
+step()
+-- 8 allies (7 dots + the arrow): names come back on all of them
+roster.raid9, pos.raid9 = nil, nil
+step()
+pins = shownPins()
+assert(#pins == 8, "8 allies -> 8 pins: " .. #pins)
+for _, p in ipairs(pins) do
+    local want = p.cluster.members[1].name
+    assert(p.label.text == want, ("8 allies -> name %s, got %s"):format(want, tostring(p.label.text)))
+end
+-- 4c. Cluster zone 40 yards: an ally 35 yd from another shares its pin (10.5 px at zoom 0, more than 9 px),
+-- 45 yd stays apart; zoomed in (zoom 5: 40 yd = 42 px) the same 35 yd still share one pin
+assert(P.CLUSTER_YARDS == 40, "cluster yards")
+for k in pairs(roster) do roster[k] = nil end
+for k in pairs(pos) do if k ~= "player" then pos[k] = nil end end
+raid = 3
+roster.raid1 = { name = "Me", class = "MAGE", group = 1 }
+roster.raid2 = { name = "Eve", class = "PRIEST", group = 2 }
+roster.raid3 = { name = "Fay", class = "MAGE", group = 4 }
+pos.raid2 = { 0.5, 0.49 }
+pos.raid3 = { 0.5 + 35 / 3000, 0.49 }
+step()
+pins = shownPins()
+assert(#pins == 1 and pins[1].label.text == "2", "35 yd -> one cluster: " .. #pins)
+pos.raid3 = { 0.5 + 45 / 3000, 0.49 }
+step()
+pins = shownPins()
+assert(#pins == 2, "45 yd -> two pins: " .. #pins)
+pos.raid3 = { 0.5 + 35 / 3000, 0.49 }
+Minimap:SetZoom(5)
+pins = shownPins()
+assert(#pins == 1, "zoomed in, 35 yd still one cluster: " .. #pins)
+Minimap:SetZoom(0)
+-- world map: 35 yd share one pin there too
+WorldMapFrame.shown = true
+step()
+local wshown = {}
+for _, f in ipairs(frames) do if f.parent == wlayer and f.shown then wshown[#wshown + 1] = f end end
+assert(#wshown == 1 and wshown[1].label.text == "2", "world: 35 yd -> one cluster: " .. #wshown)
+WorldMapFrame.shown = false
+step()
+-- back to the section 4 raid for the next sections
+for k in pairs(roster) do roster[k] = nil end
+for k in pairs(pos) do if k ~= "player" then pos[k] = nil end end
+raid = 3
+roster.raid1 = { name = "Me", class = "MAGE", group = 1 }
+roster.raid2 = { name = "Eve", class = "PRIEST", group = 2 }
+roster.raid3 = { name = "Fay", class = "MAGE", group = 4 }
+pos.raid2 = { 0.5, 0.49 }
+step()
+pins = shownPins()
+assert(#pins == 1 and pins[1].label.text == "Eve", "back to one ally")
 UnitIsUnit = realIsUnit
 
 -- 5. Zone size: Astrolabe, else learned from run speed ---------------------------------------------
@@ -366,6 +518,7 @@ assert(pins[1].shown, "pins back with the learned size")
 said = {}
 SlashCmdList.FUIALLIES("")
 local all = table.concat(said, "\n")
+assert(all:find("world hover: enters=2") and all:find("ForeverStockUIAllyMapTooltip"), all)
 assert(all:find("TimelessIsle") and all:find("learned") and all:find("WorldMapParty1=yes") and all:find("raid2 Eve"),
     all)
 SlashCmdList.FUIALLIES("reset")

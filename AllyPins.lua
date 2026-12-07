@@ -23,7 +23,12 @@ P.MINIMAP_YARDS = {
 }
 P.MINIMAP_PIN, P.WORLD_PIN = 12, 16      -- pin size, px
 P.MINIMAP_CLUSTER, P.WORLD_CLUSTER = 9, 12 -- allies closer than this many px share one pin
+P.CLUSTER_YARDS = 40                     -- ... and allies closer than this many yards (user request 2026-12-07)
 P.MAP_ASPECT = 2 / 3                     -- zone maps are 1002x668: height = width * 2/3
+-- Names on the minimap only while at most this many allies are drawn on it (dots inside and arrows on the edge);
+-- more allies -> no name at all, only the pins (the names covered each other and the dots in a raid).
+P.MINIMAP_NAMES_MAX = 8
+P.HOVER_PAD = 5                          -- px of mouse zone around a pin icon (the label is in the zone too)
 
 local function option(key)
     local value = ui.GetOption and ui.GetOption("minimap", key)
@@ -238,23 +243,63 @@ end
 -- Pins
 
 local hovered
+P.stats = { worldEnter = 0, minimapEnter = 0 }
+
+-- Over the big world map UIParent (and GameTooltip with it) is hidden, so the list of a world map pin goes into our
+-- own tooltip on WorldMapFrame, the way Gatherer does it (Gatherer_WorldMapTooltip).
+local mapTip
+local function worldTooltip()
+    if mapTip then return mapTip end
+    if not WorldMapFrame then return GameTooltip end
+    mapTip = CreateFrame("GameTooltip", "ForeverStockUIAllyMapTooltip", WorldMapFrame, "GameTooltipTemplate")
+    mapTip:SetFrameStrata("TOOLTIP")
+    if mapTip.SetBackdropBorderColor and TOOLTIP_DEFAULT_COLOR and TOOLTIP_DEFAULT_BACKGROUND_COLOR then
+        local e, b = TOOLTIP_DEFAULT_COLOR, TOOLTIP_DEFAULT_BACKGROUND_COLOR
+        mapTip:SetBackdropBorderColor(e.r, e.g, e.b)
+        mapTip:SetBackdropColor(b.r, b.g, b.b)
+    end
+    return mapTip
+end
+P.WorldTooltip = worldTooltip
+
+local function tipOf(pin) return pin.onWorld and worldTooltip() or GameTooltip end
+
+local function hideTip(pin)
+    if hovered == pin then hovered = nil end
+    tipOf(pin):Hide()
+end
 
 local function showTooltip(pin)
     local cluster = pin.cluster
     if not cluster then return end
-    GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
+    local tip = tipOf(pin)
+    tip:SetOwner(pin, "ANCHOR_RIGHT")
     if #cluster.members > 1 then
-        GameTooltip:AddLine(L("Союзники здесь: ", "Allies here: ") .. #cluster.members, 1, 0.82, 0)
+        tip:AddLine(L("Союзники здесь: ", "Allies here: ") .. #cluster.members, 1, 0.82, 0)
     end
     for _, m in ipairs(cluster.members) do
         local text = m.name
         if m.group then text = text .. L(" (гр. ", " (gr. ") .. m.group .. ")" end
         if m.yards then text = text .. ("  %d %s"):format(floor(m.yards + 0.5), L("ярд.", "yd")) end
         if UnitIsDeadOrGhost(m.unit) then text = text .. L(" — мёртв", " — dead") end
-        GameTooltip:AddLine(text, m.r, m.g, m.b)
+        tip:AddLine(text, m.r, m.g, m.b)
     end
-    GameTooltip:Show()
+    tip:Show()
 end
+
+-- Mouse zone of a pin: the icon plus HOVER_PAD px on every side plus its label (name or count), so the list opens
+-- without aiming at the 12-16 px icon. Changed only when the label or its side changes.
+local function fitHover(pin, labelLeft)
+    local text = pin.label:GetText() or ""
+    if pin.hitText == text and pin.hitLeft == labelLeft then return end
+    pin.hitText, pin.hitLeft = text, labelLeft
+    local pad = P.HOVER_PAD
+    local reach = text ~= "" and pin.label:GetStringWidth() + 1 or 0
+    local left, right = pad, pad
+    if labelLeft then left = math.max(pad, reach) else right = math.max(pad, reach) end
+    pin:SetHitRectInsets(-left, -right, -pad, -pad)
+end
+P.FitHover = fitHover
 
 local function newPin(layer, size)
     local pin = CreateFrame("Button", nil, layer)
@@ -264,22 +309,27 @@ local function newPin(layer, size)
     pin.icon:SetAllPoints(pin)
     pin.label = pin:CreateFontString(nil, "OVERLAY")
     pin.label:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
-    pin:SetScript("OnEnter", function(self) hovered = self; showTooltip(self) end)
-    pin:SetScript("OnLeave", function(self)
-        if hovered == self then hovered = nil end
-        GameTooltip:Hide()
+    pin:SetScript("OnEnter", function(self)
+        hovered = self
+        if self.onWorld then P.stats.worldEnter = P.stats.worldEnter + 1 else P.stats.minimapEnter = P.stats.minimapEnter + 1 end
+        -- The client's own list of the world map (hover over the player arrow) is not ours: it goes away.
+        if WorldMapTooltip and WorldMapTooltip.Hide then WorldMapTooltip:Hide() end
+        showTooltip(self)
     end)
+    pin:SetScript("OnLeave", hideTip)
     pin:Hide()
     return pin
 end
 
 -- canvas: world map only; cluster.x/y are then screen pixels from the canvas top left and are turned into the pin's
 -- own units here (the zoom of the Nozdor map scales the map and the pins differently, see P.WorldOffset).
-local function drawPins(layer, pins, size, clusters, centreX, canvas)
+-- quiet: no label on any pin (too many allies on the minimap); the tooltip still lists the names.
+local function drawPins(layer, pins, size, clusters, centreX, canvas, quiet)
     for i, cluster in ipairs(clusters) do
         local pin = pins[i] or newPin(layer, size)
         pins[i] = pin
         pin.cluster = cluster
+        pin.onWorld = canvas ~= nil
         local first = cluster.members[1]
         -- Drawn every frame: the anchor is set only when the place changed.
         local x, y, relative = cluster.x, cluster.y, canvas or layer
@@ -300,27 +350,36 @@ local function drawPins(layer, pins, size, clusters, centreX, canvas)
             pin.icon:SetTexCoord(0, 1, 0, 1)
         end
         pin.icon:SetVertexColor(first.r, first.g, first.b)
-        local more = #cluster.members - 1
+        -- A cluster shows only how many allies stand there: their names are in its list (user request 2026-12-07).
+        local count = #cluster.members
         local text
-        if option("mapAllyNames") then
-            text = more > 0 and (first.name .. " +" .. more) or first.name
-        elseif more > 0 then
-            text = tostring(more + 1)
+        if quiet then
+            text = nil
+        elseif count > 1 then
+            text = tostring(count)
+        elseif option("mapAllyNames") then
+            text = first.name
         end
         pin.label:SetText(text or "")
-        pin.label:SetTextColor(first.r, first.g, first.b)
+        if count > 1 then
+            pin.label:SetTextColor(1, 0.82, 0)
+        else
+            pin.label:SetTextColor(first.r, first.g, first.b)
+        end
         pin.label:ClearAllPoints()
         -- On the minimap the name goes towards the map centre, so edge names stay inside the ring.
-        if centreX and cluster.x > 0 then
+        local labelLeft = centreX and cluster.x > 0
+        if labelLeft then
             pin.label:SetPoint("RIGHT", pin, "LEFT", -1, 0)
         else
             pin.label:SetPoint("LEFT", pin, "RIGHT", 1, 0)
         end
+        fitHover(pin, labelLeft)
         pin:Show()
         if hovered == pin then showTooltip(pin) end
     end
     for i = #clusters + 1, #pins do
-        if hovered == pins[i] then hovered = nil; GameTooltip:Hide() end
+        if hovered == pins[i] then hideTip(pins[i]) end
         pins[i].cluster = nil
         pins[i]:Hide()
     end
@@ -328,7 +387,7 @@ end
 
 local function hideAll(layer, pins)
     for _, pin in ipairs(pins) do
-        if hovered == pin then hovered = nil; GameTooltip:Hide() end
+        if hovered == pin then hideTip(pin) end
         pin:Hide()
     end
     if layer then layer:Hide() end
@@ -392,7 +451,12 @@ function P.UpdateMinimap()
         local x, y = P.MinimapOffset(dx, dy, state.width, state.height, state.diameter, state.size, state.facing)
         m.x, m.y, m.edge = P.ClampToEdge(x, y, radius)
     end
-    drawPins(mini.layer, mini.pins, P.MINIMAP_PIN, P.Cluster(list, P.MINIMAP_CLUSTER), true)
+    -- Every ally in the list gets a pin here (a dot inside or an arrow on the edge), so all of them count.
+    mini.count = #list
+    mini.quiet = #list > P.MINIMAP_NAMES_MAX
+    -- Cluster radius: CLUSTER_YARDS in minimap px at this zoom, never less than the px that keeps pins apart.
+    local cluster = math.max(P.MINIMAP_CLUSTER, P.CLUSTER_YARDS * state.size / state.diameter)
+    drawPins(mini.layer, mini.pins, P.MINIMAP_PIN, P.Cluster(list, cluster), true, nil, mini.quiet)
 end
 
 ---------------------------------------------------------------------------------------------------------
@@ -434,6 +498,11 @@ function P.UpdateWorld()
         world.layer:SetAllPoints(canvas)
         world.layer:SetFrameLevel(canvas:GetFrameLevel() + 5)
     end
+    -- Above the client's player arrow: its hover opens the client list of everyone there instead of ours.
+    local arrow = rawget(_G, "WorldMapPlayer")
+    if arrow and arrow.GetFrameLevel and arrow:GetFrameLevel() >= world.layer:GetFrameLevel() then
+        world.layer:SetFrameLevel(arrow:GetFrameLevel() + 1)
+    end
     world.layer:Show()
     local w, h = canvas:GetWidth(), canvas:GetHeight()
     local mapScale = canvas:GetEffectiveScale()
@@ -449,6 +518,8 @@ function P.UpdateWorld()
     end
     -- Clustering in screen pixels: pins that overlap on screen share one, whatever the zoom.
     local radius = P.WORLD_CLUSTER * world.layer:GetEffectiveScale()
+    -- ... and CLUSTER_YARDS in screen px when the zone size is known (zone maps keep yards square: height = 2/3 w).
+    if zw and zw > 0 then radius = math.max(radius, P.CLUSTER_YARDS * w * mapScale / zw) end
     drawPins(world.layer, world.pins, P.WORLD_PIN, P.Cluster(list, radius), false, canvas)
 end
 
@@ -535,6 +606,8 @@ SlashCmdList["FUIALLIES"] = function(msg)
     if state then
         say(("zoom=%d outdoor=%s diameter=%.0f yd minimap=%.0f px rotate=%s"):format(state.zoom, tostring(outdoor),
             state.diameter, state.size, state.facing and "yes" or "no"))
+        say(("minimap allies=%d names=%s (up to %d)"):format(mini.count or 0, mini.quiet and "off" or "on",
+            P.MINIMAP_NAMES_MAX))
     else
         say("minimap: " .. tostring(why))
     end
@@ -544,6 +617,10 @@ SlashCmdList["FUIALLIES"] = function(msg)
             WorldMapButton:GetWidth(), WorldMapButton:GetHeight(), WorldMapButton:GetEffectiveScale(),
             world.layer and world.layer:GetEffectiveScale() or 0,
             pin and ("%.3f"):format(pin:GetEffectiveScale()) or "-"))
+        say(("world hover: enters=%d minimap enters=%d layer lvl=%s player arrow lvl=%s list=%s"):format(
+            P.stats.worldEnter, P.stats.minimapEnter, world.layer and world.layer:GetFrameLevel() or "-",
+            WorldMapPlayer and WorldMapPlayer.GetFrameLevel and WorldMapPlayer:GetFrameLevel() or "-",
+            mapTip and "ForeverStockUIAllyMapTooltip" or "not made yet"))
     end
     say(("WorldMapButton=%s WorldMapParty1=%s WorldMapRaid1=%s SetBlipTexture=%s"):format(
         WorldMapButton and "yes" or "no", _G.WorldMapParty1 and "yes" or "no", _G.WorldMapRaid1 and "yes" or "no",
