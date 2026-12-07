@@ -313,8 +313,41 @@ local cp = window.CloseButton.points[1]
 assert(cp[1] == "TOPRIGHT" and cp[2] == st.chrome and cp[3] == "TOPRIGHT", "close button on the corner")
 assert(cp[4] == -2 and cp[5] == 0, "2 px in from the right edge, flush with the top, not outside")
 assert(window.CloseButton.w == 28 and st.closeFace.points[1][2] == window.CloseButton, "as tall as the band")
-assert(labels.points[1][2] == window.CloseButton and labels.level == 15, "labels button in the header, above the chrome")
-assert(labels.points[1][4] == -4 and labels.points[1][5] == -2, "labels button a little lower than the close button")
+-- "Labels" sits right of the portrait ring (Nozdor's "Руководство" button is beside the close button): from the
+-- rim (texture px 461 + 59 - 405, at scale 0.5) plus 4 px, as high as beside the close button (-28 / 2 - 2).
+assert(labels.points[1][1] == "LEFT" and labels.points[1][2] == st.chrome and labels.points[1][3] == "TOPLEFT"
+    and labels.level == 15, "labels button in the header beside the ring, above the chrome")
+assert(near(labels.points[1][4], 61.5) and near(labels.points[1][5], -16),
+    "labels button just right of the ring: " .. tostring(labels.points[1][4]) .. "," .. tostring(labels.points[1][5]))
+PaperDollFrame_UpdateStats()
+assert(labels.points[1][2] == st.chrome and #labels.points == 1, "labels button beside the ring is not laid again")
+-- Nozdor's "Руководство" button hangs on the button left of the close button ("Labels"): it would follow "Labels" to
+-- the ring and hide under it. It is hung beside the close button instead, also when the client hangs it again.
+local guide = CreateFrame("Button", "NozdorGuidesCharacterToggle", PaperDollFrame)
+guide.points = { { "RIGHT", labels, "LEFT", -4, 0 } }
+local guideIcon = CreateFrame("Button", "NozdorGuidesCharacterToggleIcon", window)
+guideIcon.points = { { "RIGHT", window.CloseButton, "LEFT", -40, 0 } }
+PaperDollFrame_UpdateStats()
+assert(guide.points[1][1] == "RIGHT" and guide.points[1][2] == window.CloseButton and guide.points[1][3] == "LEFT"
+    and #guide.points == 1, "guide button beside the close button, not under the ring")
+assert(guide.level > st.chrome.level and guideIcon.level > st.chrome.level, "guide buttons above the frame")
+assert(guideIcon.points[1][4] == -40, "guide button not hung on ours: left where the client put it")
+-- The real character window: the client hangs the guide on the close button itself, made after the window was
+-- laid, in a lower stratum (its tooltip showed, the button did not): the watchdog lifts it above the frame.
+local lateGuide = CreateFrame("Button", "NozdorGuidesLateToggle", window)
+lateGuide.points = { { "RIGHT", window.CloseButton, "LEFT", -4, 0 } }
+lateGuide.strata, lateGuide.level = "LOW", st.chrome.level + 10
+WS.Repair()
+assert(lateGuide:GetFrameStrata() == st.chrome:GetFrameStrata() and lateGuide.level > st.chrome.level,
+    "late guide on the close button lifted into the frame's stratum")
+assert(lateGuide.points[1][2] == window.CloseButton and lateGuide.points[1][4] == -4, "its place is the client's")
+WS.Repair()
+assert(lateGuide:GetFrameStrata() == st.chrome:GetFrameStrata(), "no loop")
+guide:ClearAllPoints()
+guide:SetPoint("RIGHT", labels, "LEFT", -4, 0)
+assert(guide.points[1][2] == window.CloseButton, "client hangs it on Labels again: back beside the close button")
+PaperDollFrame_UpdateStats()
+assert(guide.points[1][2] == window.CloseButton and labels.points[1][2] == st.chrome, "guide button stays, no loop")
 assert(st.chrome.points[1][4] == -1, "sides 1 px outward by default")
 assert(db.foreverWindowOutsetBottom == nil and db.foreverWindowStats == nil, "old slider and toggle values dropped at login")
 local tp = border.TitleText.points[1]
@@ -370,6 +403,7 @@ assert(window.ringPortrait.shown and model.shown, "client portrait back")
 assert(closeRed.alpha == 1 and not st.closeFace.shown, "client close button back")
 assert(window.CloseButton.points[1][1] == "TOPRIGHT" and window.CloseButton.w == 20, "close button back in place")
 assert(labels.level == 7 and labels.points[1][1] == "RIGHT", "labels button back")
+assert(guide.points[1][2] == labels, "skin off: the client's anchor of the guide button back")
 assert(slotFrame.alpha == 1 and not st.rims[slot].shown, "client slot frame back")
 assert(ammoFrame.alpha == 1 and not st.rims[ammoFrame].shown, "unnamed slot frame back")
 assert(paneFill.alpha == 1 and header1.Background.alpha == 1 and not art.ground.shown and not plate1.mid.shown,
@@ -514,14 +548,31 @@ local outsetTop = db.foreverWindowOutsetTop or 0
 assert(bs.chrome.points[1][5] == outsetTop + 12, "metal window header 12 px higher")
 assert(WS.skins[window].chrome.points[1][5] == outsetTop + 12, "character window header raised like the others")
 
--- Mail: Postal's Refresh button joins the header, left of the close button.
+-- Mail: Postal's Refresh button joins the header, left of the close button, in WoW Forever art.
 local mail = CreateFrame("Frame", "MailFrame", UIParent)
 local mailClose = CreateFrame("Button", "MailFrameCloseButton", mail)
 local refresh = CreateFrame("Button", "PostalRefreshButton", mail)
 refresh.points = { { "TOPRIGHT", mail, "TOPRIGHT", -30, -42 } }
+local refreshRed = region("Texture", refresh, "ARTWORK")
+refreshRed.texture = "Interface/Buttons/128RedButton"
+refresh.enabled = true
+function refresh:IsEnabled() return self.enabled end
+function refresh:Disable() self.enabled = false end
+function refresh:Enable() self.enabled = true end
 mail.shown = true
 fire("ADDON_LOADED", "Postal")
-assert(refresh.points[1][1] == "RIGHT" and refresh.points[1][2] == mailClose, "Postal button left of the close button")
+assert(refresh.points[1][1] == "RIGHT" and refresh.points[1][2] == mailClose
+    and refresh.points[1][4] == -2 and refresh.points[1][5] == 0,
+    "Postal button level and flush left of the close button")
+local mst = WS.skins[mail]
+local rart = mst and mst.arts and mst.arts[refresh]
+assert(rart and refreshRed.alpha == 0 and rart.face.shown and rart.face.texture:find("Window%-Buttons"),
+    "Postal button uses Window-Buttons art")
+assert(near(rart.face.coords[1], 5 * 34 / 256) and near(rart.face.coords[3], 0), "Postal button col 5 normal")
+refresh:Disable()
+assert(near(rart.face.coords[3], 34 / 128), "Postal button switches to disabled row")
+refresh:Enable()
+assert(near(rart.face.coords[3], 0), "Postal button switches back to normal row")
 
 -- A listed window with neither metal chrome nor a rect keeps the client's look.
 local talents = CreateFrame("Frame", "PlayerTalentFrame", UIParent)
@@ -716,6 +767,42 @@ cs.portrait.w = 50
 WS.Apply()
 assert(collIcon.points[1][1] == "CENTER" and near(collIcon.w, 42.5), "square portrait icon: corners under the rim")
 assert(collIcon.coords and near(collIcon.coords[1], 0.08), "icon border cropped")
+-- Another tab: the client shows a piece of an atlas and sizes the picture 53x53 itself. It stays inside the circle,
+-- with the client's piece (not our icon crop over the whole atlas).
+collIcon:SetTexture("Interface\\transmog\\uitransmogrify2x")
+collIcon:SetTexCoord(0.5, 0.6, 0.1, 0.3)
+collIcon:SetWidth(53)
+collIcon:SetHeight(53)
+assert(collIcon.points[1][1] == "CENTER" and collIcon.points[1][2] == cs.portrait and near(collIcon.w, 42.5)
+    and near(collIcon.h, 42.5), "atlas picture of another tab: inside the circle despite the client's size")
+assert(near(collIcon.coords[1], 0.5) and near(collIcon.coords[2], 0.6) and near(collIcon.coords[4], 0.3),
+    "atlas picture keeps the client's piece")
+-- The client moves it on the tab switch: still in the ring.
+collIcon:ClearAllPoints()
+collIcon:SetPoint("TOPLEFT", collPortrait, "TOPLEFT", 5, -5)
+assert(collIcon.points[1][1] == "CENTER" and #collIcon.points == 1 and near(collIcon.w, 42.5), "moved picture put back")
+-- Back to the square icon: cropped again.
+collIcon:SetTexture("Interface\\ICONS\\mountjournalportrait")
+collIcon:SetTexCoord(0, 1, 0, 1)
+assert(near(collIcon.coords[1], 0.08) and near(collIcon.w, 42.5), "square icon cropped again after the atlas")
+-- A round portrait (SetPortraitToTexture) fills the hole.
+collIcon:SetTexture("Portrait1")
+assert(collIcon.points[1][1] == "TOPLEFT" and collIcon.points[1][2] == cs.portrait
+    and near(collIcon.coords[1], 0) and near(collIcon.coords[2], 1), "round portrait fills the hole, uncropped")
+-- Skin off: the client's last picture, crop and size come back.
+collIcon:SetTexture("Interface\\transmog\\uitransmogrify2x")
+collIcon:SetTexCoord(0.5, 0.6, 0.1, 0.3)
+collIcon:SetWidth(53)
+collIcon:SetHeight(53)
+db.skinNozdorCollectionsFrame = false
+WS.Apply()
+assert(not cs.active and near(collIcon.coords[1], 0.5) and near(collIcon.coords[4], 0.3)
+    and collIcon.w == 53 and collIcon.h == 53, "skin off: client's piece and size back")
+collIcon:SetWidth(40)
+assert(collIcon.w == 40, "skin off: the client's changes are left alone")
+db.skinNozdorCollectionsFrame = nil
+WS.Apply()
+assert(cs.active and near(collIcon.w, 42.5), "skin on again: inside the circle")
 
 -- Merchant on Nozdor: the client's metal chrome is a smaller rect inside the window (345 x 456 at 15, 17), the
 -- tabs sit just under it; the new chrome follows that rect and ends right on top of the tabs.
@@ -785,6 +872,90 @@ assert(m1[2] == merchantHolder and m2[2] == merchantHolder, "merchant chrome on 
 assert(m2[5] == -6, "merchant: bottom edge on top of the tabs, 8 px over them")
 assert(merchantTab.level < mst.chrome.level, "merchant tabs behind the frame's bottom edge")
 
+-- Macro window on Nozdor: metal chrome in an unnamed holder (348 x 423 at 12, 13), its tabs at the top under the
+-- header. Top tabs must not pull the bottom edge up (the frame shrank to the header band, 2026-12-07).
+do
+local macro = CreateFrame("Frame", "MacroFrame", UIParent)
+macro.w, macro.h, macro.top, macro.bottom = 384, 512, 612, 100
+local macroHolder = CreateFrame("Frame", nil, macro)
+macroHolder.w, macroHolder.h, macroHolder.top, macroHolder.bottom = 348, 423, 599, 176
+local macroMetal = region("Texture", macroHolder); macroMetal.texture = "Interface\\FrameGeneral\\UIFrameMetal2x"
+local macroTab = CreateFrame("Button", "MacroFrameTab1", macro)
+macroTab.top = 571
+macro.shown = true
+fire("ADDON_LOADED", "Blizzard_MacroUI")
+local macroSt = WS.skins[macro]
+local mc1, mc2 = macroSt.chrome.points[1], macroSt.chrome.points[2]
+assert(mc1[2] == macroHolder and mc2[2] == macroHolder, "macro chrome on the client's metal holder")
+-- The frame moved 3 px left and down (shift); without it: left -4, top 18, right 4, bottom -6 here.
+assert(mc2[5] == -9, "macro: top tabs leave the bottom edge on the window's bottom, 3 px lower")
+assert(mc1[4] == -7 and mc1[5] == 15 and mc2[4] == 1, "macro: whole frame 3 px left and down")
+end
+
+-- Gossip on Nozdor: metal chrome 346 x 423 at 16, 22 with an empty title; the NPC name in GossipNpcNameFrame.
+-- The frame is stretched to the merchant's (5 px up, 28 px down) and the name goes to the header (2026-12-07).
+do
+local gossip = CreateFrame("Frame", "GossipFrame", UIParent)
+gossip.w, gossip.h, gossip.top, gossip.bottom = 384, 512, 612, 100
+local holder = CreateFrame("Frame", nil, gossip)
+holder.w, holder.h, holder.top, holder.bottom = 346, 423, 590, 167
+local metal = region("Texture", holder); metal.texture = "Interface\\FrameGeneral\\UIFrameMetal2x"
+local emptyTitle = region("FontString", holder); emptyTitle.text = ""
+local nameFrame = CreateFrame("Frame", "GossipNpcNameFrame", gossip)
+local npcName = region("FontString", nameFrame); _G.GossipFrameNpcNameText = npcName
+npcName.text = "Amishi"; npcName:SetPoint("TOP", nameFrame, "TOP", 0, 0)
+local inset = CreateFrame("Frame", "GossipFrameGreetingPanelInset", gossip)
+inset:SetPoint("TOPLEFT", gossip, "TOPLEFT", 20, -82)
+local parchment = region("Texture", inset); parchment.texture = "Interface\\FrameGeneral\\QuestMapLogAtlas"
+local scrollFrame = CreateFrame("ScrollFrame", "GossipGreetingScrollFrame", gossip)
+scrollFrame.w, scrollFrame.h = 300, 334
+scrollFrame:SetPoint("TOPLEFT", gossip, "TOPLEFT", 24, -86)
+local byeButton = CreateFrame("Button", "GossipFrameGreetingGoodbyeButton", gossip)
+byeButton:SetPoint("BOTTOMRIGHT", gossip, "BOTTOMRIGHT", -28, 71)
+parchment:SetPoint("TOPLEFT", scrollFrame, "TOPLEFT", -4, 4)
+gossip.shown = true
+fire("ADDON_LOADED", "Blizzard_Anything")
+local gst = WS.skins[gossip]
+local g1, g2 = gst.chrome.points[1], gst.chrome.points[2]
+assert(g1[2] == holder and g2[2] == holder, "gossip chrome on the client's metal holder")
+assert(g1[5] == 18 + 5 and g2[5] == -6 - 28, "gossip: 5 px higher and 28 px lower than the client's chrome")
+assert(gst.metalTitle == npcName, "gossip: the NPC name is the title")
+assert(npcName.points[1][1] == "CENTER" and npcName.points[1][2] == gst.chrome, "gossip: name centred in the header")
+-- The parchment inset fills the frame's inner area (the ground's rect) and stays there when the client moves it.
+gst.chrome.w, gst.chrome.h = 360, 474
+gst.chrome.scripts.OnSizeChanged()
+local function onGround()
+    local p1, p2 = inset.points[1], inset.points[2]
+    return #inset.points == 2 and p1[1] == "TOPLEFT" and p1[2] == gst.chrome and p2[1] == "BOTTOMRIGHT"
+        and p2[2] == gst.chrome and p2[3] == "TOPLEFT" and p2[4] > p1[4] + 300 and p2[5] < p1[5] - 400
+end
+assert(onGround(), "gossip: parchment inset stretched over the inner area")
+inset:SetPoint("TOPLEFT", gossip, "TOPLEFT", 20, -82)
+assert(onGround(), "gossip: client's re-anchoring of the inset undone")
+local function covered()
+    return #parchment.points == 2 and parchment.points[1][2] == inset and parchment.points[2][2] == inset
+        and parchment.points[2][1] == "BOTTOMRIGHT"
+end
+assert(covered(), "gossip: parchment laid over the whole inset")
+parchment:SetPoint("TOPLEFT", scrollFrame, "TOPLEFT", -4, 4)
+assert(covered(), "gossip: client's re-anchoring of the parchment undone")
+assert(nameFrame.level > gst.chrome.level, "gossip: NPC name frame above the chrome")
+-- The text starts 20 px higher and ends 14 px lower; the goodbye button goes 22 px down to the bottom edge.
+assert(scrollFrame.points[1][5] == -66 and scrollFrame.h == 368, "gossip: text 20 px higher, 14 px lower")
+assert(byeButton.points[1][5] == 49 and byeButton.points[1][4] == -28, "gossip: goodbye button 22 px lower")
+byeButton:SetPoint("BOTTOMRIGHT", gossip, "BOTTOMRIGHT", -28, 71)
+assert(#byeButton.points == 1 and byeButton.points[1][5] == 49, "gossip: client's re-anchoring of the button undone")
+db.skinGossipFrame = false
+WS.Apply()
+assert(npcName.points[1][1] == "TOP" and npcName.points[1][2] == nameFrame, "gossip: client's name place back")
+assert(#inset.points == 1 and inset.points[1][2] == gossip and inset.points[1][5] == -82, "gossip: inset back")
+assert(#parchment.points == 1 and parchment.points[1][2] == scrollFrame, "gossip: parchment back")
+assert(scrollFrame.points[1][5] == -86 and scrollFrame.h == 334, "gossip: text back in place")
+assert(byeButton.points[1][5] == 71, "gossip: goodbye button back")
+db.skinGossipFrame = nil
+WS.Apply()
+end
+
 -- Shop: a portrait frame whose picture has wide margins is enlarged in the ring.
 local shop = CreateFrame("Frame", "StoreFrame", UIParent)
 shop.MetalBorder = CreateFrame("Frame", nil, shop)
@@ -838,6 +1009,75 @@ do
     assert(not specRingIcon.shown, "glyphs tab: specRingIcon kept hidden")
     assert(not talentPortrait.shown, "glyphs tab: client portrait kept hidden")
 
+    -- Nozdor's glyph tab (dump 2026-12-07): its inner frames take the WoW Forever look.
+    local function tex(parent, path, layer)
+        local t = region("Texture", parent)
+        t.texture, t.layer = path, layer
+        return t
+    end
+    local glyphBase = CreateFrame("Frame", "PlayerTalentFrameGlyphBase", talents)
+    local baseGround = tex(glyphBase, "Interface\\transmog\\uitransmogrify2x", "BACKGROUND")
+    local wheel = CreateFrame("Frame", "PlayerTalentFrameGlyphWheelPanel", talents)
+    local wheelFill = tex(wheel, nil, "BACKGROUND")
+    local wheelGold = tex(wheel, "Interface\\FrameGeneral\\talentsc60", "OVERLAY")
+    local glyphList = CreateFrame("Frame", "PlayerTalentFrameGlyphListPanel", talents)
+    local listGround = tex(glyphList, "Interface\\transmog\\uitransmogrify2x", "BACKGROUND")
+    local listCorner = tex(glyphList, "Interface\\transmog\\uitransmogrify2x", "BORDER")
+    local inset2 = CreateFrame("Frame", "PlayerTalentFrameContentInset2", talents)
+    local insetGround = tex(inset2, "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Window-InsetGround", "BACKGROUND")
+    local insetEdge = tex(inset2, "Interface\\FrameGeneral\\UI-Frame", "OVERLAY")
+    local listHolder = CreateFrame("Frame", nil, inset2)
+    local listScroll = CreateFrame("ScrollFrame", nil, listHolder)
+    local listContent = CreateFrame("Frame", nil, listScroll)
+    function listScroll:GetScrollChild() return listContent end
+    local function glyphHeader()
+        local h = CreateFrame("Button", nil, listContent)
+        h.w, h.h = 206, 22
+        h.plate = tex(h, "Interface\\FrameGeneral\\professions", "BACKGROUND")
+        h.arrow = tex(h, "Interface\\FrameGeneral\\professions", "ARTWORK")
+        local label = region("FontString", h); label.text = "Большие символы"
+        return h
+    end
+    local majorHeader = glyphHeader()
+    local glyphRow = CreateFrame("Button", nil, listContent)
+    glyphRow.w, glyphRow.h = 206, 36
+    local rowArt = tex(glyphRow, "Interface\\FrameXML\\Custom_AuctionHouseUI\\assets\\AuctionHouse", "BACKGROUND")
+    local glyphSearch = CreateFrame("EditBox", "GlyphFrameSearchBox", talents)
+    PlayerTalentFrame_Refresh()
+    assert(wheelGold.alpha == 0 and wheelFill.alpha == 1, "glyph wheel: gold frame gone, the wheel's own ground stays")
+    local wheelArt = ts.panels[wheel]
+    assert(wheelArt and not wheelArt.ground and #wheelArt.pieces == 8 and wheelArt.pieces[1].shown,
+        "glyph wheel: bronze inset frame, no ground over the wheel")
+    assert(listGround.alpha == 0 and listCorner.alpha == 0 and ts.panels[glyphList].ground.shown,
+        "glyph list: WoW Forever ground and frame instead of the transmog one")
+    local listArt = ts.panels[glyphList]
+    assert(listArt.pieces[2].points[1][3] == "TOPRIGHT" and listArt.pieces[2].points[1][4] == 0
+        and listArt.ground.points[2][4] == -2, "glyph list frame on the client's panel")
+    -- The window's right edge 4 px further out on the glyph tab only; the spec tabs stay above the frame.
+    local outX = db.foreverWindowOutsetX or 1
+    assert(ts.chrome.points[2][1] == "BOTTOMRIGHT" and ts.chrome.points[2][4] == outX + 4,
+        "glyphs tab: right edge 4 px further out: " .. tostring(ts.chrome.points[2][4]))
+    local specTab = CreateFrame("CheckButton", "PlayerSpecTab1", talents)
+    specTab.level = talents.level + 1
+    glyph:Hide()
+    PlayerTalentFrame_Refresh()
+    assert(ts.chrome.points[2][4] == outX, "talents tab: right edge in its place")
+    assert(specTab.level > ts.chrome.level, "spec tab above the frame")
+    glyph:Show()
+    assert(ts.chrome.points[2][4] == outX + 4, "glyphs tab again: right edge further out")
+    assert(baseGround.alpha == 1, "glyph tab: the dark ground of the whole tab stays")
+    assert(insetEdge.alpha == 0 and insetGround.alpha == 1, "glyph list inset: grey border gone, ground kept")
+    assert(ts.headers[majorHeader] and majorHeader.plate.alpha == 0 and majorHeader.arrow.alpha == 1,
+        "glyph list header: WoW Forever plate, collapse arrow kept")
+    assert(not ts.headers[glyphRow] and rowArt.alpha == 1, "glyph rows left as they are")
+    -- A search rebuilds the list: a new header gets the plate at once.
+    local minorHeader = glyphHeader()
+    glyphSearch.scripts.OnTextChanged(glyphSearch)
+    assert(ts.headers[minorHeader] and minorHeader.plate.alpha == 0, "header built by a search: plate at once")
+    local minorHeader2 = glyphHeader()
+    listContent.scripts.OnSizeChanged(listContent)
+    assert(ts.headers[minorHeader2], "header built by a filter (list resized): plate at once")
+
     -- Glyph tab shown again: the client put the glyph frame (and its ornate border) above the chrome.
     glyph:Hide()
     local glyphArt = CreateFrame("Frame", nil, glyph)
@@ -876,6 +1116,9 @@ do
     db.skinPlayerTalentFrame = false
     WS.Apply()
     assert(not ts.active and specRingIcon.shown, "talent skin off: specRingIcon restored")
+    assert(wheelGold.alpha == 1 and listGround.alpha == 1 and baseGround.alpha == 1 and insetEdge.alpha == 1
+        and majorHeader.plate.alpha == 1 and not wheelArt.pieces[1].shown and not ts.panels[glyphList].ground.shown,
+        "talent skin off: the client's glyph frames back, ours hidden")
     db.skinPlayerTalentFrame = nil
     WS.Apply()
 end
@@ -1075,5 +1318,144 @@ db.characterSkin = true
 fire("PLAYER_LOGIN")
 assert(db.characterSkin == nil, "old warm tint switch dropped")
 assert(not io.open("CharacterSkin.lua", "r"), "warm tint module removed")
+
+-- LuckyWheelMainFrame (Nozdor): anonymous 20x20 close button with Interface\Buttons\redbutton2x art
+-- is found, moved to the top-right bronze corner of st.chrome, and skinned with Window-Close.
+;(function()
+    local wheel = CreateFrame("Frame", "LuckyWheelMainFrame", UIParent)
+    wheel.w, wheel.h, wheel.level, wheel.shown = 602, 220, 1, true
+    local wheelBorder = CreateFrame("Frame", nil, wheel)
+    wheelBorder.w, wheelBorder.h, wheelBorder.level, wheelBorder.shown = 602, 220, 6, true
+    local wheelMetal = region("Texture", wheelBorder, "OVERLAY")
+    wheelMetal.texture = "Interface\\FrameGeneral\\UIFrameMetal2x"
+    local wheelTitle = region("FontString", wheelBorder, "OVERLAY")
+    wheelTitle.text = "Зов дракона"
+    local leftRedBtn = CreateFrame("Button", nil, wheel)
+    leftRedBtn.w, leftRedBtn.h, leftRedBtn.level, leftRedBtn.shown = 20, 20, 21, true
+    leftRedBtn.points = { { "TOPRIGHT", wheel, "TOPRIGHT", -30, -2 } }
+    function leftRedBtn:GetRight() return 560 end
+    local leftRedTex = region("Texture", leftRedBtn, "ARTWORK")
+    leftRedTex.texture = "Interface\\Buttons\\redbutton2x"
+    local wheelClose = CreateFrame("Button", nil, wheel)
+    wheelClose.w, wheelClose.h, wheelClose.level, wheelClose.shown = 20, 20, 21, true
+    wheelClose.points = { { "TOPRIGHT", wheel, "TOPRIGHT", -2, -2 } }
+    function wheelClose:GetRight() return 602 end
+    local wheelCloseArt = region("Texture", wheelClose, "ARTWORK")
+    wheelCloseArt.texture = "Interface\\Buttons\\redbutton2x"
+    local wheelCloseGlow = region("Texture", wheelClose, "HIGHLIGHT")
+    wheelCloseGlow.texture = "Interface\\Buttons\\redbutton2x"
+
+    WS.Apply()
+    local wst = WS.skins[wheel]
+    assert(wst and wst.active, "LuckyWheelMainFrame skinned")
+    assert(wst.closeButton == wheelClose, "rightmost anonymous redbutton2x close button picked")
+    assert(wheelCloseArt.alpha == 0 and wheelCloseGlow.alpha == 0, "redbutton2x textures faded")
+    assert(wst.closeFace.shown and wst.closeFace.texture:find("Window%-Close"), "Forever close face shown")
+    assert(wheelClose.points[1][1] == "TOPRIGHT" and wheelClose.points[1][2] == wst.chrome, "moved to chrome corner")
+    assert(wheelClose.w == 28 and wheelClose.h == 28, "resized to Forever close button size")
+    assert(wheelClose.level > wst.chrome.level, "lifted above chrome")
+
+    db.skinLuckyWheelMainFrame = false
+    WS.Apply()
+    assert(not wst.active and wheelCloseArt.alpha == 1 and wheelCloseGlow.alpha == 1, "redbutton2x restored")
+    assert(wheelClose.points[1][2] == wheel and wheelClose.w == 20 and wheelClose.h == 20, "close spot/size restored")
+    db.skinLuckyWheelMainFrame = nil
+end)()
+
+-- Toggle header arrows (SpellBookFrameSizeButton, PlayerTalentFrameSizeButton, NozdorCollectionsFrameMaximizeButton):
+-- client redbutton2x art is replaced by Window-Buttons.tga, tracks expand/condense texCoords, and restores cleanly.
+;(function()
+    local function makeToggleWindow(winName, btnName, titleText)
+        local w = CreateFrame("Frame", winName, UIParent)
+        w.w, w.h, w.level, w.shown = 600, 550, 1, true
+        local border = CreateFrame("Frame", nil, w)
+        border.w, border.h, border.level, border.shown = 600, 550, 6, true
+        local metal = region("Texture", border, "OVERLAY")
+        metal.texture = "Interface\\FrameGeneral\\UIFrameMetal2x"
+        local title = region("FontString", border, "OVERLAY")
+        title.text = titleText
+        local close = CreateFrame("Button", winName .. "CloseButton", w)
+        close.w, close.h, close.level, close.shown = 28, 28, 10, true
+        local closeArt = region("Texture", close, "ARTWORK")
+        closeArt.texture = "Interface\\Buttons\\redbutton2x"
+        local btn = CreateFrame("Button", btnName, w)
+        btn.w, btn.h, btn.level, btn.shown = 20, 20, 10, true
+        btn.points = { { "RIGHT", close, "LEFT", -4, 0 } }
+        local normal = region("Texture", btn, "ARTWORK")
+        normal.texture = "Interface\\Buttons\\redbutton2x"
+        normal:SetTexCoord(0.269531, 0.394531, 0.007812, 0.257812) -- redbutton-expand
+        function btn:GetNormalTexture() return normal end
+        return w, close, btn, normal
+    end
+
+    local sb, sbClose, sbBtn, sbNormal = makeToggleWindow("SpellBookFrame", "SpellBookFrameSizeButton", "Заклинания")
+    local pt, ptClose, ptBtn, ptNormal = makeToggleWindow("PlayerTalentFrame", "PlayerTalentFrameSizeButton", "Таланты")
+    local nc, ncClose, ncBtn, ncNormal = makeToggleWindow("NozdorCollectionsFrame", "NozdorCollectionsFrameMaximizeButton", "Коллекции")
+
+    WS.Apply()
+
+    for _, item in ipairs({
+        { sb, sbClose, sbBtn, sbNormal, "SpellBookFrame" },
+        { pt, ptClose, ptBtn, ptNormal, "PlayerTalentFrame" },
+        { nc, ncClose, ncBtn, ncNormal, "NozdorCollectionsFrame" },
+    }) do
+        local w, close, btn, normal, label = item[1], item[2], item[3], item[4], item[5]
+        local st = WS.skins[w]
+        assert(st and st.active and st.arts and st.arts[btn], label .. " size button skinned")
+        local art = st.arts[btn]
+        assert(normal.alpha == 0, label .. " client redbutton2x faded")
+        assert(btn.points[1][1] == "RIGHT" and btn.points[1][2] == close and btn.points[1][4] == -2 and btn.points[1][5] == 0,
+            label .. " anchored next to close button")
+        assert(btn.w == 28 and btn.h == 28 and btn.level > st.chrome.level, label .. " sized and lifted")
+        assert(art.face.shown and art.face.texture:find("Window%-Buttons"), label .. " Window-Buttons face shown")
+        assert(near(art.face.coords[1], 2 * 34 / 256) and near(art.face.coords[2], 3 * 34 / 256),
+            label .. " expand texCoord -> column 2 (maximize)")
+
+        -- Client flips to redbutton-condense (ulx ~ 0.004): Forever arrow immediately switches to column 0 (minimize).
+        normal:SetTexCoord(0.003906, 0.128906, 0.007812, 0.257812)
+        assert(near(art.face.coords[1], 0) and near(art.face.coords[2], 34 / 256),
+            label .. " condense texCoord -> column 0 (minimize)")
+    end
+
+    -- Nozdor's "Руководство" hangs on the talent window's size button; the client hides that button on the glyph
+    -- tab: the guide goes beside the close button, above the frame, and back to the client's place with the button.
+    local ptSt = WS.skins[pt]
+    local ptGuide = CreateFrame("Button", "NozdorGuidesTalentToggle", pt)
+    ptGuide.w, ptGuide.h, ptGuide.level, ptGuide.shown = 120, 20, 5, true
+    ptGuide.points = { { "RIGHT", ptBtn, "LEFT", -4, 0 } }
+    WS.Repair()
+    assert(ptGuide.points[1][2] == ptBtn, "guide on the shown size button keeps the client's place")
+    ptBtn.shown = false
+    WS.Repair()
+    assert(ptGuide.points[1][2] == ptClose and ptGuide.points[1][3] == "LEFT" and ptGuide.points[1][4] == -4
+        and #ptGuide.points == 1, "size button hidden: guide beside the close button")
+    assert(ptGuide.level > ptSt.chrome.level, "hung guide above the frame")
+    ptGuide:ClearAllPoints()
+    ptGuide:SetPoint("RIGHT", ptBtn, "LEFT", -4, 0)
+    assert(ptGuide.points[1][2] == ptClose, "client hangs it on the hidden button again: back beside the close button")
+    WS.Repair()
+    assert(ptGuide.points[1][2] == ptClose, "stays, no loop")
+    ptBtn.shown = true
+    WS.Repair()
+    assert(ptGuide.points[1][2] == ptBtn and ptGuide.points[1][4] == -4 and #ptGuide.points == 1,
+        "size button back: the client's place back")
+    ptGuide:ClearAllPoints()
+    ptGuide:SetPoint("RIGHT", ptBtn, "LEFT", -6, 0)
+    assert(ptGuide.points[1][2] == ptBtn and ptGuide.points[1][4] == -6, "not pinned any more")
+    ptGuide.shown = false
+
+    -- CloseButton2X_Apply re-dresses the size button with a new red texture: hidden again.
+    local sbRed2 = region("Texture", sbBtn, "ARTWORK")
+    sbRed2.texture = "Interface\\Buttons\\redbutton2x"
+    CloseButton2X_Apply(sbBtn)
+    assert(sbRed2.alpha == 0, "re-dressed size button hidden again")
+
+    -- Skin off restores original position, size and redbutton2x alpha.
+    db.skinSpellBookFrame = false
+    WS.Apply()
+    assert(sbNormal.alpha == 1 and sbBtn.w == 20 and sbBtn.h == 20 and sbBtn.points[1][4] == -4,
+        "size button restored when skin turned off")
+    db.skinSpellBookFrame = nil
+end)()
 
 print("WindowSkin tests passed")

@@ -324,5 +324,248 @@ damage.config.mode = 1
 tick()
 check(damage.rows[1].name.text == "1. Alpha" and damage.rows[1].value.text == "1k", "damage ranks by the total")
 
+-- Spell breakdown: a click on a player's bar opens their spells as bars, the biggest first, with the share of the
+-- player's total; the per-second value uses the player's row divisor (Alpha: 20 s of activity).
+local tip = { lines = {} }
+GameTooltip = tip
+function tip:SetOwner() self.lines = {} end
+function tip:SetText(text) self.lines[#self.lines + 1] = text end
+function tip:AddLine(text) self.lines[#self.lines + 1] = text end
+function tip:AddDoubleLine(a, b) self.lines[#self.lines + 1] = a .. " = " .. b end
+tip.Show = noop
+local function tipHas(line)
+    for _, l in ipairs(tip.lines) do if l == line then return true end end
+end
+segment[1].A.spells = {
+    [0] = { name = "Melee", id = 0, total = 300, hits = 3, crits = 0, max = 120 },
+    [133] = { name = "Fireball", id = 133, total = 700, hits = 7, crits = 2, max = 150 },
+}
+local alphaRow = damage.rows[1]
+alphaRow.scripts.OnEnter(alphaRow)
+check(tipHas("Click: every spell"), "the player's tooltip tells about the click")
+alphaRow.scripts.OnClick(alphaRow)
+local bd = _G.ForeverStockUIMeterBreakdown
+check(bd and bd:IsShown(), "a click opens the breakdown")
+check(bd.title.text == "Alpha: Damage done", "breakdown title")
+check(bd.rows[1].name.text == "1. Fireball" and bd.rows[2].name.text == "2. Melee", "spells from the biggest")
+check(bd.rows[1].value.text == "700  70%" and bd.rows[2].value.text == "300  30%", "spell totals and shares")
+check(near(bd.rows[2].fill.w * 7, bd.rows[1].fill.w * 3), "spell bars follow the totals")
+check(bd.summary.text == "Total: 1k, time: 20 s", "breakdown summary")
+check(near(bd:GetHeight(), 29 + 20 + 2 * 16 + 4), "breakdown fits its spells")
+check(near(bd:GetRight(), damage:GetLeft() - 4) or near(bd:GetLeft(), damage:GetRight() + 4), "beside the meter")
+bd.rows[1].scripts.OnEnter(bd.rows[1])
+check(tipHas("Hits = 7") and tipHas("Critical = 2 (28.6%)") and tipHas("Average = 100") and tipHas("Biggest = 150"),
+    "spell tooltip: hits, crits, average, biggest")
+-- The DPS mode shows the per-second value: 700 / 20 s = 35.
+damage.config.mode = 2
+tick()
+check(bd.rows[1].value.text == "35  70%", "breakdown follows the rate mode")
+-- It follows the fight the meter window shows.
+local nextFight = { {
+    A = { name = "Alpha", class = "MAGE", total = 500, spells = {
+        [116] = { name = "Frostbolt", id = 116, total = 500, hits = 2, crits = 1, max = 300 } },
+        activity = { time = 20 } },
+}, {} }
+stub.GetSegment = function() return nextFight end
+tick()
+check(bd.rows[1].name.text == "1. Frostbolt" and not bd.rows[2]:IsShown(), "breakdown follows the next fight")
+-- A second click on the same player closes it; a player without spells shows an empty window.
+damage.rows[1].scripts.OnClick(damage.rows[1])
+check(not bd:IsShown(), "a second click closes the breakdown")
+nextFight[1].B = { name = "Bravo", class = "ROGUE", total = 100, spells = {}, activity = { time = 20 } }
+tick()
+damage.rows[2].scripts.OnClick(damage.rows[2])
+check(bd:IsShown() and bd.title.text == "Bravo: Damage done" and bd.empty.shown, "empty breakdown")
+-- Turning the meters off hides it.
+settings.meterEnabled = false
+ui.CombatMeter.Apply()
+check(not bd:IsShown(), "meters off hide the breakdown")
+settings.meterEnabled = true
+ui.CombatMeter.Apply()
+
+-- Gear menu: every item has an icon; "Report to chat" sends the title and the top rows into the chosen channel.
+local menu
+EasyMenu = function(items) menu = items end
+local sent, printed = {}, {}
+SendChatMessage = function(text, channel, _, target) sent[#sent + 1] = { text, channel, target } end
+ui.Print = function(text) printed[#printed + 1] = text end
+local party, guild, targetPlayer = 0, false, false
+GetNumPartyMembers = function() return party end
+GetNumRaidMembers = function() return 0 end
+IsInGuild = function() return guild end
+IsInInstance = function() return false, "none" end
+UnitIsPlayer = function(unit) return unit == "target" and targetPlayer end
+UnitIsUnit = function() return false end
+UnitName = function(unit) if unit == "target" and targetPlayer then return "Friend" end end
+local function find(items, label)
+    for _, item in ipairs(items or {}) do
+        if type(item.text) == "string" and item.text:find(label, 1, true) then return item end
+    end
+end
+nextFight.name = "Boss"
+local overallSegment = { {}, {} }
+stub.GetSegment = function(id) if id == -1 then return overallSegment end return nextFight end
+damage.config.mode = 1
+tick()
+damage.gear.scripts.OnClick(damage.gear)
+local allIcons = #menu > 0
+for _, item in ipairs(menu) do allIcons = allIcons and item.text:sub(1, 2) == "|T" end
+check(allIcons, "every gear menu item has an icon")
+local report = find(menu, "Report to chat")
+check(report and report.hasArrow and report.menuList, "gear menu has Report to chat")
+-- The metric menu has an icon on every item too, and still switches the metric.
+damage.modeButton.scripts.OnClick(damage.modeButton)
+local metricIcons = #menu == 5
+for _, item in ipairs(menu) do metricIcons = metricIcons and item.text:match("^|T[^|]+|t ") ~= nil end
+check(metricIcons and menu[1].text:find("Damage done", 1, true) and menu[1].checked, "every metric has an icon")
+menu[2].func()
+check(damage.config.mode == 2 and damage.title.text == "Damage per second", "the title stays without the icon")
+damage.config.mode = 1
+tick()
+damage.gear.scripts.OnClick(damage.gear)
+report = find(menu, "Report to chat")
+check(find(report.menuList, "Party").disabled and find(report.menuList, "Guild").disabled
+    and not find(report.menuList, "Say").disabled and find(report.menuList, "Whisper target").disabled,
+    "channels without a group, guild or target are off")
+settings.meterReportLines = 5
+find(report.menuList, "Say").func()
+check(#sent == 3 and sent[1][1] == "ForeverUI: Damage done — Boss [01:40]" and sent[1][2] == "SAY",
+    "report title: metric, fight and its length")
+check(sent[2][1] == "1. Alpha 500, 83.3%" and sent[3][1] == "2. Bravo 100, 16.7%", "report rows: value and share")
+-- How many lines: the setting cuts the list.
+check(find(report.menuList, "How many lines").isTitle and find(report.menuList, "5").checked, "lines count list")
+local ten = find(report.menuList, "10")
+ten.func()
+check(settings.meterReportLines == 10, "lines count from the menu")
+settings.meterReportLines = 1
+party, guild, targetPlayer = 2, true, true
+damage.gear.scripts.OnClick(damage.gear)
+report = find(menu, "Report to chat")
+check(not find(report.menuList, "Party").disabled and not find(report.menuList, "Officers").disabled,
+    "channels open in a group and a guild")
+sent = {}
+find(report.menuList, "Whisper target").func()
+check(#sent == 2 and sent[2][1] == "1. Alpha 500, 83.3%" and sent[2][2] == "WHISPER" and sent[2][3] == "Friend",
+    "whisper to the target with one line")
+-- Overall is named so; an empty window sends nothing and says why.
+damage.config.session = -1
+overallSegment[1].A = { name = "Alpha", class = "MAGE", total = 50, spells = {}, activity = { time = 20 } }
+tick()
+sent = {}
+damage.gear.scripts.OnClick(damage.gear)
+find(find(menu, "Report to chat").menuList, "Say").func()
+check(sent[1] and sent[1][1]:find("— Overall [", 1, true), "overall report title")
+overallSegment[1].A = nil
+sent = {}
+find(find(menu, "Report to chat").menuList, "Say").func()
+check(#sent == 0 and printed[#printed] and printed[#printed]:find("Nothing to report", 1, true), "empty window: no report")
+damage.config.session = 0
+
+-- Fight list: the fight going on is number 1, then the ended ones, 10 in all, so the oldest leaves the list when a
+-- fight starts; a picked fight keeps its number up to date and drops back to the current fight once it leaves.
+local history = {}
+for i = 1, 10 do history[i] = { {}, {}, name = "Old" .. i, len = 30 + i } end
+stub.history = history
+local liveFight
+stub.IsLive = function(segment) return segment ~= nil and segment == liveFight end
+stub.GetSegment = function(id)
+    if id == -1 then return overallSegment end
+    return liveFight or history[1]
+end
+stub.GetDuration = function(segment) return segment and segment.len or 0 end
+local function sessionItems()
+    damage.sessionButton.scripts.OnClick(damage.sessionButton)
+    local fightsShown = {}
+    for _, item in ipairs(menu) do
+        if item.text:match("^%d+%. ") then fightsShown[#fightsShown + 1] = item end
+    end
+    return fightsShown
+end
+local listed = sessionItems()
+check(#listed == 10 and listed[1].text == "1. Old1 [00:31]" and listed[10].text == "10. Old10 [00:40]",
+    "ten ended fights, newest first, with their length")
+check(find(menu, "Recent fights") and find(menu, "Recent fights").isTitle, "fight list title")
+listed[1].func()
+local pinned = history[1]
+check(damage.segment == pinned and damage.sessionText.text == "1", "a picked fight")
+local oldest = listed[10]
+liveFight = { {}, {}, name = "Boss", len = 5 }
+listed = sessionItems()
+check(#listed == 10 and listed[1].text == "1. Boss [00:05] — in progress" and listed[2].text == "2. Old1 [00:31]"
+    and listed[10].text == "10. Old9 [00:39]", "a new fight is number 1 and the oldest leaves")
+tick()
+check(damage.segment == pinned and damage.sessionText.text == "2", "the picked fight's number follows")
+check(oldest.text == "10. Old10 [00:40]", "the oldest was in the list before the fight")
+listed[1].func()
+check(damage.segment == liveFight, "the live fight can be picked")
+tick()
+check(damage.segment == liveFight and damage.sessionText.text == "1", "a picked live fight stays")
+-- A fight that left the list drops the window back to the current fight.
+damage.segment = history[10]
+tick()
+check(damage.segment == nil and damage.sessionText.text == "C", "a fight out of the list goes back to current")
+
+-- Header menus close on a mouse press anywhere outside them; presses on the menu or on its own button do not.
+local list1 = CreateFrame("Frame", "DropDownList1")
+list1:Hide()
+local overList, closed = false, 0
+function list1:IsMouseOver() return overList end
+EasyMenu = function(items) menu = items list1:Show() end
+CloseDropDownMenus = function()
+    closed = closed + 1
+    list1:Hide()
+end
+local pressed = {}
+IsMouseButtonDown = function(button) return pressed[button] end
+local function press(button)
+    pressed[button] = true
+    tick()
+    pressed[button] = nil
+    tick()
+end
+for _, opener in ipairs({ damage.gear, damage.modeButton, damage.sessionButton }) do
+    opener.scripts.OnClick(opener)
+    check(list1:IsShown(), "menu opens")
+    tick()
+    check(list1:IsShown(), "menu stays without a press")
+    overList = true
+    press("LeftButton")
+    overList = false
+    check(list1:IsShown() and closed == 0, "a press on the menu keeps it")
+    press("LeftButton")
+    check(not list1:IsShown() and closed == 1, "a press outside closes the menu")
+    closed = 0
+end
+-- The right button outside closes it too; a button still held from the opening click does not.
+pressed.LeftButton = true
+damage.gear.scripts.OnClick(damage.gear)
+tick()
+check(list1:IsShown(), "the press held while opening does not close")
+pressed.LeftButton = nil
+tick()
+press("RightButton")
+check(not list1:IsShown(), "a right press outside closes")
+-- A press on the button that opened it is left to the button: its second click closes the menu, a third opens it.
+for _, opener in ipairs({ damage.gear, damage.modeButton, damage.sessionButton }) do
+    opener.scripts.OnClick(opener)
+    function opener:IsMouseOver() return true end
+    closed = 0
+    press("LeftButton")
+    check(list1:IsShown() and closed == 0, "a press on the opening button is the button's own")
+    opener.scripts.OnClick(opener)
+    check(not list1:IsShown() and closed == 1, "a second click on the button closes its menu")
+    press("LeftButton")
+    opener.scripts.OnClick(opener)
+    check(list1:IsShown(), "a third click opens it again")
+    opener.IsMouseOver = nil
+    list1:Hide()
+    tick()
+end
+-- Another button's click while a menu is open opens that button's menu.
+damage.gear.scripts.OnClick(damage.gear)
+damage.modeButton.scripts.OnClick(damage.modeButton)
+check(list1:IsShown() and menu[1].text:find("Damage done", 1, true), "another button opens its own menu")
+list1:Hide()
+
 if failures > 0 then error(failures .. " check(s) failed") end
 print("CombatMeterDock: all checks passed")

@@ -5,8 +5,9 @@
 local objects = {}
 local methods = {}
 local function new(kind, parent, name)
-    local object = setmetatable({ kind = kind, shown = true, alpha = 1, scale = 1, scripts = {}, children = {},
-        regions = {}, strata = "MEDIUM", level = 1, color = { 1, 1, 1, 1 } }, { __index = function(_, key)
+    local object = setmetatable({ kind = kind, name = name, shown = true, alpha = 1, scale = 1, scripts = {},
+        children = {}, regions = {}, strata = "MEDIUM", level = 1, color = { 1, 1, 1, 1 }, points = {},
+        width = 0, height = 0 }, { __index = function(_, key)
         if methods[key] then return methods[key] end
         if type(key) == "string" and key:match("^%u") then return function() end end
     end })
@@ -64,6 +65,21 @@ function methods:GetTexture() return self.texture end
 function methods:SetTexture(texture) self.texture = texture end
 function methods:SetTexCoord(...) self.coords = { ... } end
 function methods:GetTexCoord() return unpack(self.coords or { 0, 0, 0, 1, 1, 0, 1, 1 }) end
+function methods:GetName() return self.name end
+function methods:GetWidth() return self.width end
+function methods:SetWidth(w) self.width = w end
+function methods:GetHeight() return self.height end
+function methods:SetHeight(h) self.height = h end
+function methods:ClearAllPoints() self.points = {} end
+function methods:SetPoint(...) self.points[#self.points + 1] = { ... } end
+function methods:GetNumPoints() return #self.points end
+function methods:GetPoint(i) return unpack(self.points[i]) end
+function methods:GetNormalTexture() return self.normal end
+function methods:SetJustifyH(j) self.justifyH = j end
+function methods:GetJustifyH() return self.justifyH end
+function methods:SetJustifyV(j) self.justifyV = j end
+function methods:GetJustifyV() return self.justifyV end
+function methods:SetBlendMode(m) self.blendMode = m end
 function methods:GetLeft() return 100 end
 function methods:GetTop() return 400 end
 
@@ -86,11 +102,21 @@ LootFrame:SetFrameStrata("HIGH")
 LootFrame.level = 5
 local art = new("Frame", LootFrame)
 art.level = 6
+art.width, art.height = 184, 176
 art.Bg = art:CreateTexture()
 art.MetalBorder = new("Frame", art)
 art.MetalBorder.level = 7
-art.MetalBorder:CreateTexture()
+local borderClientTex = art.MetalBorder:CreateTexture()
 art.MetalBorder.TitleText = new("FontString")
+art.MetalBorder.TitleText:SetPoint("TOP", art.MetalBorder, "TOP", 0, -5)
+art.MetalBorder.TitleText:SetJustifyH("LEFT")
+art.MetalBorder.TitleText:SetJustifyV("TOP")
+local closeBtn = new("Button", art, "LootFrameCloseButton")
+closeBtn.level = 8
+closeBtn:SetPoint("TOPRIGHT", art, "TOPRIGHT", -2, -2)
+closeBtn:SetWidth(32)
+closeBtn:SetHeight(32)
+local closeClientTex = closeBtn:CreateTexture()
 LootFrame.RetailArt = art
 for i = 1, LOOTFRAME_NUMBUTTONS do
     local button = new("Button", LootFrame, "LootButton" .. i)
@@ -157,7 +183,7 @@ tick(1)
 LootFrame_Show(LootFrame)
 assertRowsOnTop("double hide")
 
--- WoW Forever cards: atlas cells, quality outline, dim outline for locked slots, shade over the window.
+-- WoW Forever cards: atlas cells, 8-slice carved bronze border, quality tint, dim for locked, none for poor/grey, shade.
 local card = LootButton1.RetailCard
 local cells = ui.Loot.cells
 local function cellOf(region)
@@ -166,20 +192,45 @@ local function cellOf(region)
     end
 end
 for _ = 1, 5 do LootFrame_UpdateButton(1) end
-assert(cellOf(card.Bg) == "bg" and cellOf(card.Highlight) == "glow" and cellOf(card.Border) == "stroke", "Forever card cells")
+assert(cellOf(card.Bg) == "bg" and cellOf(card.Highlight) == "glow" and card.Border:GetAlpha() == 0,
+    "Forever card cells and flat border hidden")
+local cf = LootButton1.foreverCardFrame
+assert(cf and #cf == 8 and cf[1]:IsShown() and cf[1]:GetTexture():find("Window%-Stats"),
+    "8-slice carved bronze border shown")
+local fr, fg, fb, fa = cf[1]:GetVertexColor()
+assert(fr == 1 and fg == 1 and fb == 1 and fa == 1, "common items get native bronze border")
 local r, g, b = card.Bg:GetVertexColor()
 assert(r == 1 and math.abs(g - 0.86) < 1e-6, "common items: warm card, not darkened by repeated updates")
 slotInfo[1] = { quality = 3 }
 LootFrame_UpdateButton(1)
-r, g, b = card.Border:GetVertexColor()
-assert(r == 0 and math.abs(b - 0.87) < 1e-6, "rare items get a blue outline")
+fr, fg, fb = cf[1]:GetVertexColor()
+assert(fr < 0.2 and fb > 0.8, "rare items get a blue-tinted bronze border")
 slotInfo[1] = { quality = 3, locked = 1 }
 LootFrame_UpdateButton(1)
-assert(cellOf(card.Border) == "strokeDim", "locked slots get the dim outline")
+fr, fg, fb, fa = cf[1]:GetVertexColor()
+assert(math.abs(fa - 0.55) < 1e-4, "locked slots dim the bronze border")
 settings.lootQualityBorder = false
 LootFrame_UpdateButton(1)
-r = card.Border:GetVertexColor()
-assert(math.abs(r - 0.86) < 1e-6, "quality outline can be turned off")
+fr, fg, fb = cf[1]:GetVertexColor()
+assert(fr == 1 and fg == 1 and fb == 1, "quality outline can be turned off")
+
+-- Poor / grey junk items (quality == 0, not coin): no card border and no icon rim, subdued fill.
+slotInfo[1] = { quality = 0 }
+LootFrame_UpdateButton(1)
+assert(card.Border:GetAlpha() == 0 and not cf[1]:IsShown() and not cf[8]:IsShown(), "poor items have no card border")
+assert(not LootButton1.foreverIconRim:IsShown(), "poor items have no icon rim")
+r = card.Bg:GetVertexColor()
+assert(r < 0.8, "poor items get subdued card fill")
+
+-- Coin slots (even with quality 0) keep their bronze border and icon rim.
+LootSlotIsCoin = function(s) return s == 1 end
+LootFrame_UpdateButton(1)
+assert(cf[1]:IsShown() and LootButton1.foreverIconRim:IsShown(), "coins keep bronze border and icon rim")
+LootSlotIsCoin = nil
+slotInfo[1] = { quality = 1 }
+LootFrame_UpdateButton(1)
+assert(cf[1]:IsShown() and LootButton1.foreverIconRim:IsShown(), "common item restores border and icon rim")
+
 local shade
 for _, region in ipairs(art.regions) do if region.texture == ui.Loot.atlas then shade = region end end
 assert(shade and shade.shown and math.abs(shade.coords[3] - cells.shade[3] / 512) < 1e-6, "window shade")
@@ -187,12 +238,66 @@ assert(shade and shade.shown and math.abs(shade.coords[3] - cells.shade[3] / 512
 -- Off: the client's card textures come back; the old warm tint is applied once.
 settings.lootForeverCards = false
 ui.Loot.Apply()
-assert(card.Bg.texture == "client-card" and card.Border.texture == "client-card" and card.Bg.coords[8] == 8,
-    "client textures and coordinates restored")
+assert(card.Bg.texture == "client-card" and card.Border.texture == "client-card" and card.Border:GetAlpha() == 1
+    and card.Bg.coords[8] == 8, "client textures, alpha and coordinates restored")
+assert(not cf[1]:IsShown(), "carved bronze card border hidden when cards disabled")
 assert(not shade.shown, "no shade with client cards")
 card.Bg:SetVertexColor(0.5, 0.5, 0.5, 1)
 for _ = 1, 5 do LootFrame_UpdateButton(1) end
 r, g, b = card.Bg:GetVertexColor()
 assert(math.abs(g - 0.5 * 0.83) < 0.001 and math.abs(b - 0.5 * 0.65) < 0.001, "the client card tint does not darken on each update")
 
-print("Loot OK: art strata and levels restored after the fade, rows over the art, Forever cards (quality, locked, shade), client cards restored")
+-- WoW Forever bronze window chrome, close button, title, icon rims, short layout, and restore.
+local chrome, ground = ui.Loot.Chrome()
+assert(chrome and ground and chrome:GetParent() == art, "bronze chrome attached to RetailArt")
+assert(chrome:IsShown() and ground:IsShown(), "bronze chrome and stone ground shown by default")
+assert(chrome:GetFrameLevel() == art:GetFrameLevel(), "chrome sits at RetailArt level")
+assert(art.MetalBorder:GetFrameLevel() > chrome:GetFrameLevel(), "title border stays above chrome")
+assert(LootButton1:GetFrameLevel() > chrome:GetFrameLevel(), "loot rows stay above chrome")
+assert(art.Bg:GetAlpha() == 0 and borderClientTex:GetAlpha() == 0, "client art textures faded")
+assert(ground:GetTexture():find("Window%-InsetGround"), "stone ground texture applied")
+local hasMetal, hasH, hasV = false, false, false
+for _, tex in ipairs(chrome.regions) do
+    if tex:IsShown() then
+        local p = tex:GetTexture() or ""
+        if p:find("Window%-Metal$") then hasMetal = true end
+        if p:find("Window%-MetalH$") then hasH = true end
+        if p:find("Window%-MetalV$") then hasV = true end
+    end
+end
+assert(hasMetal and hasH and hasV, "bronze corner and edge strips drawn")
+assert(art.MetalBorder.TitleText.points[1][2] == chrome and art.MetalBorder.TitleText:GetJustifyH() == "CENTER"
+    and art.MetalBorder.TitleText:GetJustifyV() == "MIDDLE", "title centered in bronze header")
+assert(closeClientTex:GetAlpha() == 0 and closeBtn.points[1][2] == chrome and closeBtn:GetFrameLevel() > chrome:GetFrameLevel(),
+    "close button client art faded, moved to chrome and raised above it")
+local hasCloseArt = false
+for _, tex in ipairs(closeBtn.regions) do
+    if tex:IsShown() and (tex:GetTexture() or ""):find("Window%-Close") then hasCloseArt = true end
+end
+assert(hasCloseArt, "close button uses WoW Forever Window-Close art")
+assert(LootButton1.foreverIconRim and LootButton1.foreverIconRim:IsShown()
+    and LootButton1.foreverIconRim:GetTexture():find("Slot%-Frame"), "loot row icon has bronze Slot-Frame rim")
+
+-- Short 1-item window geometry: corners crop cleanly without overlap and keep valid texCoords.
+local shortPieces = ui.Loot.LayoutChrome(184, 85, 0.45)
+local tl, bl
+for _, p in ipairs(shortPieces) do
+    assert(p.w > 0 and p.h > 0, "chrome piece positive size: " .. p.name)
+    assert(p.l >= 0 and p.r <= 1 and p.t >= 0 and p.b <= 1, "chrome texCoords in [0,1]: " .. p.name)
+    if p.name == "TopLeft" then tl = p end
+    if p.name == "BottomLeft" then bl = p end
+end
+assert(tl and bl and math.abs((tl.y + tl.h) - bl.y) < 1e-4, "short window corners meet without overlap")
+
+-- Turning lootForeverFrame off restores client frame, title, close button and hides icon rims.
+settings.lootForeverFrame = false
+ui.Loot.Apply()
+assert(not chrome:IsShown() and not ground:IsShown(), "chrome and ground hidden when disabled")
+assert(art.Bg:GetAlpha() == 1 and borderClientTex:GetAlpha() == 1, "client art alpha restored")
+assert(art.MetalBorder.TitleText.points[1][2] == art.MetalBorder and art.MetalBorder.TitleText:GetJustifyH() == "LEFT",
+    "title anchor and alignment restored")
+assert(closeClientTex:GetAlpha() == 1 and closeBtn.points[1][2] == art and closeBtn:GetWidth() == 32,
+    "close button client texture, anchor and size restored")
+assert(not LootButton1.foreverIconRim:IsShown(), "icon rim hidden when disabled")
+
+print("Loot OK: art strata and levels restored after the fade, rows over the art, Forever cards (quality, locked, shade), client cards restored, Forever bronze frame")

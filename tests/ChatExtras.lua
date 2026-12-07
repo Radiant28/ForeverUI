@@ -17,7 +17,11 @@ local function new(kind, parent, name)
     return object
 end
 function methods:Show() self.shown = true end
-function methods:Hide() self.shown = false end
+function methods:Hide()
+    local was = self.shown
+    self.shown = false
+    if was and self.scripts.OnHide then self.scripts.OnHide(self) end
+end
 function methods:IsShown() return self.shown end
 function methods:IsVisible() return self.shown end
 function methods:SetScript(name, fn) self.scripts[name] = fn end
@@ -490,11 +494,18 @@ assert(registeredEdit and registeredEdit.frame == pick and registeredEdit.catego
 pick.scripts.OnClick(pick)
 local panel = ForeverStockUISmileyPicker
 assert(panel and panel:IsShown() and #panel.cells == #CE.SMILEYS, "panel with every smiley")
+assert(panel.catcher and panel.catcher:IsShown() and panel.level > panel.catcher.level
+    and panel.cells[1].level > panel.level, "outside click catcher sits under the picker")
+panel.catcher.scripts.OnClick(panel.catcher)
+assert(not panel:IsShown() and not panel.catcher:IsShown(), "clicking outside closes the picker and hides catcher")
+pick.scripts.OnClick(pick)
+assert(panel:IsShown() and panel.catcher:IsShown(), "reopening shows both picker and catcher")
 activeBox:SetText("привет")
 local neutralCell
 for _, cell in ipairs(panel.cells) do if cell.key == "neutral" then neutralCell = cell end end
 neutralCell.scripts.OnClick(neutralCell)
-assert(inserted == " :| " and not panel:IsShown(), "code typed with a space before it, panel closed")
+assert(inserted == " :| " and not panel:IsShown() and not panel.catcher:IsShown(),
+    "code typed with a space before it, panel and catcher closed")
 openedChat = nil
 local noBox = activeBox
 activeBox = nil

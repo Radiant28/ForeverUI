@@ -166,11 +166,24 @@ assert(loadfile("EditLayouts.lua"))("ForeverUI", ui)
 new("Frame", "WatchFrame", UIParent)
 new("Frame", "ReputationWatchBar", UIParent)
 UIPARENT_MANAGED_FRAME_POSITIONS = { PlayerFrame = { baseY = 0 }, PETACTIONBAR_YPOS = { baseY = 0 } }
+-- Micro menu: its size is fixed at 110 % (2026-12-07); a scale saved earlier is replaced.
+new("Button", "CharacterMicroButton", UIParent).scale = 1
+settings.editLayout = { CharacterMicroButton = { scale = 1.5 } }
 assert(loadfile("EditMode.lua"))("ForeverUI", ui)
 for frame in pairs(eventFrames) do
     if frame.scripts.OnEvent then frame.scripts.OnEvent(frame, "PLAYER_LOGIN") end
 end
 
+do
+    local micro = ui.EditMode.Entry("CharacterMicroButton")
+    assert(micro and micro.frame == CharacterMicroButton, "micro menu entry registered")
+    do
+        assert(micro.fixedScale == 1.1, "micro menu: fixed scale")
+        ui.EditMode.SetScale("CharacterMicroButton", 1.5)
+        assert(settings.editLayout.CharacterMicroButton.scale == 1.1 and CharacterMicroButton.scale == 1.1,
+            "micro menu: Edit Mode keeps 110 %")
+    end
+end
 local buffs, debuffs = settings.editLayout.ConsolidatedBuffs, settings.editLayout.DebuffButton1
 assert(buffs and debuffs, "aura entries registered")
 
@@ -634,6 +647,81 @@ assert(EM.Docked("LateChild"), "late-registered child links to its saved parent"
 local lp, lrel, lrp, ldx, ldy = lateChild:GetPoint(1)
 assert(lp == "TOP" and lrel == lateParent and lrp == "BOTTOM" and ldx == 0 and ldy == 0,
     "late-registered child anchors cleanly without offset drift")
+
+-- 5) Bottom bar separation: MainMenuBar uses ActionButton boundsOnly, CharacterMicroButton uses hit insets,
+-- and plain-dragging a parent frame without Shift detaches Blizzard-anchored children in place instead of
+-- dragging them along.
+if EM.Entry("MainMenuBar") then
+    assert(EM.Entry("MainMenuBar").boundsOnly == true, "MainMenuBar uses button boundsOnly")
+end
+assert(EM.Entry("CharacterMicroButton").useHitInsets == true, "CharacterMicroButton trims invisible top padding")
+
+local clientParent = makeGeomFrame("ClientBarParent", 200, 40)
+local clientChild = makeGeomFrame("ClientBarChild", 100, 40)
+clientParent:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 200, 120)
+clientChild:SetPoint("LEFT", clientParent, "RIGHT", 20, 0)
+local eCP = ui.RegisterEditFrame(clientParent, "Client Parent")
+local eCC = ui.RegisterEditFrame(clientChild, "Client Child")
+runUpdates()
+local childStartLeft, childStartBottom = clientChild:GetLeft(), clientChild:GetBottom()
+assert(math.abs(childStartLeft - 420) < 0.01 and math.abs(childStartBottom - 80) < 0.01, "child starts anchored to parent")
+
+-- Cancelled plain drag restores child's original anchor to clientParent.
+local ovCP = overlayFor("Client Parent")
+addOverlayGeom(ovCP)
+ovCP.scripts.OnDragStart(ovCP)
+ovCP:ClearAllPoints()
+ovCP:SetPoint("CENTER", UIParent, "BOTTOMLEFT", 300, 300)
+ovCP.scripts.OnUpdate(ovCP, 0.016)
+assert(math.abs(clientChild:GetLeft() - childStartLeft) < 0.01, "child stays put during plain drag")
+InCombatLockdown = function() return true end
+EM.Close() -- cancels active drag via editor OnHide -> stopDrag(false)
+InCombatLockdown = function() return false end
+assert(select(2, clientChild:GetPoint(1)) == clientParent, "cancelled drag restores Blizzard anchor")
+
+-- Committed plain drag pins child at its own UIParent spot and saves its position.
+clientParent:ClearAllPoints()
+clientParent:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 200, 120)
+ForeverStockUIEditMode:Show()
+runUpdates()
+childStartLeft, childStartBottom = clientChild:GetLeft(), clientChild:GetBottom()
+dragOverlay(ovCP, 400, 300)
+assert(math.abs(clientParent:GetLeft() - 200) > 10, "parent moved to new spot")
+assert(math.abs(clientChild:GetLeft() - childStartLeft) < 0.01 and math.abs(clientChild:GetBottom() - childStartBottom) < 0.01,
+    "child stayed at its original screen spot after plain drag")
+assert(type(settings.editLayout.ClientBarChild.position) == "table", "child position saved independently")
+
+-- 6) Parent-child cycle guard: a parent frame must never auto-dock or link via editDocks onto one of its
+-- own WoW child frames (prevents CSimpleFrame layout cycles / AppHangB1 in 3.3.5a).
+local cycleParent = makeGeomFrame("ParentChildCycleParent", 200, 40)
+local cycleChild = makeGeomFrame("ParentChildCycleChild", 80, 40)
+cycleChild:SetParent(cycleParent)
+cycleParent:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 600, 700)
+cycleChild:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", 900, 700)
+ui.RegisterEditFrame(cycleParent, "Cycle Parent")
+ui.RegisterEditFrame(cycleChild, "Cycle Child")
+ForeverStockUIEditMode:Show()
+runUpdates()
+local ovCycle = overlayFor("Cycle Parent")
+addOverlayGeom(ovCycle)
+-- Drag cycleParent right next to cycleChild (within DOCK_SNAP = 6 px): must NOT dock onto its child.
+dragOverlay(ovCycle, 798, 680)
+assert(not EM.Docked("ParentChildCycleParent"), "parent must not dock onto its own child")
+assert(select(2, cycleParent:GetPoint(1)) ~= cycleChild, "parent not anchored to its child")
+-- Saved editDocks attempting to dock parent onto child must also be rejected.
+settings.editDocks = {
+    ParentChildCycleParent = { target = "ParentChildCycleChild", side = "LEFT", align = "CENTER" },
+}
+local lateCycle = makeGeomFrame("ParentChildCycleParent2", 120, 40)
+local lateCycleChild = makeGeomFrame("ParentChildCycleChild2", 60, 40)
+lateCycleChild:SetParent(lateCycle)
+settings.editDocks.ParentChildCycleParent2 = { target = "ParentChildCycleChild2", side = "LEFT", align = "CENTER" }
+ui.RegisterEditFrame(lateCycle, "Cycle Parent 2")
+ui.RegisterEditFrame(lateCycleChild, "Cycle Child 2")
+runUpdates()
+assert(not EM.Docked("ParentChildCycleParent2"), "saved dock from parent onto child rejected")
+settings.editDocks = nil
+
 ForeverStockUIEditMode:Hide()
 
 print("EditModeFrames OK: Retail look before measuring, pet and totem grids, buff and debuff grids, row limit, hiding auras, Show switch, popup sliders, hidden gryphons without outlines, setup API (place, load in place, stock spots back), docking, red center guides")

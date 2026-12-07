@@ -161,6 +161,19 @@ for _, s in pairs(spells) do
     if s.name == "Auto Shot" then autoShot = s end
 end
 assert(petSpell and petSpell.total == 200 and autoShot and autoShot.total == 800, "pet spells apart from the owner's")
+-- The breakdown window's numbers: spell ID, hits, critical hits, the biggest hit (1200 crit, 600, 250 + 150 absorbed).
+local fireball = fight1[1].P.spells[133]
+assert(fireball.id == 133 and fireball.hits == 3 and fireball.crits == 1, "fireball hits and crits")
+near(fireball.max, 1200, "fireball biggest hit")
+near(fireball.total, 2200, "fireball total")
+local melee = fight1[1].P.spells[0]
+assert(melee and melee.id == 0 and melee.hits == 1 and melee.crits == 0, "melee hits")
+local wave = fight1[2].S.spells[331]
+assert(wave.hits == 1 and wave.crits == 1, "a critical heal")
+near(wave.max, 700, "the biggest heal is without overheal")
+local overallFireball = data.GetSegment(-1)[1].P.spells[133]
+assert(overallFireball.id == 133 and overallFireball.hits == 3 and overallFireball.crits == 1, "overall keeps hits")
+near(overallFireball.max, 1200, "overall keeps the biggest hit")
 assert(fight1.name == "Boss", "segment named after the first target")
 
 -- Healing after the fight while nobody fights starts no segment.

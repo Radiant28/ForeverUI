@@ -46,6 +46,7 @@ local events = CreateFrame("Frame")
 local tinted = { MainMenuBarLeftEndCap, MainMenuBarRightEndCap }
 local slotEdges, progressBorders = {}, {}
 local layoutWings -- winged slot backdrops of ActionButton1..12, defined at the end of the file
+local layoutForeverBars -- Classic WoW Forever bar frames and dividers, defined at the end of the file
 local applyBonusArt -- the bonus bar's own strip (shadowform, stances, forms), defined at the end of the file
 
 -- The stock strip between the caps (MainMenuBarTexture0..3: slot recesses, page buttons, micro menu and bag
@@ -77,6 +78,11 @@ local function retailLayout()
     return ui.Settings().barLayout == "retail"
 end
 
+local function foreverClassicEnabled()
+    local settings = ui.Settings()
+    return not retailLayout() and settings.barArtHidden ~= true and settings.barForeverFrame ~= false
+end
+
 -- Retail look: Dragonflight gryphons (Alliance) or wyverns (Horde) hugging the main bar's button row instead
 -- of the 1024 px stock art. The sheets and their cells come from DragonUI (MIT, see Art/CREDITS.md); the stock
 -- look of each cap is remembered so the Classic layout can put it back.
@@ -85,6 +91,8 @@ local retailCaps = {
     Horde = { art .. "ActionBar\\Retail-EndCaps-Horde", { 1, 357, 1, 335 }, { 1, 357, 337, 671 } },
 }
 local stockCapPoints, stockCapLook
+-- Classic bar without the page arrows (applyNarrow below): `cut` is their width in MainMenuBar units.
+local narrow = { frames = {}, cut = 0 }
 -- Each cap is stretched over its own holder frame, which Edit Mode moves (`ForeverStockUILeftGryphon`,
 -- `ForeverStockUIRightGryphon`, registered in EditMode.lua). The holder sits in MainMenuBarArtFrame, so it hides
 -- with the bar (vehicles) and follows its scale; the texture stays in the bar art. The holder takes the computed
@@ -175,9 +183,11 @@ local function placeGryphons()
             local cell = classicCaps[gryphonStyle()]
             local drop = cell and cell.drop or 0
             placeHolder(index, cap, width, height, function(holder)
+                -- The right cap follows the bar's right end in (narrowed by the page arrows' width).
+                local shift = index == 2 and -narrow.cut or 0
                 for _, point in ipairs(stockCapPoints[index]) do
                     local p, relative, relativePoint, x, y = unpack(point, 1, 5)
-                    holder:SetPoint(p, relative, relativePoint, x, (y or 0) - drop)
+                    holder:SetPoint(p, relative, relativePoint, (x or 0) + shift, (y or 0) - drop)
                 end
             end)
         end
@@ -189,6 +199,7 @@ function ui.ApplyGryphons()
     placeGryphons()
     -- Edit Mode calls this after it lays out the main bar grid: the slot backdrops follow the buttons.
     if layoutWings then layoutWings() end
+    if layoutForeverBars then layoutForeverBars() end
 end
 
 -- Shared helpers: remember how a texture region looked so the Classic layout can restore it.
@@ -576,15 +587,283 @@ local function applyRepBar()
     end
 end
 
--- The page arrows and number next to the main bar are not part of the Retail look.
+-- The page arrows and number next to the main bar are hidden in both layouts: the main bar never changes its page
+-- (user's request 2026-12-07; the page keys are blocked in ActionBarPaging.lua). The frames stay for the micro
+-- menu, which centres its row against the page number.
 local function applyPager()
-    local hidden = retailLayout()
+    local hidden = true
     for _, name in ipairs({ "ActionBarUpButton", "ActionBarDownButton", "MainMenuBarPageNumber" }) do
         local frame = _G[name]
         if frame then
             frame:SetAlpha(hidden and 0 or 1)
             if frame.EnableMouse then frame:EnableMouse(not hidden) end
         end
+    end
+end
+
+-- Classic: the bar is narrowed by the width of the hidden page arrows (user's choice 2026-12-07: no empty spot
+-- where they were). Everything right of them moves left by `cut` (the strip's right part: MainMenuBarTexture2
+-- loses its first `cut` px, MainMenuBarTexture3 moves; the bag buttons; the right cap, in placeGryphons), the XP,
+-- max-level and reputation bars lose `cut` px of width (their strips the same way as the main one), and the whole
+-- MainMenuBar moves right by cut/2 to stay centred. Frames with a spot saved in Edit Mode are not moved (the bars
+-- only get narrower). Every change is applied over the frame's own state, kept while the frame still shows what
+-- was set here and read anew when the client or Edit Mode moved it (`narrow.base`); Retail (cut 0) puts back
+-- only what still shows this change.
+local function editSpot(name)
+    local layout = ui.Settings().editLayout
+    local config = type(layout) == "table" and layout[name]
+    return type(config) == "table" and type(config.position) == "table"
+end
+local function xFraction(point)
+    point = point or "CENTER"
+    if point:find("LEFT", 1, true) then return 0 end
+    if point:find("RIGHT", 1, true) then return 1 end
+    return 0.5
+end
+local function sameList(a, b, n)
+    if not a or not b then return false end
+    for i = 1, n do
+        local p, q = a[i], b[i]
+        if type(p) == "number" and type(q) == "number" then
+            if math.abs(p - q) > 0.001 then return false end
+        elseif p ~= q then
+            return false
+        end
+    end
+    return true
+end
+function narrow.base(region)
+    local st = narrow.frames[region]
+    if not st then
+        st = {}
+        narrow.frames[region] = st
+    end
+    local now = framePoints(region)
+    local same = st.set and #now == #st.set
+    if same then
+        for i = 1, #now do
+            if not sameList(now[i], st.set[i], 5) then same = false end
+        end
+    end
+    if not same then st.points = now end
+    local width = region:GetWidth()
+    if not st.setWidth or math.abs(width - st.setWidth) > 0.01 then st.width = width end
+    if region.GetTexCoord then
+        local coords = { region:GetTexCoord() }
+        if not sameList(coords, st.setCoords, 8) then st.coords = coords end
+    end
+    return st
+end
+function narrow.done(region, st)
+    st.set = framePoints(region)
+    st.setWidth = region:GetWidth()
+    if region.GetTexCoord then st.setCoords = { region:GetTexCoord() } end
+end
+-- `cut` in the region's own units.
+function narrow.units(region, cut)
+    local own = region:GetEffectiveScale()
+    return own > 0 and cut * MainMenuBar:GetEffectiveScale() / own or cut
+end
+function narrow.place(region, st, offset)
+    if #st.points == 0 then return end
+    region:ClearAllPoints()
+    for _, p in ipairs(st.points) do
+        region:SetPoint(p[1], p[2], p[3], (p[4] or 0) + offset(p), p[5] or 0)
+    end
+end
+function narrow.move(region, cut)
+    if not region then return end
+    local st = narrow.base(region)
+    local dx = narrow.units(region, cut)
+    narrow.place(region, st, function() return dx end)
+    narrow.done(region, st)
+end
+-- Narrower by `cut` from the right. A point of the region at the fraction f of its width moves by -cut * f; one
+-- tied to a frame narrowed here as well moves by -cut * (f - g), g being the fraction of the point it is tied to.
+function narrow.shrink(region, cut, widthOnly)
+    if not region then return end
+    local st = narrow.base(region)
+    local c = narrow.units(region, cut)
+    if not widthOnly then
+        narrow.place(region, st, function(p)
+            local g = narrow.shrunk[p[2]] and xFraction(p[3]) or 0
+            return -c * (xFraction(p[1]) - g)
+        end)
+    end
+    if widthOnly or #st.points <= 1 then region:SetWidth(math.max(1, st.width - c)) end
+    narrow.done(region, st)
+end
+-- `cut` px of a strip piece go, from its left end (it starts showing its file further right) or from its right
+-- end (`fromRight`), and it gets that much narrower; `shift` moves it as well.
+function narrow.crop(texture, cut, fromRight, shift)
+    if not texture then return end
+    local st = narrow.base(texture)
+    local c = narrow.units(texture, cut)
+    local coords = st.coords
+    if c > 0 and st.width > c and coords[1] then
+        local left, right = coords[1], coords[5]
+        if fromRight then
+            texture:SetTexCoord(left, right - (right - left) * c / st.width, coords[2], coords[4])
+        else
+            texture:SetTexCoord(left + (right - left) * c / st.width, right, coords[2], coords[4])
+        end
+    elseif coords[1] then
+        texture:SetTexCoord(unpack(coords, 1, 8))
+    end
+    texture:SetWidth(math.max(1, st.width - c))
+    local dx = narrow.units(texture, shift or 0)
+    narrow.place(texture, st, function() return dx end)
+    narrow.done(texture, st)
+end
+-- Width of the page arrows and number (alpha 0, still laid out) in MainMenuBar units; measured once.
+function narrow.measure()
+    if narrow.measured then return narrow.measured end
+    local left, right
+    for _, name in ipairs({ "ActionBarUpButton", "ActionBarDownButton", "MainMenuBarPageNumber" }) do
+        local region = _G[name]
+        local l, r = region and region:GetLeft(), region and region:GetRight()
+        if l and r then
+            local k = region:GetEffectiveScale() / MainMenuBar:GetEffectiveScale()
+            left, right = math.min(left or math.huge, l * k), math.max(right or -math.huge, r * k)
+        end
+    end
+    if not left then return 0 end
+    local cut = math.floor(right - left + 0.5)
+    if cut < 10 or cut > 120 then return 0 end
+    -- The arrows start before the end of MainMenuBarTexture1 (stock: 506 against 512): that part of the cut
+    -- comes off its right end, the rest off the left of MainMenuBarTexture2, so the strip loses exactly what lay
+    -- under the arrows and the micro menu's dark recess keeps its place under the buttons (user's report
+    -- 2026-12-07: cutting from 512 left the leftmost micro button off the recess).
+    local first = MainMenuBarTexture1
+    local edge = first and first:GetRight()
+    narrow.split = 0
+    if edge then
+        local k = first:GetEffectiveScale() / MainMenuBar:GetEffectiveScale()
+        narrow.split = math.max(0, math.min(cut, math.floor(edge * k - left + 0.5)))
+    end
+    narrow.measured = cut
+    return cut
+end
+local function applyNarrow()
+    if not MainMenuBar then return end
+    if ui.EditMode and ui.EditMode.IsDragging and ui.EditMode.IsDragging() then return end
+    if InCombatLockdown() then
+        ui.RunOutOfCombat("fui-narrowbar", applyNarrow)
+        return
+    end
+    narrow.busy = true
+    local cut = retailLayout() and 0 or narrow.measure()
+    local changed = cut ~= narrow.cut
+    narrow.cut = cut
+    narrow.shrunk = {}
+    local split = cut > 0 and (narrow.split or 0) or 0
+    narrow.crop(MainMenuBarTexture1, split, true)
+    narrow.crop(MainMenuBarTexture2, cut - split, false, -split)
+    narrow.move(MainMenuBarTexture3, -cut)
+    if not editSpot("MainMenuBarBackpackButton") then narrow.move(MainMenuBarBackpackButton, -cut) end
+    -- The bars: the frame first, then what is tied to it.
+    for _, set in ipairs({
+        { "MainMenuExpBar" },
+        { "MainMenuBarMaxLevelBar", "MainMenuMaxLevelBar" },
+        { "ReputationWatchBar", "ReputationWatchBarTexture", "ReputationXPBarTexture" },
+    }) do
+        local bar = _G[set[1]]
+        if bar then
+            narrow.shrink(bar, cut, editSpot(set[1]))
+            narrow.shrunk[bar] = true
+            if bar == ReputationWatchBar and ReputationWatchStatusBar then
+                narrow.shrink(ReputationWatchStatusBar, cut)
+            end
+            for i = 2, #set do
+                narrow.crop(_G[set[i] .. "1"], split, true)
+                narrow.crop(_G[set[i] .. "2"], cut - split, false, -split)
+                narrow.move(_G[set[i] .. "3"], -cut)
+            end
+        end
+    end
+    -- Centred again: the bar's left part moves right by half of what its right part lost.
+    if not editSpot("MainMenuBar") then narrow.move(MainMenuBar, cut / 2) end
+    narrow.busy = false
+    if changed then ui.ApplyGryphons() end
+    if layoutWings then layoutWings() end
+    if layoutForeverBars then layoutForeverBars() end
+    if ui.MicroMenu and ui.MicroMenu.CentreLater then ui.MicroMenu.CentreLater() end
+end
+-- The micro menu's dark recess in the strip, drawn on to the left (user's report 2026-12-07: on the narrowed bar the
+-- leftmost micro button stood on bare metal). The strip under the second button (inside the recess) is copied
+-- under the first one: from 3 px left of the first button to the second button's left edge, same height and
+-- colour as the strip piece it comes from, on the BORDER layer of the art frame (above the strip, under the
+-- buttons). Classic with the narrowed bar only; called by the micro menu after it places its row.
+function narrow.microBack(first, second)
+    local back = narrow.back
+    if not back then
+        back = (MainMenuBarArtFrame or MainMenuBar):CreateTexture(nil, "BORDER")
+        narrow.back = back
+    end
+    back:Hide()
+    if foreverClassicEnabled() then
+        if layoutForeverBars then layoutForeverBars() end
+        return
+    end
+    if retailLayout() or narrow.cut <= 0 or not first or not second then return end
+    local fl, sl = first:GetLeft(), second:GetLeft()
+    if not fl or not sl then return end
+    local fs = first:GetEffectiveScale()
+    fl, sl = fl * fs, sl * second:GetEffectiveScale()
+    local from = fl - 3 * fs
+    local width = sl - from
+    if width <= 0 then return end
+    for i = 0, 3 do
+        local piece = _G["MainMenuBarTexture" .. i]
+        local tl, tr = piece and piece:GetLeft(), piece and piece:GetRight()
+        if tl and tr and (piece:GetAlpha() or 0) > 0 then
+            local s = piece:GetEffectiveScale()
+            tl, tr = tl * s, tr * s
+            if sl >= tl and sl < tr and tr > tl then
+                -- The copied span stays inside this piece.
+                local srcL, srcR = sl, math.min(sl + width, tr)
+                if srcR - srcL < width then srcL = math.max(tl, srcR - width) end
+                local coords = { piece:GetTexCoord() }
+                local cl, cr = coords[1] or 0, coords[5] or 1
+                local u1 = cl + (srcL - tl) / (tr - tl) * (cr - cl)
+                local u2 = cl + (srcR - tl) / (tr - tl) * (cr - cl)
+                local w = srcR - srcL
+                local k = back:GetEffectiveScale()
+                back:SetTexture(piece:GetTexture())
+                back:SetTexCoord(u1, u2, coords[2] or 0, coords[4] or 1)
+                back:ClearAllPoints()
+                back:SetPoint("BOTTOMLEFT", piece, "BOTTOMLEFT", (sl - w - tl) / k, 0)
+                back:SetWidth(w / k)
+                back:SetHeight(piece:GetHeight())
+                local r, g, b = piece:GetVertexColor()
+                back:SetVertexColor(r or 1, g or 1, b or 1)
+                back:SetAlpha(piece:GetAlpha())
+                back:Show()
+                return
+            end
+        end
+    end
+end
+
+-- The client or another addon moved one of these frames: the change is applied again on the next frame.
+narrow.later = CreateFrame("Frame")
+narrow.later:Hide()
+narrow.later:SetScript("OnUpdate", function(self)
+    self:Hide()
+    applyNarrow()
+end)
+function narrow.watch()
+    if not narrow.busy and not (ui.EditMode and ui.EditMode.IsDragging and ui.EditMode.IsDragging()) then
+        narrow.later:Show()
+    end
+end
+for _, name in ipairs({ "MainMenuBar", "MainMenuBarBackpackButton", "MainMenuExpBar", "MainMenuBarMaxLevelBar",
+    "ReputationWatchBar" }) do
+    local frame = _G[name]
+    if frame then
+        hooksecurefunc(frame, "SetPoint", narrow.watch)
+        hooksecurefunc(frame, "SetWidth", narrow.watch)
+        hooksecurefunc(frame, "SetSize", narrow.watch)
     end
 end
 
@@ -635,10 +914,11 @@ local function applyArt()
     -- (capAlpha). The winged slot backdrops keep their own switch.
     local retail = retailLayout()
     local noArt = settings.barArtHidden == true
-    local stockArt = (retail or noArt) and 0 or 1
+    local foreverClassic = foreverClassicEnabled()
+    local stockArt = (retail or noArt or foreverClassic) and 0 or 1
     for _, name in ipairs(SIDE_BAR_ART) do
         local texture = _G[name]
-        if texture then texture:SetAlpha(noArt and 0 or 1) end
+        if texture then texture:SetAlpha((noArt or foreverClassic) and 0 or 1) end
     end
     for i = 0, 3 do
         local texture = _G["MainMenuBarTexture" .. i]
@@ -664,6 +944,9 @@ local function applyArt()
     layoutWings()
     local borders = (settings.barProgressBorder ~= false and not retail) and 1 or 0
     for border in pairs(progressBorders) do border:SetAlpha(borders) end
+    -- Last: the strip coordinates set above are the base of the cut.
+    applyNarrow()
+    if layoutForeverBars then layoutForeverBars() end
 end
 ui.ActionBars = { Apply = applyArt }
 
@@ -671,6 +954,7 @@ events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(self, event)
     if event == "PLAYER_ENTERING_WORLD" then
         layoutWings()
+        if layoutForeverBars then layoutForeverBars() end
         return
     end
     self:UnregisterEvent("PLAYER_LOGIN")
@@ -834,13 +1118,15 @@ for _, set in ipairs({ { "ActionButton", wings }, { "BonusActionButton", bonusWi
     end
 end
 
--- The bonus strip follows the main strip: shown in Classic, hidden in Retail, white or tinted (`barStockTint`).
--- Its texture and coordinates stay the client's. Every texture region of the frame counts, but our backdrops.
+-- The bonus strip follows the main strip: shown in Classic (when stock strip is active), hidden in Retail and
+-- Classic WoW Forever mode, white or tinted (`barStockTint`). Every texture region of the frame counts, except
+-- our backdrops and 9-slice frame.
+local foreverBonusRegions = {}
 applyBonusArt = function(alpha, tint)
     local frame = BonusActionBarFrame
     if not frame or not frame.GetRegions then return end
     for _, region in ipairs({ frame:GetRegions() }) do
-        if region:GetObjectType() == "Texture" and not wingSet[region] then
+        if region:GetObjectType() == "Texture" and not wingSet[region] and not foreverBonusRegions[region] then
             if tint then
                 local r, g, b = artColor()
                 region:SetVertexColor(r, g, b, 1)
@@ -851,10 +1137,328 @@ applyBonusArt = function(alpha, tint)
         end
     end
 end
+
+-- Classic WoW Forever bar backing: 9-slice bronze octagonal frame (`ActionBar-Frame.tga`, ui-hud-actionbar-frame,
+-- 1..111 of 128 px with 20 px corner bevels -> 10 px on screen), vertical bronze dividers (`ActionBar-Divider.tga`),
+-- and dark slot backdrops on stance, pet and possess bars (replacing the grey Blizzard stone strips). Retail is
+-- never touched here.
+local FOREVER_BAR_FRAME = art .. "Forever\\ActionBar-Frame"
+local FOREVER_DIVIDER = art .. "Forever\\ActionBar-Divider"
+local MICRO_BUTTON_NAMES = {
+    "CharacterMicroButton", "SpellbookMicroButton", "TalentMicroButton", "AchievementMicroButton",
+    "QuestLogMicroButton", "SocialsMicroButton", "PVPMicroButton", "LFDMicroButton",
+    "EncounterJournalMicroButton", "StoreMicroButton", "CollectionsMicroButton", "CollectionMicroButton",
+    "MainMenuMicroButton", "HelpMicroButton",
+}
+local BAG_BUTTON_NAMES = {
+    "KeyRingButton", "CharacterBag3Slot", "CharacterBag2Slot", "CharacterBag1Slot",
+    "CharacterBag0Slot", "MainMenuBarBackpackButton",
+}
+
+local function createNineSlice(parent, layer, sublevel, track)
+    if not parent then return nil end
+    local U0, UM0, UM1, U1 = 1 / 128, 21 / 128, 91 / 128, 111 / 128
+    local V0, VM0, VM1, V1 = 1 / 128, 21 / 128, 91 / 128, 111 / 128
+    local function piece(u1, u2, v1, v2)
+        local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sublevel or 0)
+        t:SetTexture(FOREVER_BAR_FRAME)
+        t:SetTexCoord(u1, u2, v1, v2)
+        t:Hide()
+        if track then track[t] = true end
+        return t
+    end
+    local s = {
+        tl = piece(U0, UM0, V0, VM0),
+        tr = piece(UM1, U1, V0, VM0),
+        bl = piece(U0, UM0, VM1, V1),
+        br = piece(UM1, U1, VM1, V1),
+        top = piece(UM0, UM1, V0, VM0),
+        bottom = piece(UM0, UM1, VM1, V1),
+        left = piece(U0, UM0, VM0, VM1),
+        right = piece(UM1, U1, VM0, VM1),
+        center = piece(UM0, UM1, VM0, VM1),
+    }
+    s.all = { s.tl, s.tr, s.bl, s.br, s.top, s.bottom, s.left, s.right, s.center }
+    return s
+end
+
+local function placeNineSlice(s, parent, left, bottom, right, top)
+    if not s or not parent then return end
+    if right < left + 2 then right = left + 2 end
+    if top < bottom + 2 then top = bottom + 2 end
+    local w, h = right - left, top - bottom
+    local c = math.min(10, w / 2, h / 2)
+    for _, corner in ipairs({ s.tl, s.tr, s.bl, s.br }) do corner:ClearAllPoints(); corner:SetSize(c, c) end
+    s.tl:SetPoint("TOPLEFT", parent, "BOTTOMLEFT", left, top)
+    s.tr:SetPoint("TOPRIGHT", parent, "BOTTOMLEFT", right, top)
+    s.bl:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", left, bottom)
+    s.br:SetPoint("BOTTOMRIGHT", parent, "BOTTOMLEFT", right, bottom)
+    s.top:ClearAllPoints()
+    s.top:SetPoint("TOPLEFT", s.tl, "TOPRIGHT", 0, 0)
+    s.top:SetPoint("BOTTOMRIGHT", s.tr, "BOTTOMLEFT", 0, 0)
+    s.bottom:ClearAllPoints()
+    s.bottom:SetPoint("TOPLEFT", s.bl, "TOPRIGHT", 0, 0)
+    s.bottom:SetPoint("BOTTOMRIGHT", s.br, "BOTTOMLEFT", 0, 0)
+    s.left:ClearAllPoints()
+    s.left:SetPoint("TOPLEFT", s.tl, "BOTTOMLEFT", 0, 0)
+    s.left:SetPoint("BOTTOMRIGHT", s.bl, "TOPRIGHT", 0, 0)
+    s.right:ClearAllPoints()
+    s.right:SetPoint("TOPLEFT", s.tr, "BOTTOMLEFT", 0, 0)
+    s.right:SetPoint("BOTTOMRIGHT", s.br, "TOPRIGHT", 0, 0)
+    s.center:ClearAllPoints()
+    s.center:SetPoint("TOPLEFT", s.tl, "BOTTOMRIGHT", 0, 0)
+    s.center:SetPoint("BOTTOMRIGHT", s.br, "TOPLEFT", 0, 0)
+end
+
+local function showNineSlice(s, shown)
+    if not s then return end
+    for _, t in ipairs(s.all) do
+        if shown then t:Show() else t:Hide() end
+    end
+end
+
+local function tintNineSlice(s, r, g, b)
+    if not s then return end
+    for _, t in ipairs(s.all) do t:SetVertexColor(r, g, b, 1) end
+end
+
+local barArtParent = MainMenuBarArtFrame or MainMenuBar
+local foreverBar = createNineSlice(barArtParent, "BACKGROUND", 0)
+local foreverMicroBar = createNineSlice(barArtParent, "BACKGROUND", 0)
+local foreverBagsBar = createNineSlice(barArtParent, "BACKGROUND", 0)
+local bonusFrame = createNineSlice(BonusActionBarFrame, "BACKGROUND", 0, foreverBonusRegions)
+local foreverDividers = {}
+if barArtParent then
+    for i = 1, 13 do
+        local d = barArtParent:CreateTexture(nil, "BORDER", nil, 0)
+        d:SetTexture(FOREVER_DIVIDER)
+        d:SetTexCoord(2 / 16, 14 / 16, 0, 45 / 64)
+        d:Hide()
+        foreverDividers[i] = d
+    end
+end
+
+local sideSlots = {}
+for _, spec in ipairs({ { "ShapeshiftButton", 10 }, { "PetActionButton", 10 }, { "PossessButton", 2 } }) do
+    for index = 1, spec[2] do
+        local name = spec[1] .. index
+        local button = _G[name]
+        if button then
+            -- 3.3.5a ignores CreateTexture sublevels and puts stock button icons on BACKGROUND; moving the icon
+            -- to BORDER guarantees it always draws above the dark slot backdrop and below Slot-Frame (ARTWORK).
+            local icon = _G[name .. "Icon"]
+            if icon and icon.SetDrawLayer then icon:SetDrawLayer("BORDER") end
+            local bg = button:CreateTexture(nil, "BACKGROUND")
+            bg:SetTexture(SLOT_WING)
+            bg:SetTexCoord(unpack(WING_COORDS, 1, 4))
+            bg:SetAllPoints(button)
+            bg:Hide()
+            sideSlots[#sideSlots + 1] = bg
+        end
+    end
+end
+
+layoutForeverBars = function()
+    local enabled = foreverClassicEnabled()
+    if not enabled then
+        showNineSlice(foreverBar, false)
+        showNineSlice(foreverMicroBar, false)
+        showNineSlice(foreverBagsBar, false)
+        showNineSlice(bonusFrame, false)
+        for _, d in ipairs(foreverDividers) do d:Hide() end
+        for _, slot in ipairs(sideSlots) do slot:Hide() end
+        return
+    end
+    local slotsOn = ui.Settings().barSlotBackgrounds ~= false
+    for _, slot in ipairs(sideSlots) do
+        if slotsOn then slot:Show() else slot:Hide() end
+    end
+    local r, g, b = 1, 1, 1
+    if ui.Settings().barStockTint == true then r, g, b = artColor() end
+    tintNineSlice(foreverBar, r, g, b)
+    tintNineSlice(foreverMicroBar, r, g, b)
+    tintNineSlice(foreverBagsBar, r, g, b)
+    tintNineSlice(bonusFrame, r, g, b)
+    for _, d in ipairs(foreverDividers) do d:SetVertexColor(r, g, b, 1); d:Hide() end
+
+    local barRect = screenRect(barArtParent) or screenRect(MainMenuBar)
+    local barScale = (barArtParent and barArtParent:GetEffectiveScale()) or (MainMenuBar and MainMenuBar:GetEffectiveScale()) or 1
+    if barScale <= 0 then barScale = 1 end
+    local function toLocal(sr)
+        return {
+            l = (sr.l - barRect.l) / barScale,
+            r = (sr.r - barRect.l) / barScale,
+            b = (sr.b - barRect.b) / barScale,
+            t = (sr.t - barRect.b) / barScale,
+        }
+    end
+    local fences = {}
+    if barRect then
+        for _, name in ipairs({ "MainMenuExpBar", "MainMenuBarMaxLevelBar", "ReputationWatchBar" }) do
+            local fence = _G[name]
+            local sr = fence and fence:IsShown() and screenRect(fence)
+            if sr then fences[#fences + 1] = toLocal(sr) end
+        end
+    end
+    local function clampTop(top, contentTop, left, right)
+        for _, fence in ipairs(fences) do
+            if fence.l < right and fence.r > left and fence.b >= contentTop - 1 then
+                top = math.min(top, fence.b + 2)
+            end
+        end
+        return top
+    end
+
+    local count = mainBarCount()
+    local btnRects, actL, actB, actR, actT, singleRow = {}, nil, nil, nil, nil, true
+    if barRect then
+        for i = 1, count do
+            local sr = screenRect(_G["ActionButton" .. i])
+            if sr then
+                local lr = toLocal(sr)
+                btnRects[i] = lr
+                actL = math.min(actL or math.huge, lr.l)
+                actB = math.min(actB or math.huge, lr.b)
+                actR = math.max(actR or -math.huge, lr.r)
+                actT = math.max(actT or -math.huge, lr.t)
+                if btnRects[1] and math.abs(lr.b - btnRects[1].b) >= 2 then singleRow = false end
+            end
+        end
+    end
+
+    local microL, microB, microR, microT
+    if barRect then
+        for _, name in ipairs(MICRO_BUTTON_NAMES) do
+            local btn = _G[name]
+            local sr = btn and btn:IsShown() and screenRect(btn)
+            if sr then
+                local s = btn:GetEffectiveScale() or 1
+                local visB = sr.b + 2 * s
+                local visT = math.min(sr.t, visB + 35 * s)
+                local lr = toLocal({ l = sr.l, r = sr.r, b = visB, t = visT })
+                microL = math.min(microL or math.huge, lr.l)
+                microB = math.min(microB or math.huge, lr.b)
+                microR = math.max(microR or -math.huge, lr.r)
+                microT = math.max(microT or -math.huge, lr.t)
+            end
+        end
+    end
+
+    local bagsL, bagsB, bagsR, bagsT
+    if barRect then
+        for _, name in ipairs(BAG_BUTTON_NAMES) do
+            local btn = _G[name]
+            local sr = btn and btn:IsShown() and screenRect(btn)
+            if sr then
+                local lr = toLocal(sr)
+                bagsL = math.min(bagsL or math.huge, lr.l)
+                bagsB = math.min(bagsB or math.huge, lr.b)
+                bagsR = math.max(bagsR or -math.huge, lr.r)
+                bagsT = math.max(bagsT or -math.huge, lr.t)
+            end
+        end
+    end
+
+    local frameLeft, frameBottom, frameRight, frameTop
+    local unified = false
+    if barRect and actL then
+        local microOnRow = not microL or (math.abs(microB - actB) < 12 and microL >= actR - 4 and microL - actR <= 60)
+        local bagsOnRow = not bagsL or (math.abs(bagsB - actB) < 12 and bagsL >= (microR or actR) - 4
+            and bagsL - (microR or actR) <= 60)
+        unified = singleRow and count == 12 and not editSpot("MainMenuBar") and not editSpot("CharacterMicroButton")
+            and not editSpot("MainMenuBarBackpackButton") and microOnRow and bagsOnRow
+        if unified then
+            frameLeft = actL - 6
+            frameRight = (bagsR or microR or actR) + 6
+            frameBottom = actB - 5
+            frameTop = clampTop(actT + 4, actT, frameLeft, frameRight)
+            placeNineSlice(foreverBar, barArtParent, frameLeft, frameBottom, frameRight, frameTop)
+            showNineSlice(foreverBar, true)
+            showNineSlice(foreverMicroBar, false)
+            showNineSlice(foreverBagsBar, false)
+        else
+            frameLeft, frameRight, frameBottom = actL - 6, actR + 6, actB - 5
+            frameTop = clampTop(actT + 4, actT, frameLeft, frameRight)
+            placeNineSlice(foreverBar, barArtParent, frameLeft, frameBottom, frameRight, frameTop)
+            showNineSlice(foreverBar, true)
+            if microL then
+                placeNineSlice(foreverMicroBar, barArtParent, microL - 5, microB - 4, microR + 5,
+                    clampTop(microT + 4, microT, microL - 5, microR + 5))
+                showNineSlice(foreverMicroBar, true)
+            else
+                showNineSlice(foreverMicroBar, false)
+            end
+            if bagsL then
+                placeNineSlice(foreverBagsBar, barArtParent, bagsL - 5, bagsB - 4, bagsR + 5,
+                    clampTop(bagsT + 4, bagsT, bagsL - 5, bagsR + 5))
+                showNineSlice(foreverBagsBar, true)
+            else
+                showNineSlice(foreverBagsBar, false)
+            end
+        end
+    else
+        frameLeft, frameBottom, frameRight, frameTop = 2, -1, 1022 - (narrow.cut or 0), 42
+        placeNineSlice(foreverBar, barArtParent, frameLeft, frameBottom, frameRight, frameTop)
+        showNineSlice(foreverBar, true)
+        showNineSlice(foreverMicroBar, false)
+        showNineSlice(foreverBagsBar, false)
+    end
+
+    if barArtParent then
+        for i = 1, count - 1 do
+            local r1, r2, d = btnRects[i], btnRects[i + 1], foreverDividers[i]
+            if r1 and r2 and d and math.abs(r1.b - r2.b) < 2 and r2.l - r1.r >= 2 then
+                local midX = (r1.r + r2.l) / 2
+                local dTop = math.min(frameTop - 2, math.max(r1.t, r2.t) + 2)
+                local dBot = math.max(frameBottom + 2, math.min(r1.b, r2.b) - 2)
+                if dTop > dBot then
+                    d:ClearAllPoints()
+                    d:SetPoint("TOPLEFT", barArtParent, "BOTTOMLEFT", midX - 5, dTop)
+                    d:SetPoint("BOTTOMRIGHT", barArtParent, "BOTTOMLEFT", midX + 5, dBot)
+                    d:Show()
+                end
+            end
+        end
+        if unified then
+            if microL and microL - actR >= 4 and foreverDividers[12] then
+                local midX = (actR + microL) / 2
+                foreverDividers[12]:ClearAllPoints()
+                foreverDividers[12]:SetPoint("TOPLEFT", barArtParent, "BOTTOMLEFT", midX - 5, frameTop - 2)
+                foreverDividers[12]:SetPoint("BOTTOMRIGHT", barArtParent, "BOTTOMLEFT", midX + 5, frameBottom + 2)
+                foreverDividers[12]:Show()
+            end
+            if bagsL and microR and bagsL - microR >= 4 and foreverDividers[13] then
+                local midX = (microR + bagsL) / 2
+                foreverDividers[13]:ClearAllPoints()
+                foreverDividers[13]:SetPoint("TOPLEFT", barArtParent, "BOTTOMLEFT", midX - 5, frameTop - 2)
+                foreverDividers[13]:SetPoint("BOTTOMRIGHT", barArtParent, "BOTTOMLEFT", midX + 5, frameBottom + 2)
+                foreverDividers[13]:Show()
+            end
+        end
+    end
+
+    if bonusFrame and BonusActionBarFrame then
+        if actL then
+            placeNineSlice(bonusFrame, BonusActionBarFrame, actL - 6, actB - 5, actR + 6,
+                clampTop(actT + 4, actT, actL - 6, actR + 6))
+        else
+            placeNineSlice(bonusFrame, BonusActionBarFrame, 2, -1, 512, 42)
+        end
+        showNineSlice(bonusFrame, true)
+    end
+end
+
 ui.ActionBars.WingOutsets = wingOutsets
 ui.ActionBars.wings = wings
 ui.ActionBars.bonusWings = bonusWings
 ui.ActionBars.LayoutWings = layoutWings
+ui.ActionBars.LayoutForeverBars = layoutForeverBars
+ui.ActionBars.foreverBar = foreverBar
+ui.ActionBars.foreverMicroBar = foreverMicroBar
+ui.ActionBars.foreverBagsBar = foreverBagsBar
+ui.ActionBars.foreverDividers = foreverDividers
+ui.ActionBars.bonusFrame = bonusFrame
+ui.ActionBars.sideSlots = sideSlots
 -- The XP and reputation bars come and go (level cap, watched faction); keep the backdrops off them. The client
 -- re-anchors the reputation bar there (and moves frames in UIParent_ManageFramePositions): the Retail spot is set
 -- again after it.
@@ -862,13 +1466,18 @@ if ReputationWatchBar_Update then
     hooksecurefunc("ReputationWatchBar_Update", function()
         captureClientRep()
         applyRepBar()
+        applyNarrow()
         layoutWings()
+        layoutForeverBars()
     end)
 end
 -- No OnShow/OnHide hook on the XP bar: the client shows and hides it inside ReputationWatchBar_Update, so such a
 -- hook would put the Retail anchor back before the client's own one is read above.
 if UIParent_ManageFramePositions then hooksecurefunc("UIParent_ManageFramePositions", applyRepBar) end
 ui.ActionBars.ApplyRepBar = applyRepBar
+ui.ActionBars.ApplyNarrow = applyNarrow
+ui.ActionBars.PagerCut = function() return narrow.cut end
+ui.ActionBars.MicroBack = narrow.microBack
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 
 local function skinProgress(bar)

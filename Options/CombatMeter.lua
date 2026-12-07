@@ -93,6 +93,10 @@ ui.RegisterOptions("meter", {
                     .. "player's first hit or heal to the end of the fight, a pause of 10 s or more (3 s in battlegrounds "
                     .. "and arenas) counts as 1 s, at least 10 s (3 s); a late joiner or an early death may rank higher. While you are "
                     .. "in a battleground or an arena every fight (and overall) uses the active time, as in Details.") },
+            { "range", "meterReportLines", L("Строк при выводе в чат", "Lines in chat reports"), min = 1, max = 25,
+                step = 1, default = 5, apply = false,
+                tooltip = L("Сколько игроков отправляет пункт «Отправить в чат» в меню шестерёнки окна.",
+                    "How many players the “Report to chat” item of a window's gear menu sends.") },
         } },
         { id = "windows", title = L("Окна", "Windows"), group = G_MAIN,
             hint = L("Добавить или удалить окна урона, лечения и угрозы.", "Add or delete damage, healing and threat windows."),

@@ -191,6 +191,12 @@ for i = 1, 12 do
     b.rect = { 8 + (i - 1) * 42, 44 + (i - 1) * 42, -30, 6 } -- still sliding in
     new("BonusActionButton" .. i .. "Icon", b, "Texture")
 end
+do
+    local sb = new("ShapeshiftButton1", UIParent, "CheckButton")
+    new("ShapeshiftButton1Icon", sb, "Texture")
+    local pb = new("PetActionButton1", UIParent, "CheckButton")
+    new("PetActionButton1Icon", pb, "Texture")
+end
 
 assert(loadfile("StockPanels.lua"))("ForeverUI", ui)
 local AB = ui.ActionBars
@@ -204,7 +210,8 @@ end
 
 local function login() AB.Apply() end
 
--- Something hid and repainted the strip: Classic puts the stock look back.
+-- Something hid and repainted the strip: Classic with barForeverFrame=false puts the stock look back.
+settings.barForeverFrame = false
 for i = 0, 3 do
     local t = _G["MainMenuBarTexture" .. i]
     t:SetTexture("Interface\\AddOns\\Other\\Bar"); t:SetTexCoord(0, 0.5, 0, 0.5); t:SetAlpha(0)
@@ -245,6 +252,7 @@ login()
 assert(MainMenuBarTexture0.alpha == 0, "Retail without the stock background")
 assert(BonusActionBarTexture0.alpha == 0 and BonusActionBarTexture1.alpha == 0, "Retail without the bonus strip")
 settings.barLayout = "classic"
+settings.barForeverFrame = nil
 
 -- Winged backdrops: one per ActionButton, on the bar art frame, BACKGROUND above the strip.
 login()
@@ -382,6 +390,7 @@ local function bareCheck(hidden, label)
     assert(MainMenuBarLeftEndCap.alpha == want and MainMenuBarRightEndCap.alpha == want, label .. ": gryphons")
     for i = 1, 12 do assert(AB.wings[i].shown, label .. ": slot backdrops keep their own switch " .. i) end
 end
+settings.barForeverFrame = false
 settings.barArtHidden = true
 AB.Apply()
 bareCheck(true, "Classic bare")
@@ -392,6 +401,7 @@ assert(MainMenuBarLeftEndCap.alpha == 0 and sideArt[1].alpha == 0, "Retail bare:
 settings.barLayout, settings.barArtHidden = "classic", false
 AB.Apply()
 bareCheck(false, "Classic with art")
+settings.barForeverFrame = nil
 
 -- Watched reputation in Retail: under the panel stack with the XP bar's width, never on the buttons.
 local function pointIs(frame, index, point, rel, relPoint, x, y)
@@ -562,6 +572,180 @@ bonusOffset = 5
 clientShow()
 assert(BonusActionBarFrame:IsShown(), "backup keeps possess")
 BonusActionBarFrame:Hide()
+
+-- Classic bar narrowed by the hidden page arrows (2026-12-07): the right part moves left by their width, the
+-- bars get narrower, the whole bar moves right by half of it; applied over the frame's own state; Retail undoes it.
+do
+    local savedLayout = settings.editLayout
+    settings.editLayout = {}
+    settings.barLayout = "classic"
+    settings.barForeverFrame = false
+    MainMenuBar.points = { { "BOTTOM", UIParent, "BOTTOM", 0, 0 } }
+    MainMenuBarTexture2.points = { { "BOTTOMLEFT", MainMenuBarArtFrame, "BOTTOMLEFT", 512, 0 } }
+    MainMenuBarTexture3.points = { { "BOTTOMLEFT", MainMenuBarArtFrame, "BOTTOMLEFT", 768, 0 } }
+    MainMenuBarTexture1.points = { { "BOTTOMLEFT", MainMenuBarArtFrame, "BOTTOMLEFT", 256, 0 } }
+    MainMenuBarTexture1.w, MainMenuBarTexture2.w, MainMenuBarTexture3.w = 256, 256, 256
+    MainMenuBarTexture1.rect = { 256, 512, 0, 43 }
+    MainMenuBarMaxLevelBar.points = { { "TOP", MainMenuBar, "TOP", 0, 0 } }
+    MainMenuBarMaxLevelBar.w = 1024
+    MainMenuMaxLevelBar2.points = { { "BOTTOMLEFT", MainMenuBarMaxLevelBar, "BOTTOMLEFT", 512, 0 } }
+    MainMenuMaxLevelBar2.w = 256
+    MainMenuMaxLevelBar1.points = { { "BOTTOMLEFT", MainMenuBarMaxLevelBar, "BOTTOMLEFT", 256, 0 } }
+    MainMenuMaxLevelBar1.w = 256
+    MainMenuMaxLevelBar3.points = { { "BOTTOMLEFT", MainMenuBarMaxLevelBar, "BOTTOMLEFT", 768, 0 } }
+    -- The page arrows and number (alpha 0, still laid out): 506..549 = 43 px.
+    for name, rect in pairs({ ActionBarUpButton = { 506, 538 }, ActionBarDownButton = { 506, 538 },
+        MainMenuBarPageNumber = { 541, 549 } }) do
+        new(name, MainMenuBarArtFrame).rect = { rect[1], rect[2], 0, 30 }
+    end
+    AB.Apply()
+    local cut = 43
+    assert(AB.PagerCut() == cut, "cut " .. tostring(AB.PagerCut()))
+    local function x(frame) return select(4, frame:GetPoint(1)) end
+    assert(ActionBarUpButton.alpha == 0 and MainMenuBarPageNumber.alpha == 0, "arrows hidden in Classic")
+    assert(x(MainMenuBar) == cut / 2, "bar not re-centred: " .. tostring(x(MainMenuBar)))
+    assert(x(MainMenuBarTexture3) == 768 - cut, "strip end not moved")
+    -- Cut exactly under the arrows (506..549): 6 px off the right of piece 1, 37 px off the left of piece 2.
+    assert(MainMenuBarTexture1.w == 250 and math.abs(MainMenuBarTexture1.coords[5] - 250 / 256) < 1e-9
+        and MainMenuBarTexture1.coords[1] == 0 and x(MainMenuBarTexture1) == 256, "piece 1 not cut at the arrows")
+    assert(MainMenuBarTexture2.w == 256 - 37 and math.abs(MainMenuBarTexture2.coords[1] - 37 / 256) < 1e-9
+        and x(MainMenuBarTexture2) == 506, "piece 2 not cut at the arrows: " .. tostring(x(MainMenuBarTexture2)))
+    assert(x(MainMenuBarMaxLevelBar) == -cut / 2 and MainMenuBarMaxLevelBar.w == 1024 - cut, "max-level bar not narrowed")
+    assert(MainMenuMaxLevelBar2.w == 256 - 37 and x(MainMenuMaxLevelBar2) == 506 and x(MainMenuMaxLevelBar3) == 768 - cut,
+        "max-level strip not cut at the arrows")
+    assert(x(ForeverStockUIRightGryphon) == -cut, "right cap not moved in: " .. tostring(x(ForeverStockUIRightGryphon)))
+    -- The micro menu's recess drawn on under the leftmost button: strip art from under the second button.
+    local micro1 = new("MicroTest1", MainMenuBarArtFrame); micro1.rect = { 470, 497, 2, 38 }
+    local micro2 = new("MicroTest2", MainMenuBarArtFrame); micro2.rect = { 500, 527, 2, 38 }
+    MainMenuBarTexture1.h = 43
+    AB.MicroBack(micro1, micro2)
+    local back
+    for _, r in ipairs(MainMenuBarArtFrame.regions) do if r.layer == "BORDER" then back = r end end
+    assert(back and back.shown and back.texture == DWARF, "recess not drawn on")
+    assert(back.w == 33 and back.h == 43, "recess size " .. tostring(back.w))
+    local bp, brel, _, bx = back:GetPoint(1)
+    assert(bp == "BOTTOMLEFT" and brel == MainMenuBarTexture1 and bx == 500 - 33 - 256, "recess spot " .. tostring(bx))
+    -- Source span 479..512 of piece 1 (cropped to 0..250/256 over 256 px of screen).
+    assert(math.abs(back.coords[1] - (479 - 256) / 256 * 250 / 256) < 1e-9, "recess source")
+    AB.MicroBack(nil, nil)
+    assert(not back.shown, "recess left without buttons")
+    AB.MicroBack(micro1, micro2)
+    -- Applied again: nothing moves twice.
+    AB.Apply()
+    assert(x(MainMenuBar) == cut / 2 and x(MainMenuBarTexture3) == 768 - cut and MainMenuBarTexture2.w == 219
+        and MainMenuBarTexture1.w == 250 and x(MainMenuBarTexture2) == 506
+        and MainMenuBarMaxLevelBar.w == 1024 - cut and x(ForeverStockUIRightGryphon) == -cut, "applied twice")
+    -- The client puts the bar back on its own point: the change goes over that one.
+    MainMenuBarMaxLevelBar:ClearAllPoints()
+    MainMenuBarMaxLevelBar:SetPoint("TOP", MainMenuBar, "TOP", 0, 2)
+    AB.Apply()
+    assert(x(MainMenuBarMaxLevelBar) == -cut / 2 and select(5, MainMenuBarMaxLevelBar:GetPoint(1)) == 2
+        and MainMenuBarMaxLevelBar.w == 1024 - cut, "client anchor not followed")
+    -- A spot saved in Edit Mode: the bar is not moved.
+    settings.editLayout = { MainMenuBar = { position = { 0, 0 } } }
+    MainMenuBar:ClearAllPoints()
+    MainMenuBar:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -300, -600)
+    AB.Apply()
+    assert(x(MainMenuBar) == -300, "Edit Mode spot moved")
+    settings.editLayout = {}
+    MainMenuBar.points = { { "BOTTOM", UIParent, "BOTTOM", 0, 0 } }
+    AB.Apply()
+    -- Retail: everything back.
+    settings.barLayout = "retail"
+    AB.Apply()
+    assert(AB.PagerCut() == 0 and x(MainMenuBar) == 0 and x(MainMenuBarTexture3) == 768 and MainMenuBarTexture2.w == 256
+        and MainMenuBarTexture2.coords[1] == 0 and x(MainMenuBarTexture2) == 512 and MainMenuBarTexture1.w == 256
+        and MainMenuBarTexture1.coords[5] == 1 and MainMenuBarMaxLevelBar.w == 1024 and x(MainMenuBarMaxLevelBar) == 0,
+        "Retail did not undo the narrowing")
+    AB.MicroBack(micro1, micro2)
+    assert(not back.shown, "recess drawn in Retail")
+    settings.barLayout = "classic"
+    AB.Apply()
+    assert(x(MainMenuBar) == cut / 2, "Classic again")
+    settings.barLayout = "retail"
+    AB.Apply()
+    settings.barLayout = "classic"
+    settings.barForeverFrame = nil
+    settings.editLayout = savedLayout
+end
+
+-- Classic WoW Forever bar backing (default barForeverFrame=true): replaces stock Blizzard strips with 9-slice
+-- ActionBar-Frame, vertical ActionBar-Divider between adjacent buttons, BonusActionBarFrame 9-slice, and
+-- dark slot backdrops on stance/pet/possess bars; Retail hides all Classic Forever elements.
+do
+    local savedLayout = settings.editLayout
+    settings.editLayout = {}
+    settings.barLayout = "classic"
+    settings.barForeverFrame = nil
+    settings.barArtHidden = false
+    settings.barSlotBackgrounds = true
+    for i = 1, 12 do
+        _G["ActionButton" .. i].rect = { 8 + (i - 1) * 42, 44 + (i - 1) * 42, 4, 40 }
+    end
+    AB.Apply()
+    for i = 0, 3 do
+        assert(_G["MainMenuBarTexture" .. i].alpha == 0, "Forever Classic hides stock strip " .. i)
+        assert(_G["MainMenuMaxLevelBar" .. i].alpha == 0, "Forever Classic hides max-level strip " .. i)
+    end
+    assert(BonusActionBarTexture0.alpha == 0 and BonusActionBarTexture1.alpha == 0, "Forever Classic hides bonus strip")
+    for _, texture in ipairs(sideArt) do
+        assert(texture.alpha == 0, "Forever Classic hides side strip " .. texture.name)
+    end
+    assert(#AB.foreverBar.all == 9, "9-slice has 9 textures")
+    for _, t in ipairs(AB.foreverBar.all) do
+        assert(t.parent == MainMenuBarArtFrame and t.layer == "BACKGROUND" and t.sublevel == 0, "bar frame layer")
+        assert(t.texture:find("ActionBar%-Frame"), "bar frame texture")
+        assert(t.shown, "bar frame shown")
+    end
+    for _, region in ipairs(MainMenuBarArtFrame.regions) do
+        assert(region.layer ~= "OVERLAY", "still no OVERLAY on MainMenuBarArtFrame")
+    end
+    for i = 1, 11 do
+        local d = AB.foreverDividers[i]
+        assert(d and d.layer == "BORDER" and d.texture:find("ActionBar%-Divider") and d.shown, "divider " .. i)
+    end
+    for _, t in ipairs(AB.bonusFrame.all) do
+        assert(t.parent == BonusActionBarFrame and t.layer == "BACKGROUND" and t.sublevel == 0, "bonus frame layer")
+        assert(t.shown and t.alpha == 1, "bonus frame shown and not zeroed by applyBonusArt")
+    end
+    assert(#AB.sideSlots >= 2, "sideSlots created for ShapeshiftButton1 and PetActionButton1")
+    for _, s in ipairs(AB.sideSlots) do
+        assert(s.layer == "BACKGROUND" and s.texture:find("ActionBar%-SlotWing") and s.shown,
+            "sideSlot on BACKGROUND and shown in Classic Forever")
+    end
+    assert(ShapeshiftButton1Icon:GetDrawLayer() == "BORDER", "stance icon draws above slot backdrop")
+    assert(PetActionButton1Icon:GetDrawLayer() == "BORDER", "pet icon draws above slot backdrop")
+
+    -- Multi-row / reduced count hides dividers past count or across rows.
+    settings.editLayout = { MainMenuBar = { count = 6, rows = 2 } }
+    ActionButton4.rect = { 8, 44, 46, 82 }
+    ActionButton5.rect = { 50, 86, 46, 82 }
+    ActionButton6.rect = { 92, 128, 46, 82 }
+    AB.Apply()
+    assert(AB.foreverDividers[1].shown and AB.foreverDividers[2].shown, "row 1 dividers shown")
+    assert(not AB.foreverDividers[3].shown, "no divider across row break")
+    assert(AB.foreverDividers[4].shown and AB.foreverDividers[5].shown, "row 2 dividers shown")
+    for i = 6, 11 do assert(not AB.foreverDividers[i].shown, "no divider past count " .. i) end
+
+    -- barArtHidden hides all Forever Classic elements.
+    settings.barArtHidden = true
+    AB.Apply()
+    for _, t in ipairs(AB.foreverBar.all) do assert(not t.shown, "barArtHidden hides bar frame") end
+    for _, d in ipairs(AB.foreverDividers) do assert(not d.shown, "barArtHidden hides dividers") end
+    for _, t in ipairs(AB.bonusFrame.all) do assert(not t.shown, "barArtHidden hides bonus frame") end
+    for _, s in ipairs(AB.sideSlots) do assert(not s.shown, "barArtHidden hides sideSlots") end
+    settings.barArtHidden = false
+
+    -- Retail hides all Forever Classic elements and restores Retail behavior.
+    settings.barLayout = "retail"
+    AB.Apply()
+    for _, t in ipairs(AB.foreverBar.all) do assert(not t.shown, "Retail hides foreverBar") end
+    for _, d in ipairs(AB.foreverDividers) do assert(not d.shown, "Retail hides dividers") end
+    for _, t in ipairs(AB.bonusFrame.all) do assert(not t.shown, "Retail hides bonusFrame") end
+    for _, s in ipairs(AB.sideSlots) do assert(not s.shown, "Retail hides sideSlots") end
+    settings.barLayout = "classic"
+    settings.editLayout = savedLayout
+end
 
 -- Without secure handlers: hidden after ShowBonusActionBar, out of combat.
 bonusOffset = 1

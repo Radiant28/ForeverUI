@@ -845,10 +845,10 @@ ui.RegisterOptions("raidframes", {
         } },
         { id = "ready", title = L("Проверка готовности", "Ready check"), group = G_TEXT,
             description = L("Ответ на проверку готовности: ждём, готов, не готов. После конца проверки значки держатся "
-                .. "несколько секунд и гаснут. Если клиент рисует свой значок, второй не появляется: настройки двигают "
-                .. "(вне боя) и прячут значок клиента.", "The answer to a ready check: waiting, ready, not ready. After "
-                .. "the check the icons stay a few seconds and fade. If the client draws its own icon, no second one "
-                .. "appears: the settings move (out of combat) and hide the client's icon."), options = {
+                .. "несколько секунд и гаснут. Штатный значок клиента скрывается, чтобы не дублировать и не искажать "
+                .. "статус готовности; настройки применяются и в бою.", "The answer to a ready check: waiting, "
+                .. "ready, not ready. After the check the icons stay a few seconds and fade. The client's own icon "
+                .. "is hidden so it does not duplicate or show the wrong status; settings apply in combat too."), options = {
             { "toggle", "rfReady", L("Значок проверки готовности", "Ready check icon"), default = true },
             { "range", "rfReadySize", L("Размер", "Size"), min = 8, max = 40, step = 1, default = 16, depends = "rfReady" },
             { "select", "rfReadyAnchor", L("Позиция", "Position"), values = anchors, default = "CENTER",

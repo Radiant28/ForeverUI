@@ -1026,6 +1026,14 @@ local function buildPicker()
     picker:Hide()
     W.NineSlice(picker, W.UV.ddBg, { 9, 6, 9, 12 }, "BACKGROUND")
     tinsert(UISpecialFrames, picker:GetName())
+    local catcher = CreateFrame("Button", nil, UIParent)
+    catcher:SetAllPoints(UIParent)
+    catcher:SetFrameStrata("DIALOG")
+    catcher:RegisterForClicks("AnyUp")
+    catcher:SetScript("OnClick", function() picker:Hide() end)
+    catcher:Hide()
+    picker.catcher = catcher
+    picker:SetScript("OnHide", function(self) self.catcher:Hide() end)
     picker.cells = {}
     for index, entry in ipairs(SMILEYS) do
         local cell = CreateFrame("Button", nil, picker)
@@ -1060,7 +1068,10 @@ function CE.TogglePicker(anchor)
     end
     picker:ClearAllPoints()
     picker:SetPoint("BOTTOMLEFT", anchor or UIParent, "TOPRIGHT", 2, 0)
+    picker.catcher:Show()
     picker:Show()
+    picker:SetFrameLevel((picker.catcher:GetFrameLevel() or 1) + 10)
+    for _, cell in ipairs(picker.cells) do cell:SetFrameLevel(picker:GetFrameLevel() + 1) end
     return picker
 end
 

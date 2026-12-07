@@ -2109,36 +2109,33 @@ do
     tick(0.05)
     assert(not d2.ready.shown, "the second check is over too")
 
-    -- the client's own icon: no second one; ForeverUI only places (out of combat) and fades it
+    -- the client's own icon: suppressed to alpha 0 while rfEnabled, ForeverUI draws its own accurate status
     local clientIcon = button:CreateTexture()
     clientIcon:Hide()
     button.readyCheckIcon = clientIcon
     RF.Restyle(d1)
     tick(0.05)
-    assert(clientIcon.points[1] and clientIcon.points[1][1] == "CENTER" and clientIcon.width == 16,
-        "the client's icon goes where the settings say")
+    assert(RF.ClientBadge(button, "ready") == clientIcon, "the client's ready icon is found")
     answer = { raid1 = "ready", raid2 = "waiting", raid3 = "waiting" }
     fire("READY_CHECK", "Member1", 30)
-    clientIcon:Show()   -- the client draws its own icon
+    clientIcon:Show()   -- the client tries to draw its own icon
     tick(0.05)
-    assert(not d1.ready.shown and not d2.ready.shown and RF.readyCheck.client, "no second icon over the client's")
-    assert(clientIcon.alpha == 1, "the client's icon is visible")
+    assert(d1.ready.shown and d2.ready.shown and not RF.readyCheck.client,
+        "ForeverUI draws its own ready icons even when the client icon is shown")
+    assert(clientIcon.alpha == 0, "the client's ready icon is suppressed to alpha 0")
     cfgB.rfReady = false
     RF.Apply()
     tick(0.05)
-    assert(clientIcon.alpha == 0, "turned off: the client's icon is faded")
+    assert(not d1.ready.shown and clientIcon.alpha == 0, "rfReady=false hides own icon and keeps client icon hidden")
+    cfgB.rfEnabled = false
+    RF.Apply()
+    tick(0.05)
+    assert(not d1.ready.shown and clientIcon.alpha == 1, "rfEnabled=false restores client ready icon alpha")
+    cfgB.rfEnabled = true
     cfgB.rfReady = true
-    combat = true
-    cfgB.rfReadyX = 6
     RF.Apply()
     tick(0.05)
-    assert(clientIcon.alpha == 1 and clientIcon.points[1][4] ~= 6, "in combat the client's icon is not moved")
-    combat = false
-    fire("PLAYER_REGEN_ENABLED")
-    tick(0.05)
-    assert(clientIcon.points[1][4] == 6, "moved after combat")
-    cfgB.rfReadyX = 0
-    RF.Apply()
+    assert(d1.ready.shown and clientIcon.alpha == 0, "rfEnabled=true suppresses client ready icon again")
     answer = {}
     fire("READY_CHECK_FINISHED")
     tick(RF.ReadyStay() + 0.5)
@@ -3886,25 +3883,27 @@ do
         assert(d2.ready:GetTexture() == RF.ReadyTexture("notready"),
             "isReady=0 in 3.3.5a means notready, not ready")
     end
+    -- Client ready icon on readyCheckIcon / readyCheckStatus / ignoreParentAlpha.readyCheckIcon is suppressed to alpha 0.
     local zeroClient = CompactRaidFrame1:CreateTexture()
     zeroClient:Show()
     zeroClient:SetAlpha(0)
     CompactRaidFrame1.readyCheckIcon = zeroClient
     RF.MarkReady()
     tick(0.05)
-    assert(d1.ready:IsShown(), "zero-alpha client readyCheckIcon does not suppress ForeverUI ready icon")
+    assert(d1.ready:IsShown() and zeroClient:GetAlpha() == 0,
+        "client readyCheckIcon is suppressed and ForeverUI ready icon stays shown")
     CompactRaidFrame1.readyCheckIcon = nil
     CompactRaidFrame1.foreverClientReady = nil
 
-    -- Client ready icon stored on readyCheckStatus hides ForeverUI's own ready icon.
     local statusIcon = CompactRaidFrame1:CreateTexture()
     statusIcon:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
     statusIcon:Show()
     CompactRaidFrame1.readyCheckStatus = statusIcon
     RF.MarkReady()
     tick(0.05)
-    assert(RF.ClientBadge(CompactRaidFrame1, "ready") == statusIcon and RF.readyCheck.client
-        and not d1.ready:IsShown(), "readyCheckStatus hides ForeverUI ready icon")
+    assert(RF.ClientBadge(CompactRaidFrame1, "ready") == statusIcon and not RF.readyCheck.client
+        and d1.ready:IsShown() and statusIcon:GetAlpha() == 0,
+        "readyCheckStatus is suppressed to alpha 0 while ForeverUI draws its own icon")
     CompactRaidFrame1.readyCheckStatus = nil
     CompactRaidFrame1.foreverClientReady = nil
     statusIcon:SetTexture(nil)
@@ -3913,7 +3912,7 @@ do
     tick(RF.ReadyStay() + 0.5)
     tick(0.05)
 
-    -- Unnamed child texture showing ReadyCheck-Ready is detected by RF.FindClientReady and hides all own ready icons.
+    -- Unnamed child texture showing ReadyCheck-Ready is detected by RF.FindClientReady and suppressed to alpha 0.
     local childHolder = CreateFrame("Frame", nil, CompactRaidFrame1)
     local childReady = childHolder:CreateTexture()
     childReady:SetTexture("Interface\\RaidFrame\\ReadyCheck-Ready")
@@ -3922,14 +3921,170 @@ do
     fire("READY_CHECK", "Member1", 30)
     tick(0.05)
     tick(0.05)
-    assert(RF.FindClientReady(CompactRaidFrame1) == childReady and RF.readyCheck.client
-        and not d1.ready:IsShown() and (not d2 or not d2.ready:IsShown()),
-        "unnamed child ReadyCheck texture hides all ForeverUI ready icons")
+    assert(RF.FindClientReady(CompactRaidFrame1) == childReady and not RF.readyCheck.client
+        and d1.ready:IsShown() and childReady:GetAlpha() == 0,
+        "unnamed child ReadyCheck texture is suppressed to alpha 0 while ForeverUI draws")
     childReady:Hide()
     CompactRaidFrame1.foreverClientReady = nil
     fire("READY_CHECK_FINISHED")
     tick(RF.ReadyStay() + 0.5)
     tick(0.05)
+
+    -- Regression 1: READY_CHECK_CONFIRM with isReady=nil and GetReadyCheckStatus="waiting" stays "waiting".
+    local rcStatus = {}
+    GetReadyCheckStatus = function(u) return rcStatus[u] end
+    rcStatus = { raid1 = "ready", raid2 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    fire("READY_CHECK_CONFIRM", "raid2", nil)
+    tick(0.05)
+    if d2 then
+        assert(d2.ready:GetTexture() == RF.ReadyTexture("waiting"),
+            "READY_CHECK_CONFIRM with isReady=nil does not turn waiting into notready")
+    end
+
+    -- Regression 2: READY_CHECK_CONFIRM with numeric id (3.3.5a format) and nil GetReadyCheckStatus uses isReady 1/0.
+    rcStatus = {}
+    fire("READY_CHECK_CONFIRM", 2, 1)
+    tick(0.05)
+    if d2 then
+        assert(d2.ready:GetTexture() == RF.ReadyTexture("ready"),
+            "numeric id with isReady=1 sets ready")
+    end
+    fire("READY_CHECK_CONFIRM", 2, 0)
+    tick(0.05)
+    if d2 then
+        assert(d2.ready:GetTexture() == RF.ReadyTexture("notready"),
+            "numeric id with isReady=0 sets notready")
+    end
+
+    -- Regression 3: READY_CHECK_FINISHED reads last-moment "ready" from GetReadyCheckStatus before turning waiting -> notready.
+    rcStatus = { raid1 = "ready", raid2 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    rcStatus.raid2 = "ready"
+    fire("READY_CHECK_FINISHED")
+    tick(0.05)
+    if d2 then
+        assert(d2.ready:GetTexture() == RF.ReadyTexture("ready"),
+            "READY_CHECK_FINISHED captures last-moment ready status before converting waiting")
+    end
+    rcStatus = {}
+    tick(RF.ReadyStay() + 0.5)
+    tick(0.05)
+
+    -- Regression 4: 5-man party check with numeric READY_CHECK_CONFIRM + Nozdor ignoreParentAlpha.readyCheckIcon showing NotReady.
+    inRaidN, inPartyN = 0, 4
+    local nozdorIcon = CreateFrame("Frame", nil, CompactRaidFrame1):CreateTexture()
+    nozdorIcon:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
+    nozdorIcon:Show()
+    CompactRaidFrame1.ignoreParentAlpha = { readyCheckIcon = nozdorIcon }
+    rcStatus = { raid1 = "ready", raid2 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    rcStatus.raid2 = "ready"
+    fire("READY_CHECK_CONFIRM", 1)
+    fire("READY_CHECK_CONFIRM", 2)
+    tick(0.05)
+    assert(d1.ready:IsShown() and d1.ready:GetTexture() == RF.ReadyTexture("ready"),
+        "member 1 shows ready during check")
+    if d2 then
+        assert(d2.ready:IsShown() and d2.ready:GetTexture() == RF.ReadyTexture("ready"),
+            "member 2 shows ready after numeric READY_CHECK_CONFIRM")
+    end
+    assert(nozdorIcon:GetAlpha() == 0 and RF.DescribeBadges():find("ignoreParentAlpha%.readyCheckIcon"),
+        "Nozdor ignoreParentAlpha.readyCheckIcon is suppressed and reported")
+    rcStatus = {}
+    fire("READY_CHECK_FINISHED")
+    tick(0.05)
+    assert(d1.ready:IsShown() and d1.ready:GetTexture() == RF.ReadyTexture("ready"),
+        "member 1 stays ready after READY_CHECK_FINISHED")
+    if d2 then
+        assert(d2.ready:IsShown() and d2.ready:GetTexture() == RF.ReadyTexture("ready"),
+            "member 2 stays ready after READY_CHECK_FINISHED even when client icon was NotReady")
+    end
+    CompactRaidFrame1.ignoreParentAlpha = nil
+    CompactRaidFrame1.foreverClientReady = nil
+    tick(RF.ReadyStay() + 0.5)
+    tick(0.05)
+
+    -- Regression 5: Non-leader in party and non-leader/non-assistant in raid do not get fake "?" or red crosses.
+    local savedPartyLeader, savedPartyLeaderIdx = IsPartyLeader, GetPartyLeaderIndex
+    local savedRaidLeader, savedRaidOfficer = IsRaidLeader, IsRaidOfficer
+
+    inRaidN, inPartyN = 0, 4
+    GetPartyLeaderIndex = function() return 1 end
+    IsPartyLeader = function() return nil end
+    CompactRaidFrame1.ignoreParentAlpha = { readyCheckIcon = nozdorIcon }
+    nozdorIcon:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
+    nozdorIcon:Show()
+    rcStatus = { raid1 = "ready", raid2 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    assert(not d1.ready:IsShown() and (not d2 or not d2.ready:IsShown()) and nozdorIcon:GetAlpha() == 0,
+        "non-leader party member shows no fake ready/waiting icons and suppresses client icon")
+    rcStatus = {}
+    fire("READY_CHECK_FINISHED")
+    tick(0.05)
+    assert(not d1.ready:IsShown() and (not d2 or not d2.ready:IsShown()) and nozdorIcon:GetAlpha() == 0,
+        "non-leader party member shows no fake red crosses after READY_CHECK_FINISHED")
+
+    -- If READY_CHECK_CONFIRM does arrive for a non-leader, confirmed ready is shown without turning others into NotReady.
+    rcStatus = { raid1 = "ready", raid2 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    rcStatus.raid1 = "ready"
+    fire("READY_CHECK_CONFIRM", 1, 1)
+    tick(0.05)
+    assert(d1.ready:IsShown() and d1.ready:GetTexture() == RF.ReadyTexture("ready")
+        and (not d2 or not d2.ready:IsShown()),
+        "non-leader shows confirmed ready without fake waiting on others")
+    rcStatus = {}
+    fire("READY_CHECK_FINISHED")
+    tick(0.05)
+    assert(d1.ready:IsShown() and d1.ready:GetTexture() == RF.ReadyTexture("ready")
+        and (not d2 or not d2.ready:IsShown()),
+        "non-leader keeps confirmed ready and never turns unconfirmed teammates into NotReady")
+    tick(RF.ReadyStay() + 0.5)
+    tick(0.05)
+
+    -- Non-leader/non-assistant in raid gets no fake icons; raid assistant does see full check.
+    inRaidN, inPartyN = 10, 0
+    IsRaidLeader = function() return nil end
+    IsRaidOfficer = function() return nil end
+    rcStatus = { raid1 = "ready", raid2 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    assert(not d1.ready:IsShown() and (not d2 or not d2.ready:IsShown()),
+        "non-leader/non-assistant in raid shows no fake waiting icons")
+    rcStatus = {}
+    fire("READY_CHECK_FINISHED")
+    tick(0.05)
+    assert(not d1.ready:IsShown() and (not d2 or not d2.ready:IsShown()),
+        "non-leader/non-assistant in raid shows no fake red crosses after READY_CHECK_FINISHED")
+
+    IsRaidOfficer = function() return 1 end
+    rcStatus = { raid1 = "ready", raid2 = "waiting" }
+    fire("READY_CHECK", "Member1", 30)
+    tick(0.05)
+    assert(d1.ready:IsShown() and d1.ready:GetTexture() == RF.ReadyTexture("ready")
+        and (not d2 or (d2.ready:IsShown() and d2.ready:GetTexture() == RF.ReadyTexture("waiting"))),
+        "raid assistant sees ready and waiting icons")
+    rcStatus.raid2 = "ready"
+    fire("READY_CHECK_CONFIRM", 2, 1)
+    tick(0.05)
+    if d2 then
+        assert(d2.ready:GetTexture() == RF.ReadyTexture("ready"), "raid assistant sees confirmed ready")
+    end
+    rcStatus = {}
+    fire("READY_CHECK_FINISHED")
+    tick(RF.ReadyStay() + 0.5)
+    tick(0.05)
+
+    CompactRaidFrame1.ignoreParentAlpha = nil
+    CompactRaidFrame1.foreverClientReady = nil
+    IsPartyLeader, GetPartyLeaderIndex = savedPartyLeader, savedPartyLeaderIdx
+    IsRaidLeader, IsRaidOfficer = savedRaidLeader, savedRaidOfficer
 
     GetNumRaidMembers, GetNumPartyMembers = savedRaidNum, savedPartyNum
     UnitName, UnitIsAFK, UnitIsConnected = savedUnitName, savedUnitIsAFK, savedUnitIsConnected

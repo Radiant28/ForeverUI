@@ -62,6 +62,20 @@ for index, name in ipairs(names) do
     if index > 1 then button:SetPoint("BOTTOMLEFT", _G[names[index - 1] .. "MicroButton"], "BOTTOMRIGHT", -3, 0) end
 end
 
+-- Dead zone: the main menu button carries the client's latency bar frame (mouse on, no scripts); a child with its
+-- own OnEnter keeps the mouse.
+function P:GetChildren() return unpack(rawget(self, "children") or {}) end
+function P:IsMouseEnabled() return self.mouse == true end
+function P:EnableMouse(on) self.mouse = on and true or false end
+function P:GetScript(n) local s = rawget(self, "scripts"); return s and s[n] end
+function P:GetObjectType() return "Frame" end
+local perf = new("MainMenuBarPerformanceBarFrame", MainMenuMicroButton)
+perf.mouse = true
+local tipped = new(nil, MainMenuMicroButton)
+tipped.mouse = true
+tipped:SetScript("OnEnter", noop)
+MainMenuMicroButton.children = { perf, tipped }
+
 local login
 local frames = {}
 local create = CreateFrame
@@ -69,6 +83,8 @@ function CreateFrame(...) local f = create(...); frames[#frames + 1] = f; return
 assert(loadfile("MicroMenu.lua"))("ForeverUI", ui)
 frames[1].scripts.OnEvent(frames[1], "PLAYER_LOGIN")
 local watch = frames[2]
+assert(perf.mouse == false, "latency bar frame lets the hover through to the main menu button")
+assert(tipped.mouse == true, "a child with its own OnEnter keeps the mouse")
 
 -- The Store button appears later (client patch) and is picked up by the watcher.
 local store = new("StoreMicroButton", UIParent)
@@ -102,5 +118,79 @@ assert(StoreMicroButton:GetNormalTexture().texture:find("Micro%-Color"), "Classi
 StoreMicroButton:SetNormalTexture("Interface\\Store\\Stock")
 assert(StoreMicroButton:GetNormalTexture().texture:find("Micro%-Color"), "late client texture in Classic")
 assert(EncounterJournalMicroButton.w == 28, "Classic size back")
+-- Classic spacing: measured between the visible plates (24.47 px of the 27 px plate); 0 = plates touch.
+local plate = 27 * 58 / 64
+_, relative, _, x = StoreMicroButton:GetPoint(1)
+assert(relative == HelpMicroButton and math.abs(x - (plate - 28)) < 1e-6, "Classic plates touch by default")
+-- The spacing is fixed now (the sliders are gone, 2026-12-07): an old saved gap changes nothing.
+settings.microGapClassic = 2
+ui.MicroMenu.ApplyLayout()
+_, _, _, x = SpellbookMicroButton:GetPoint(1)
+assert(math.abs(x - (plate - 28)) < 1e-6, "Classic gap fixed: an old saved value is ignored")
+assert(CharacterMicroButton:GetNumPoints() == 0, "the first button is left to Edit Mode")
 
-print("MicroMenu OK: Retail Store and Adventure Guide icons, late store texture, spacing, Classic restore")
+-- Size: fixed 110 % written into the micro menu's Edit Mode entry on every login; old keys dropped.
+assert(settings.editLayout.CharacterMicroButton.scale == 1.1, "110 % at login")
+assert(settings.microScale105 == nil and settings.microScale110 == nil and settings.microSpacing == nil,
+    "old size and spacing keys dropped")
+settings.editLayout.CharacterMicroButton.scale = 1.5
+ui.MicroMenu.ApplyScale()
+assert(settings.editLayout.CharacterMicroButton.scale == 1.1, "a changed scale goes back to 110 %")
+
+-- Edit Mode scales the first button a frame after login (or the client moves it back): the row is centred again
+-- on the next frame, after combat if needed; the row's own move does not queue another pass.
+local recentre = ui.MicroMenu.recentre
+local centred, realCentre = 0, ui.MicroMenu.Centre
+ui.MicroMenu.Centre = function() centred = centred + 1 end
+recentre.scripts.OnUpdate = nil
+CharacterMicroButton:SetScale(1.05)
+assert(recentre.scripts.OnUpdate, "scale queues a centring pass")
+recentre.scripts.OnUpdate(recentre, 0)
+assert(centred == 1 and not recentre.scripts.OnUpdate, "centred once on the next frame")
+CharacterMicroButton:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 552, 2)
+local combat = true
+InCombatLockdown = function() return combat end
+recentre.scripts.OnUpdate(recentre, 0)
+assert(centred == 1, "not in combat")
+combat = false
+recentre.scripts.OnEvent(recentre, "PLAYER_REGEN_ENABLED")
+recentre.scripts.OnUpdate(recentre, 0)
+assert(centred == 2, "centred after combat")
+ui.MicroMenu.centring = true
+CharacterMicroButton:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 560, 2)
+assert(not recentre.scripts.OnUpdate, "own move queues nothing")
+ui.MicroMenu.centring = false
+ui.MicroMenu.Centre = realCentre
+
+-- Centre with geometry: 12 buttons 28 px wide every 25 px from the first button's x; the page number ends at 100,
+-- the bags start at 500. The row's centre lands one screen pixel (768 / 1080) left of 300, the first button one
+-- pixel below its client y, and repeated passes or a client reset do not add the nudge twice.
+local pixel = 768 / 1080
+function GetCVar(name) if name == "gxResolution" then return "1920x1080" end end
+function P:IsShown() return self.shown end
+function P:GetEffectiveScale() return 1 end
+local order = {}
+for index, name in ipairs(names) do order[_G[name .. "MicroButton"]] = index end
+order[StoreMicroButton] = #names + 1
+local function firstX() local p = CharacterMicroButton.points[1]; return p and p[4] or 0 end
+function P:GetLeft() local i = order[self]; if i then return firstX() + (i - 1) * 25 end end
+function P:GetRight() local i = order[self]; if i then return firstX() + (i - 1) * 25 + 28 end end
+MainMenuBarPageNumber = { GetRight = function() return 100 end, GetEffectiveScale = function() return 1 end }
+CharacterBag3Slot = { GetLeft = function() return 500 end, GetEffectiveScale = function() return 1 end }
+local function rowCentre() return (CharacterMicroButton:GetLeft() + StoreMicroButton:GetRight()) / 2 end
+CharacterMicroButton:ClearAllPoints()
+CharacterMicroButton:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 552, 2)
+for _ = 1, 3 do
+    ui.MicroMenu.Centre()
+    assert(math.abs(rowCentre() - (300 - 2 * pixel)) < 1e-6, "row two pixels left of the centre")
+    local _, _, _, _, y = CharacterMicroButton:GetPoint(1)
+    assert(CharacterMicroButton:GetNumPoints() == 1 and math.abs(y - (2 - pixel)) < 1e-6, "one pixel down, once")
+end
+CharacterMicroButton:ClearAllPoints()
+CharacterMicroButton:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 552, 2)
+ui.MicroMenu.Centre()
+local _, _, _, _, resetY = CharacterMicroButton:GetPoint(1)
+assert(math.abs(rowCentre() - (300 - 2 * pixel)) < 1e-6 and math.abs(resetY - (2 - pixel)) < 1e-6,
+    "client reset: nudged again from the new point")
+
+print("MicroMenu OK: Retail Store and Adventure Guide icons, late store texture, spacing, Classic restore, fixed Classic gap, fixed 110 %, re-centre after scale, 2 px left, 1 px down, no dead zone on the main menu button")

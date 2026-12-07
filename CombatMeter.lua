@@ -31,14 +31,14 @@ local sprites = {
     WARLOCK = { 390, 518, 378, 506 },
     WARRIOR = { 520, 648, 378, 506 },
 }
--- { data kind (1 damage, 2 healing, 3 threat), title, show the rate first }
+-- { data kind (1 damage, 2 healing, 3 threat), title, show the rate first, icon of the metric menu }
 local THREAT = 3
 local modes = {
-    { 1, ru and "Урона нанесено" or "Damage done" },
-    { 1, ru and "Урона в сек." or "Damage per second", true },
-    { 2, ru and "Исцелено" or "Healing done" },
-    { 2, ru and "Ед. здоровья в сек." or "Healing per second", true },
-    { THREAT, ru and "Угроза" or "Threat" },
+    { 1, ru and "Урона нанесено" or "Damage done", nil, "Interface\\Icons\\Ability_MeleeDamage" },
+    { 1, ru and "Урона в сек." or "Damage per second", true, "Interface\\Icons\\Spell_Fire_FlameBolt" },
+    { 2, ru and "Исцелено" or "Healing done", nil, "Interface\\Icons\\Spell_Holy_FlashHeal" },
+    { 2, ru and "Ед. здоровья в сек." or "Healing per second", true, "Interface\\Icons\\Spell_Holy_Renew" },
+    { THREAT, ru and "Угроза" or "Threat", nil, "Interface\\Icons\\Ability_Physical_Taunt" },
 }
 local demoDamage = {
     { name = "Jamato Stormcaller", class = "SHAMAN", total = 2647 },
@@ -76,6 +76,8 @@ local dockPoints = { LEFT = true, RIGHT = true, TOP = true, BOTTOM = true }
 local windows, pool, byKey = {}, {}, {}
 local editor = ForeverStockUIEditMode
 local listeners = {}
+-- The spell breakdown window (one, built on the first click on a player's bar).
+local breakdown, openBreakdown
 
 local function shown(region, visible)
     if visible then region:Show() else region:Hide() end
@@ -181,6 +183,9 @@ local function rowTooltip(row)
             local spell = spells[i]
             GameTooltip:AddDoubleLine(spell.name, numberText(spell.total), 1, 1, 1, 1, 1, 1)
         end
+        if #spells > 0 then
+            GameTooltip:AddLine(ru and "Щелчок — все заклинания" or "Click: every spell", 0.6, 0.6, 0.6)
+        end
     end
     GameTooltip:Show()
 end
@@ -205,7 +210,7 @@ local function makeRow(parent)
     row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
     row:SetScript("OnEnter", rowTooltip)
-    row:SetScript("OnClick", rowTooltip)
+    row:SetScript("OnClick", function(self) openBreakdown(self) end)
     row:SetScript("OnLeave", GameTooltip_Hide)
     row:Hide()
     return row
@@ -316,10 +321,30 @@ local function sessionLabel(id)
     return ru and "Т" or "C"
 end
 
+-- The fight list of the session menu: the fight going on first, then the ended ones, newest first; 10 at most, so
+-- when a fight starts the oldest one leaves the list and the new one is number 1.
+local HISTORY = 10
+local fights = {}
+local function fightList()
+    wipe(fights)
+    local live = data.GetSegment(0)
+    if live and data.IsLive and data.IsLive(live) then fights[1] = live end
+    for _, segment in ipairs(data.history) do
+        if #fights >= HISTORY then break end
+        if segment ~= fights[1] then fights[#fights + 1] = segment end
+    end
+    return fights
+end
+
 local function currentSegment(window)
     if window.segment then
-        for _, segment in ipairs(data.history) do
-            if segment == window.segment then return segment end
+        for i, segment in ipairs(fightList()) do
+            if segment == window.segment then
+                -- The button shows the fight's number, which grows as new fights come.
+                local label = tostring(i)
+                if window.sessionText:GetText() ~= label then window.sessionText:SetText(label) end
+                return segment
+            end
         end
         window.segment, window.offset = nil, 0
         window.sessionText:SetText(sessionLabel(window.config.session))
@@ -383,16 +408,41 @@ local function sortByRate(a, b)
     return ra > rb
 end
 
+-- Fills window.actors with the window's rows sorted as shown (never the demo rows); returns the threat target's name.
+local function collect(window)
+    local mode = modes[window.config.mode]
+    local actors = window.actors
+    wipe(actors)
+    local mob
+    if mode[1] == THREAT then
+        window.threatPool = window.threatPool or {}
+        mob = collectThreat(actors, window.threatPool)
+    else
+        local combat = currentSegment(window)
+        if combat ~= window.combat then window.combat, window.offset = combat, 0 end
+        window.duration = data.GetDuration(combat)
+        if combat then
+            for _, actor in pairs(combat[mode[1]]) do actors[#actors + 1] = actor end
+        end
+    end
+    if mode[3] and mode[1] ~= THREAT then
+        sortWindow = window
+        table.sort(actors, sortByRate)
+        sortWindow = nil
+    else
+        table.sort(actors, sortActors)
+    end
+    return mob
+end
+
 local function refresh(window)
     if not window:IsShown() then return end
     updateHeader(window)
     if window.config.collapsed then return end
     local mode = modes[window.config.mode]
     local actors = window.actors
-    wipe(actors)
+    local mob = collect(window)
     if mode[1] == THREAT then
-        window.threatPool = window.threatPool or {}
-        local mob = collectThreat(actors, window.threatPool)
         local title = mob and (mode[2] .. ": " .. mob) or mode[2]
         if window.titleText ~= title then
             window.titleText = title
@@ -401,20 +451,7 @@ local function refresh(window)
         window.empty:SetText(mob and (ru and "Нет угрозы" or "No threat")
             or (ru and "Нет враждебной цели" or "No hostile target"))
     else
-        local combat = currentSegment(window)
-        if combat ~= window.combat then window.combat, window.offset = combat, 0 end
-        window.duration = data.GetDuration(combat)
-        if combat then
-            for _, actor in pairs(combat[mode[1]]) do actors[#actors + 1] = actor end
-        end
         window.empty:SetText(ru and "Нет данных о бое" or "No combat data")
-    end
-    if mode[3] and mode[1] ~= THREAT then
-        sortWindow = window
-        table.sort(actors, sortByRate)
-        sortWindow = nil
-    else
-        table.sort(actors, sortActors)
     end
     if #actors == 0 and editor and editor:IsShown() then
         window.duration = 29
@@ -444,6 +481,7 @@ local function updateRows(window, previewRows)
     local font = type(NUMBERFONT) == "string" and NUMBERFONT or STANDARD_TEXT_FONT
     local fill = ui.MediaPath("meterbar", settings.meterBarTexture, true) or ui.MediaPath("meterbar", 1, true)
     for index, row in ipairs(window.rows) do
+        row.owner = window
         local y = -rowInset - (index - 1) * step - (step - rowGap() - height) / 2
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", window.content, "TOPLEFT", rowInset, y)
@@ -883,6 +921,392 @@ local function setWindowScale(window, value)
     if ui.RefreshEditLayout then ui.RefreshEditLayout() end
 end
 
+---------------------------------------------------------------------------------------------------
+-- Spell breakdown, as Details' player window: a click on a player's bar opens their spells as bars, the biggest
+-- first, with the total, the per-second value (same divisor as the player's row) and the share of the player's
+-- total; the tooltip of a spell shows hits, critical hits, the average and the biggest hit. The window follows the
+-- fight its meter window shows and refreshes with it.
+---------------------------------------------------------------------------------------------------
+local BREAKDOWN_WIDTH, BREAKDOWN_ROWS, BREAKDOWN_SUMMARY = 340, 12, 20
+local meleeIcon = "Interface\\Icons\\INV_Sword_04"
+
+local function spellIcon(id)
+    if id == 0 then return meleeIcon end
+    local icon = id and GetSpellInfo and select(3, GetSpellInfo(id))
+    return icon or "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+local function percentText(part, whole)
+    return fixed(whole > 0 and part / whole * 100 or 0, 1) .. "%"
+end
+
+local function spellTooltip(row)
+    local spell = row.spell
+    if not spell then return end
+    GameTooltip:SetOwner(row, "ANCHOR_TOPLEFT")
+    GameTooltip:SetText(spell.name, 1, 0.82, 0)
+    GameTooltip:AddLine(row.value:GetText(), 1, 1, 1)
+    local hits = spell.hits or 0
+    if hits > 0 then
+        local healing = breakdown and breakdown.kind == 2
+        GameTooltip:AddDoubleLine(healing and (ru and "Исцелений" or "Heals") or (ru and "Попаданий" or "Hits"),
+            tostring(hits), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine(ru and "Критических" or "Critical",
+            (spell.crits or 0) .. " (" .. percentText(spell.crits or 0, hits) .. ")", 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine(ru and "В среднем" or "Average", numberText(spell.total / hits), 1, 0.82, 0, 1, 1, 1)
+        GameTooltip:AddDoubleLine(ru and "Самое большое" or "Biggest", numberText(spell.max or 0), 1, 0.82, 0, 1, 1, 1)
+    end
+    GameTooltip:Show()
+end
+
+local function renderBreakdown(b)
+    local list, limit = b.list, b.visible or 0
+    b.offset = math.min(math.max(0, #list - limit), math.max(0, b.offset))
+    local top = list[1] and list[1].total or 1
+    if top <= 0 then top = 1 end
+    local whole = b.actor and b.actor.total or 0
+    local color = b.actor and RAID_CLASS_COLORS and RAID_CLASS_COLORS[b.actor.class]
+    local r, g, bl = color and color.r or 0.72, color and color.g or 0.64, color and color.b or 0.43
+    local fillWidth = b:GetWidth() - 2 * (rowInset + fillInset)
+    for i, row in ipairs(b.rows) do
+        local rank = i + b.offset
+        local spell = i <= limit and list[rank]
+        row.spell = spell or nil
+        if spell then
+            row.name:SetText(("%d. %s"):format(rank, spell.name))
+            row.value:SetText(formatValues(spell.total, b.time, b.rated) .. "  " .. percentText(spell.total, whole))
+            row.value:SetTextColor(1, 1, 1)
+            row.icon:SetTexture(spellIcon(spell.id))
+            row.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            row.fill:SetVertexColor(r, g, bl)
+            row.fill:SetWidth(math.max(1, fillWidth * spell.total / top))
+            row:Show()
+        else
+            row:Hide()
+        end
+    end
+    shown(b.empty, #list == 0)
+end
+
+local function refreshBreakdown()
+    local b = breakdown
+    if not b or not b:IsShown() then return end
+    -- Follows the fight its meter window shows while that window still shows the same kind.
+    local source = b.source
+    local mode = source and not source.removed and modes[source.config.mode]
+    if mode and mode[1] == b.kind then
+        if source.combat then b.segment = source.combat end
+        b.rated = mode[3]
+    end
+    local segment = b.segment
+    local actor = segment and segment[b.kind] and segment[b.kind][b.guid]
+    b.actor = actor
+    wipe(b.list)
+    if actor and actor.spells then
+        for _, spell in pairs(actor.spells) do b.list[#b.list + 1] = spell end
+    end
+    table.sort(b.list, sortActors)
+    local clock = b.clock
+    clock.combat, clock.duration = segment, data.GetDuration(segment)
+    b.time = actor and actorTime(actor, clock) or 0
+    if actor then
+        b.summary:SetText((ru and "Всего: " or "Total: ") .. formatValues(actor.total, b.time, b.rated)
+            .. (ru and ", время: " or ", time: ") .. math.floor(b.time + 0.5) .. (ru and " с" or " s"))
+    else
+        b.summary:SetText("")
+    end
+    local want = math.max(1, math.min(BREAKDOWN_ROWS, #b.list))
+    if b.visible ~= want then
+        b.visible = want
+        b:SetHeight(headerHeight + BREAKDOWN_SUMMARY + want * rowStep() + rowPadding)
+        updateRows(b, want)
+        for _, row in ipairs(b.rows) do
+            if not row.spellRow then
+                row.spellRow = true
+                row:EnableMouse(true)
+                row:SetScript("OnEnter", spellTooltip)
+                row:SetScript("OnClick", nil)
+            end
+        end
+    end
+    renderBreakdown(b)
+end
+
+local function buildBreakdown()
+    local b = CreateFrame("Frame", "ForeverStockUIMeterBreakdown", UIParent)
+    b:SetFrameStrata("MEDIUM")
+    b:SetClampedToScreen(true)
+    b:SetMovable(true)
+    b:EnableMouse(true)
+    b:EnableMouseWheel(true)
+    b:SetWidth(BREAKDOWN_WIDTH)
+    b:Hide()
+    b.rows, b.list, b.offset, b.clock = {}, {}, 0, {}
+    local header = CreateFrame("Frame", nil, b)
+    header:SetPoint("TOPLEFT")
+    header:SetPoint("TOPRIGHT")
+    header:SetHeight(headerHeight)
+    header:EnableMouse(true)
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function() b:StartMoving() end)
+    header:SetScript("OnDragStop", function()
+        b:StopMovingOrSizing()
+        b:SetUserPlaced(false)
+    end)
+    local art = header:CreateTexture(nil, "ARTWORK")
+    sprite(art, "header")
+    art:SetAllPoints(header)
+    local W = ui.Widgets
+    local close
+    if W and W.CloseButton then
+        close = W.CloseButton(header, function() b:Hide() end, 20)
+    else
+        close = CreateFrame("Button", nil, header)
+        close:SetSize(20, 20)
+        close:SetScript("OnClick", function() b:Hide() end)
+    end
+    close:SetPoint("RIGHT", header, "RIGHT", -6, headerButtonLift)
+    b.close = close
+    b.title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    b.title:SetPoint("LEFT", header, "LEFT", 8, 0)
+    b.title:SetPoint("RIGHT", close, "LEFT", -4, -headerButtonLift)
+    b.title:SetJustifyH("LEFT")
+    b.title:SetWordWrap(false)
+    local body = CreateFrame("Frame", nil, b)
+    body:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, 0)
+    body:SetPoint("BOTTOMRIGHT")
+    b.background = body:CreateTexture(nil, "BACKGROUND")
+    b.background:SetAllPoints(body)
+    b.summary = body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    b.summary:SetPoint("TOPLEFT", 6, -4)
+    b.summary:SetPoint("TOPRIGHT", -6, -4)
+    b.summary:SetJustifyH("LEFT")
+    b.summary:SetWordWrap(false)
+    b.content = CreateFrame("Frame", nil, body)
+    b.content:SetPoint("TOPLEFT", body, "TOPLEFT", 0, -BREAKDOWN_SUMMARY)
+    b.content:SetPoint("BOTTOMRIGHT")
+    b.empty = b.content:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    b.empty:SetPoint("CENTER")
+    b.empty:SetText(ru and "В этом бою у игрока нет данных" or "No data for this player in this fight")
+    b:SetScript("OnMouseWheel", function(self, delta)
+        self.offset = self.offset - delta
+        renderBreakdown(self)
+    end)
+    -- Escape closes it, as other windows.
+    if type(UISpecialFrames) == "table" then table.insert(UISpecialFrames, b:GetName()) end
+    updateBackground(b.background)
+    breakdown = b
+    return b
+end
+
+-- Beside the meter window (or its whole group): on the left when there is room, else on the right.
+local function placeBreakdown(b, window)
+    local left, right, top = unitEdges(window.group or window)
+    b:ClearAllPoints()
+    if not left then
+        b:SetPoint("CENTER", UIParent, "CENTER")
+        return
+    end
+    local ratio = ratioToParent(b)
+    if left - BREAKDOWN_WIDTH * ratio - 4 >= 0 then
+        b:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", (left - 4) / ratio, top / ratio)
+    else
+        b:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (right + 4) / ratio, top / ratio)
+    end
+end
+
+-- A click on a player's bar; a second click on the same player closes the window. Threat and demo rows have no
+-- spells: the click only shows their tooltip, as before.
+function openBreakdown(row)
+    local actor, window = row.actor, row.owner
+    local mode = window and window.config and modes[window.config.mode]
+    local combat = window and window.combat
+    if not actor or not actor.spells or not mode or mode[1] == THREAT or not combat then return rowTooltip(row) end
+    local kind, guid = mode[1], nil
+    for key, candidate in pairs(combat[kind]) do
+        if candidate == actor then guid = key break end
+    end
+    if not guid then return rowTooltip(row) end
+    local b = breakdown or buildBreakdown()
+    if b:IsShown() and b.guid == guid and b.kind == kind and b.segment == combat then
+        b:Hide()
+        return
+    end
+    b.guid, b.kind, b.segment, b.source, b.rated, b.offset, b.visible = guid, kind, combat, window, mode[3], 0, nil
+    local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[actor.class]
+    b.title:SetText(actor.name .. ": " .. modes[kind == 2 and 3 or 1][2])
+    b.title:SetTextColor(color and color.r or 1, color and color.g or 0.82, color and color.b or 0)
+    b:SetScale(window:GetScale())
+    b:Show()
+    placeBreakdown(b, window)
+    refreshBreakdown()
+end
+
+---------------------------------------------------------------------------------------------------
+-- Report to chat (as Details): a title with the metric and the fight, then the window's top rows (rank, name,
+-- value as shown and the share of the whole), meterReportLines of them, into the chosen chat channel.
+---------------------------------------------------------------------------------------------------
+local REPORT_COUNTS = { 3, 5, 10, 15, 25 }
+local reportChannels = {
+    { "SAY", ru and "Сказать" or "Say" },
+    { "PARTY", ru and "Группа" or "Party" },
+    { "RAID", ru and "Рейд" or "Raid" },
+    { "BATTLEGROUND", ru and "Поле боя" or "Battleground" },
+    { "GUILD", ru and "Гильдия" or "Guild" },
+    { "OFFICER", ru and "Офицеры" or "Officers" },
+    { "WHISPER", ru and "Шёпот цели" or "Whisper target" },
+}
+
+local function clockText(seconds)
+    seconds = math.floor(seconds or 0)
+    return ("%02d:%02d"):format(math.floor(seconds / 60), seconds % 60)
+end
+
+local function channelReady(channel)
+    if channel == "PARTY" then return GetNumPartyMembers() > 0 or GetNumRaidMembers() > 0 end
+    if channel == "RAID" then return GetNumRaidMembers() > 0 end
+    if channel == "BATTLEGROUND" then
+        local _, kind
+        if IsInInstance then _, kind = IsInInstance() end
+        return kind == "pvp"
+    end
+    if channel == "GUILD" or channel == "OFFICER" then return IsInGuild() and true or false end
+    if channel == "WHISPER" then
+        return UnitIsPlayer("target") and not UnitIsUnit("target", "player") and true or false
+    end
+    return true
+end
+
+local function reportCount()
+    return math.max(1, math.min(25, math.floor(tonumber(settings.meterReportLines) or 5)))
+end
+
+local function reportLines(window, count)
+    local mode = modes[window.config.mode]
+    local mob = collect(window)
+    local actors, lines = window.actors, {}
+    if #actors == 0 then return lines end
+    if mode[1] == THREAT then
+        lines[1] = ("ForeverUI: %s — %s"):format(mode[2], mob or "?")
+    else
+        local fight = window.combat == data.GetSegment(-1) and (ru and "Все бои" or "Overall")
+            or window.combat.name or (ru and "Бой" or "Fight")
+        lines[1] = ("ForeverUI: %s — %s [%s]"):format(mode[2], fight, clockText(window.duration))
+    end
+    local whole = 0
+    for _, actor in ipairs(actors) do whole = whole + actor.total end
+    for i = 1, math.min(count, #actors) do
+        local actor = actors[i]
+        local value
+        if mode[1] == THREAT then
+            value = threatText(actor)
+        else
+            value = formatValues(actor.total, actorTime(actor, window), mode[3]) .. ", "
+                .. percentText(actor.total, whole)
+        end
+        lines[#lines + 1] = ("%d. %s %s"):format(i, actor.name, value)
+    end
+    return lines
+end
+
+local function sendReport(window, channel)
+    local lines = reportLines(window, reportCount())
+    -- collect() dropped the demo rows of Edit Mode: draw the window again.
+    refresh(window)
+    local say = ui.Print or print
+    if #lines == 0 then
+        say(ru and "Нечего отправить: в окне нет данных." or "Nothing to report: the window has no data.")
+        return
+    end
+    if not channelReady(channel) then
+        say(ru and "Этот канал сейчас недоступен." or "That channel is not available now.")
+        return
+    end
+    local target = channel == "WHISPER" and UnitName("target") or nil
+    for _, line in ipairs(lines) do SendChatMessage(line, channel, nil, target) end
+end
+
+local function setReportCount(count)
+    if ui.SetOption then ui.SetOption("meter", "meterReportLines", count) end
+    settings.meterReportLines = count
+end
+
+-- Submenu (the client menu has two levels only): the channels, then how many lines.
+local function reportMenu(window)
+    local list = { { text = ru and "Куда" or "Where", isTitle = true, notCheckable = true } }
+    for _, channel in ipairs(reportChannels) do
+        local key = channel[1]
+        list[#list + 1] = { text = channel[2], notCheckable = true, disabled = not channelReady(key),
+            func = function() sendReport(window, key) end }
+    end
+    list[#list + 1] = { text = ru and "Сколько строк" or "How many lines", isTitle = true, notCheckable = true }
+    local current = reportCount()
+    for _, count in ipairs(REPORT_COUNTS) do
+        list[#list + 1] = { text = tostring(count), checked = current == count,
+            func = function() setReportCount(count) end }
+    end
+    return list
+end
+
+-- A menu line with an icon before its text.
+local function iconText(icon, text)
+    return "|T" .. icon .. ":16:16:0:0|t " .. text
+end
+
+-- Menus of the header buttons close on a mouse press anywhere outside them (the 3.3.5 menu only closes on its own
+-- timer). A watcher polls the buttons while the menu is shown, as the bag search box does; a press on the button that
+-- opened the menu is left to the button itself (its click closes the menu in openMenu).
+local menuWatch = CreateFrame("Frame")
+menuWatch:Hide()
+local menuAnchor, menuWasDown
+
+local function mouseDown()
+    if not IsMouseButtonDown then return false end
+    return (IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")
+        or IsMouseButtonDown("MiddleButton")) and true or false
+end
+
+local function mouseOn(frame)
+    if not frame or not frame:IsVisible() then return false end
+    if frame.IsMouseOver then return frame:IsMouseOver() and true or false end
+    return MouseIsOver and MouseIsOver(frame) and true or false
+end
+
+local function overMenu()
+    for level = 1, UIDROPDOWNMENU_MAXLEVELS or 2 do
+        if mouseOn(_G["DropDownList" .. level]) then return true end
+    end
+    return mouseOn(menuAnchor)
+end
+
+menuWatch:SetScript("OnUpdate", function(self)
+    local list = DropDownList1
+    if not list or not list:IsShown() then
+        self:Hide()
+        return
+    end
+    local down = mouseDown()
+    if down and not menuWasDown and not overMenu() then
+        CloseDropDownMenus()
+        self:Hide()
+    end
+    menuWasDown = down
+end)
+
+-- A second click on the button that opened the menu closes it (the client's own toggle does not on Nozdor).
+local function openMenu(items, anchor)
+    local list = DropDownList1
+    if list and list:IsShown() and menuAnchor == anchor and menuWatch:IsShown() then
+        CloseDropDownMenus()
+        menuWatch:Hide()
+        menuAnchor = nil
+        return
+    end
+    EasyMenu(items, dropdown, anchor, 0, 0, "MENU")
+    menuAnchor, menuWasDown = anchor, mouseDown()
+    menuWatch:Show()
+end
+
 local function changeMode(window, index)
     window.config.mode, window.offset = index, 0
     window.titleText = modes[index][2]
@@ -894,10 +1318,10 @@ end
 local function modeMenu(window, anchor)
     local items = {}
     for i, mode in ipairs(modes) do
-        items[i] = { text = mode[2], checked = i == window.config.mode,
+        items[i] = { text = iconText(mode[4], mode[2]), checked = i == window.config.mode,
             func = function() changeMode(window, i) end }
     end
-    EasyMenu(items, dropdown, anchor, 0, 0, "MENU")
+    openMenu(items, anchor)
 end
 
 local function sessionMenu(window, anchor)
@@ -915,11 +1339,17 @@ local function sessionMenu(window, anchor)
         item(ru and "Текущий бой" or "Current fight", sessionLabel(0), 0),
         item(ru and "Все бои" or "Overall", sessionLabel(-1), -1),
     }
-    for i, combat in ipairs(data.history) do
-        local label = combat.name or (ru and "Бой" or "Fight")
-        items[#items + 1] = item(i .. ". " .. label, tostring(i), nil, combat)
+    local list = fightList()
+    if #list > 0 then
+        items[#items + 1] = { text = ru and "Последние бои" or "Recent fights", isTitle = true, notCheckable = true }
     end
-    EasyMenu(items, dropdown, anchor, 0, 0, "MENU")
+    for i, combat in ipairs(list) do
+        local label = ("%d. %s [%s]"):format(i, combat.name or (ru and "Бой" or "Fight"),
+            clockText(data.GetDuration(combat)))
+        if data.IsLive(combat) then label = label .. (ru and " — идёт" or " — in progress") end
+        items[#items + 1] = item(label, tostring(i), nil, combat)
+    end
+    openMenu(items, anchor)
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -990,22 +1420,27 @@ local function buildFrame(key)
             scales[#scales + 1] = { text = percent .. "%", checked = window:GetScale() == percent / 100,
                 func = function() setWindowScale(window, percent / 100) end }
         end
-        EasyMenu({
-            { text = ru and "Настройки" or "Settings", notCheckable = true, func = function()
-                ui.OpenOptions(options)
-            end },
-            { text = ru and "Масштаб окна" or "Window scale", hasArrow = true, notCheckable = true, menuList = scales },
-            { text = ru and "Новое окно" or "New window", notCheckable = true, disabled = #windows >= maxWindows,
+        openMenu({
+            { text = iconText("Interface\\Icons\\INV_Misc_Gear_01", ru and "Настройки" or "Settings"),
+                notCheckable = true, func = function() ui.OpenOptions(options) end },
+            { text = iconText("Interface\\ChatFrame\\UI-ChatIcon-Chat-Up", ru and "Отправить в чат" or "Report to chat"),
+                hasArrow = true, notCheckable = true, menuList = reportMenu(window) },
+            { text = iconText("Interface\\Icons\\INV_Misc_Spyglass_02", ru and "Масштаб окна" or "Window scale"),
+                hasArrow = true, notCheckable = true, menuList = scales },
+            { text = iconText("Interface\\Icons\\Spell_ChargePositive", ru and "Новое окно" or "New window"),
+                notCheckable = true, disabled = #windows >= maxWindows,
                 func = function() createMeter(window.config.mode) end },
-            { text = ru and "Удалить это окно" or "Delete this window", notCheckable = true, func = function()
-                removeMeter(window.key)
-            end },
-            { text = ru and "Сбросить статистику" or "Reset statistics", notCheckable = true, func = function()
+            { text = iconText("Interface\\Buttons\\UI-GroupLoot-Pass-Up", ru and "Удалить это окно" or "Delete this window"),
+                notCheckable = true, func = function() removeMeter(window.key) end },
+            { text = iconText("Interface\\PaperDollInfoFrame\\UI-GearManager-Undo",
+                ru and "Сбросить статистику" or "Reset statistics"), notCheckable = true, func = function()
                 data.Reset()
+                if breakdown then breakdown:Hide() end
                 for _, meter in ipairs(windows) do refresh(meter) end
             end },
-        }, dropdown, self, 0, 0, "MENU")
+        }, self)
     end, ru and "Настройки измерителя" or "Meter settings")
+    window.gear = gear
     gear:SetPoint("RIGHT", window.collapse, "LEFT", -1, 0)
     local session = button(header, 50, 32, "session", function(self) sessionMenu(window, self) end,
         ru and "Выбрать бой" or "Select a fight")
@@ -1248,6 +1683,16 @@ driver:SetScript("OnEvent", function(self)
     local preview
     local function apply()
         for _, window in ipairs(windows) do layout(window) end
+        if breakdown then
+            if settings.meterEnabled then
+                -- Bar height, font, textures and background follow the meter settings.
+                breakdown.visible = nil
+                updateBackground(breakdown.background)
+                refreshBreakdown()
+            else
+                breakdown:Hide()
+            end
+        end
         if preview then
             preview:SetHeight(heightForRows(#preview.actors) - headerHeight)
             updateBackground(preview.background)
@@ -1358,6 +1803,7 @@ driver:SetScript("OnEvent", function(self)
 
     local function refreshWindows()
         for _, window in ipairs(windows) do refresh(window) end
+        refreshBreakdown()
     end
     if editor then
         editor:HookScript("OnShow", refreshWindows)

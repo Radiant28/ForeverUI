@@ -53,6 +53,22 @@ local retailNames = { Character = "character", Spellbook = "spellbook", Talent =
     QuestLog = "questlog", Socials = "socials", PVP = "pvp", LFD = "lfd", MainMenu = "mainmenu", Help = "help",
     Collections = "collections", Store = "store", EncounterJournal = "adventure" }
 local skins, stockSizes, stockInsets, stockPoints = {}, {}, {}, {}
+-- The bronze plate (cell 8) is opaque from pixel 3 to 60 of its 64 px cell; drawn 27 px wide that is 24.47 px seen.
+local PLATE_SEEN = 27 * 58 / 64
+-- Classic row: offset from the centre between the page number and the bags, in screen pixels (+x right, +y up).
+local NUDGE_X, NUDGE_Y = -2, -1
+local nudge = {} -- base: the first button's y before the nudge; y: the y the nudge put there
+-- One screen pixel in UIParent-at-scale-1 units (768 units = screen height).
+local function screenPixel()
+    local resolution = GetCVar and GetCVar("gxResolution")
+    local height = type(resolution) == "string" and tonumber(resolution:match("%d+x(%d+)"))
+    if not height or height <= 0 then return 1 end
+    return 768 / height
+end
+
+-- Fixed look (user's request 2026-12-07: the size and spacing sliders are gone): 110 % buttons, plates touching
+-- in Classic, 4 px between buttons in Retail.
+local SCALE, GAP_CLASSIC, SPACING_RETAIL = 1.1, 0, 4
 
 -- Button size: the micro menu's scale in Edit Mode (editLayout.CharacterMicroButton.scale, all buttons together).
 local function scaleConfig()
@@ -64,11 +80,11 @@ local function scaleConfig()
 end
 
 ui.MicroMenu = {
-    ScaleConfig = scaleConfig,
+    SCALE = SCALE,
     ApplyScale = function()
         if InCombatLockdown() then return end
-        local value = tonumber(scaleConfig().scale) or 1
-        if ui.EditMode and ui.EditMode.SetScale and ui.EditMode.SetScale("CharacterMicroButton", value) then
+        scaleConfig().scale = SCALE
+        if ui.EditMode and ui.EditMode.SetScale and ui.EditMode.SetScale("CharacterMicroButton", SCALE) then
             if ui.MicroMenu.Centre then ui.MicroMenu.Centre() end
         end
     end,
@@ -117,6 +133,30 @@ local function setCell(texture, button, cell)
     texture:SetVertexColor(1, 1, 1)
 end
 
+-- Dead zones: a mouse-enabled child frame over a button takes the hover from it. The latency bar frame of the main
+-- menu button never needs the mouse (the button's own OnEnter shows the latency); other children are let through
+-- only when they have no hover or click scripts of their own.
+local freed = {}
+local function blocksMouse(child)
+    return child.IsMouseEnabled and child:IsMouseEnabled() and not freed[child]
+end
+local function freeMouse(button)
+    local perf = _G.MainMenuBarPerformanceBarFrame
+    if perf and blocksMouse(perf) and (button == _G.MainMenuMicroButton or perf:GetParent() == button) then
+        perf:EnableMouse(false)
+        freed[perf] = true
+    end
+    if not button.GetChildren then return end
+    for _, child in ipairs({ button:GetChildren() }) do
+        if blocksMouse(child) and not (child.GetObjectType and child:GetObjectType() == "Button")
+            and not (child:GetScript("OnEnter") or child:GetScript("OnMouseDown") or child:GetScript("OnMouseUp")) then
+            child:EnableMouse(false)
+            freed[child] = true
+        end
+    end
+end
+ui.MicroMenu.freed = freed
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(self)
@@ -144,6 +184,7 @@ events:SetScript("OnEvent", function(self)
             hover:SetVertexColor(hoverColor[1], hoverColor[2], hoverColor[3])
             hovers[#hovers + 1] = hover
             skins[name] = { plate = plate, edge = edge, hover = hover, button = button, cells = cells }
+            freeMouse(button)
             button:SetHighlightTexture(hover)
             hover:SetBlendMode("ADD")
             for i, state in ipairs(states) do
@@ -190,12 +231,30 @@ events:SetScript("OnEvent", function(self)
     -- /fuimicro lists every micro button the client has: name, shown, alpha and the normal texture.
     SLASH_FUIMICRO1 = "/fuimicro"
     SlashCmdList.FUIMICRO = function()
+        -- What is under the cursor now (hover a dead zone, then type the command), and mouse-enabled children.
+        local focus = GetMouseFocus and GetMouseFocus()
+        local focusParent = focus and focus.GetParent and focus:GetParent()
+        DEFAULT_CHAT_FRAME:AddMessage(string.format("ForeverUI: mouse focus=%s parent=%s",
+            tostring(focus and focus.GetName and focus:GetName() or focus),
+            tostring(focusParent and focusParent.GetName and focusParent:GetName() or focusParent)))
+        for _, skin in pairs(skins) do
+            for _, child in ipairs({ skin.button:GetChildren() }) do
+                DEFAULT_CHAT_FRAME:AddMessage(string.format("ForeverUI:   child of %s: %s mouse=%s freed=%s",
+                    tostring(skin.button:GetName()), tostring(child:GetName() or child),
+                    tostring(child:IsMouseEnabled()), tostring(freed[child] or false)))
+            end
+        end
         for key, value in pairs(_G) do
             if type(key) == "string" and key:find("MicroButton$") and type(value) == "table" and value.GetObjectType then
                 local normal = value.GetNormalTexture and value:GetNormalTexture()
-                DEFAULT_CHAT_FRAME:AddMessage(string.format("ForeverUI: %s shown=%s alpha=%.2f size=%dx%d tex=%s",
+                local point, relative, relativePoint, x, y = value:GetPoint(1)
+                local relativeName = relative and relative.GetName and relative:GetName()
+                local stock = stockPoints[value] and stockPoints[value][1]
+                DEFAULT_CHAT_FRAME:AddMessage(string.format(
+                    "ForeverUI: %s shown=%s alpha=%.2f size=%dx%d scale=%.2f at=%s>%s:%s %.1f,%.1f stockX=%s tex=%s",
                     key, tostring(value:IsShown()), value:GetAlpha(), value:GetWidth(), value:GetHeight(),
-                    tostring(normal and normal:GetTexture())))
+                    value:GetScale(), tostring(point), tostring(relativeName), tostring(relativePoint), x or 0, y or 0,
+                    tostring(stock and stock[4]), tostring(normal and normal:GetTexture())))
             end
         end
     end
@@ -220,18 +279,82 @@ events:SetScript("OnEvent", function(self)
             end
         end
         if not rowLeft then return end
-        local space = (px(leftEdge, leftEdge:GetRight()) + px(rightEdge, rightEdge:GetLeft())) / 2
-        local shift = (space - (rowLeft + rowRight) / 2) / first:GetEffectiveScale()
-        if math.abs(shift) < 0.5 then return end
+        -- The user's correction (2026-12-07): two screen pixels left of the centre and one pixel down.
+        local pixel = screenPixel()
+        -- The bar is narrowed by the hidden page arrows (StockPanels.lua, 2026-12-07): the bags moved left by their
+        -- width, so the space starts that much further left too (the arrows themselves did not move).
+        local cut = ui.ActionBars and ui.ActionBars.PagerCut and ui.ActionBars.PagerCut() or 0
+        local leftPx = px(leftEdge, leftEdge:GetRight())
+        if cut > 0 and MainMenuBar then leftPx = leftPx - cut * MainMenuBar:GetEffectiveScale() end
+        local space = (leftPx + px(rightEdge, rightEdge:GetLeft())) / 2
+            + NUDGE_X * pixel
+        local scale = first:GetEffectiveScale()
+        local shift = (space - (rowLeft + rowRight) / 2) / scale
         local point, relative, relativePoint, x, y = first:GetPoint(1)
         if not point then return end
+        x, y = x or 0, y or 0
+        -- The vertical nudge is kept from its base: a point the client puts back is a new base.
+        local base = (nudge.y and math.abs(y - nudge.y) < 0.001) and nudge.base or y
+        local wantY = base + NUDGE_Y * pixel / scale
+        if math.abs(shift) < 0.05 and math.abs(wantY - y) < 0.001 then return end
+        nudge.base, nudge.y = base, wantY
+        ui.MicroMenu.centring = true
         first:ClearAllPoints()
-        first:SetPoint(point, relative, relativePoint, (x or 0) + shift, y or 0)
+        first:SetPoint(point, relative, relativePoint, x + shift, wantY)
+        ui.MicroMenu.centring = false
     end
+    -- The dark recess of the bar strip under the row is drawn on to the left when the row is wider than it
+    -- (user's report 2026-12-07: the leftmost button stood on bare metal); StockPanels.lua draws it.
+    local function microBack()
+        if not (ui.ActionBars and ui.ActionBars.MicroBack) then return end
+        local first, second
+        for _, skin in pairs(skins) do
+            local b = skin.button
+            local left = b:IsShown() and b:GetLeft()
+            if left then
+                left = left * b:GetEffectiveScale()
+                if not first or left < first[2] then
+                    first, second = { b, left }, first
+                elseif not second or left < second[2] then
+                    second = { b, left }
+                end
+            end
+        end
+        ui.ActionBars.MicroBack(first and first[1], second and second[1])
+    end
+    ui.MicroMenu.MicroBack = microBack
     ui.MicroMenu.Centre = function()
-        if InCombatLockdown() or ui.Settings().barLayout == "retail" then return end
-        centreRow()
+        if InCombatLockdown() or (ui.EditMode and ui.EditMode.IsDragging and ui.EditMode.IsDragging()) then return end
+        if ui.Settings().barLayout ~= "retail" then centreRow() end
+        microBack()
     end
+    -- The row is centred again a frame after anything moves or scales the first button: Edit Mode puts its saved
+    -- scale on a frame later than this login handler (the stock offset of the first button grows with the scale),
+    -- and the client puts the stock point back (MoveMicroButtons after a vehicle). In combat it waits for the end.
+    local recentre = CreateFrame("Frame")
+    ui.MicroMenu.recentre = recentre
+    local function centreLater()
+        if ui.MicroMenu.centring or (ui.EditMode and ui.EditMode.IsDragging and ui.EditMode.IsDragging()) then return end
+        recentre:SetScript("OnUpdate", function(self)
+            self:SetScript("OnUpdate", nil)
+            if InCombatLockdown() then
+                self:RegisterEvent("PLAYER_REGEN_ENABLED")
+                return
+            end
+            ui.MicroMenu.Centre()
+        end)
+    end
+    ui.MicroMenu.CentreLater = centreLater
+    recentre:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_REGEN_ENABLED" then self:UnregisterEvent(event) end
+        centreLater()
+    end)
+    recentre:RegisterEvent("PLAYER_ENTERING_WORLD")
+    if CharacterMicroButton then
+        hooksecurefunc(CharacterMicroButton, "SetPoint", centreLater)
+        hooksecurefunc(CharacterMicroButton, "SetScale", centreLater)
+    end
+    if CharacterBag3Slot then hooksecurefunc(CharacterBag3Slot, "SetPoint", centreLater) end
     ui.MicroMenu.layout = function()
         if InCombatLockdown() then return end
         local retail = ui.Settings().barLayout == "retail"
@@ -256,7 +379,10 @@ events:SetScript("OnEvent", function(self)
                 stockPoints[button] = {}
                 for point = 1, button:GetNumPoints() do stockPoints[button][point] = { button:GetPoint(point) } end
             end
-            local spacing = retail and (tonumber(ui.Settings().microSpacing) or 4) or 0
+            local spacing = retail and SPACING_RETAIL or 0
+            -- Classic: the gap is measured between the visible bronze plates (27 px wide, centred, with
+            -- transparent edges in the atlas), not between the button frames.
+            local classicGap = not retail and GAP_CLASSIC or nil
             -- Only buttons chained to another micro button are re-anchored: the first one belongs to Edit Mode,
             -- and putting back the point seen at login would undo a reset or a move made there.
             local chained = false
@@ -269,7 +395,16 @@ events:SetScript("OnEvent", function(self)
             for _, saved in ipairs(chained and stockPoints[button] or {}) do
                 local point, relative, relativePoint, x, y = unpack(saved, 1, 5)
                 local name = relative and relative.GetName and relative:GetName()
-                if spacing ~= 0 and name and name:find("MicroButton$") and point and relativePoint then
+                if classicGap and name and name:find("MicroButton$") and point and relativePoint then
+                    local own = stockSizes[button][1] or (button:GetSize()) or 28
+                    local other = stockSizes[relative] and stockSizes[relative][1] or (relative:GetSize()) or 28
+                    local offset = classicGap - (own + other) / 2 + PLATE_SEEN
+                    if point:find("LEFT") and relativePoint:find("RIGHT") then
+                        x = offset
+                    elseif point:find("RIGHT") and relativePoint:find("LEFT") then
+                        x = -offset
+                    end
+                elseif spacing ~= 0 and name and name:find("MicroButton$") and point and relativePoint then
                     if point:find("LEFT") and relativePoint:find("RIGHT") then
                         x = spacing
                     elseif point:find("RIGHT") and relativePoint:find("LEFT") then
@@ -328,6 +463,7 @@ events:SetScript("OnEvent", function(self)
         if MicroButtonPortrait then MicroButtonPortrait:SetAlpha(retail and 0 or 1) end
         if ui.MicroMenu.emblem then ui.MicroMenu.emblem:SetAlpha(retail and 0 or 1) end
         if not retail then centreRow() end
+        microBack()
     end
     if MicroButtonPortrait then
         MicroButtonPortrait:ClearAllPoints()
@@ -346,4 +482,8 @@ events:SetScript("OnEvent", function(self)
         ui.MicroMenu.emblem = emblem
     end
     ui.MicroMenu.layout()
+    -- Size and spacing are fixed (no sliders any more): the old keys go, the size is put back on every login.
+    settings.microScale105, settings.microScale110 = nil, nil
+    settings.microGapClassic, settings.microSpacing = nil, nil
+    ui.MicroMenu.ApplyScale()
 end)

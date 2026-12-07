@@ -44,11 +44,23 @@ ui.RegisterOptions("loot", {
     group = "items", order = 40,
     sections = {
         { title = L("Вид", "Look"), apply = function() if ui.Loot then ui.Loot.Apply() end end, options = {
+            { "toggle", "lootForeverFrame", L("Рамка окна WoW Forever", "WoW Forever window frame"), default = true,
+                tooltip = L("Бронзовая рамка, каменный фон, кнопка закрытия и оправа иконок в стиле WoW Forever. Выкл. — рамка клиента.",
+                    "Bronze frame, stone background, close button and icon rims in WoW Forever style. Off: the client's frame.") },
             { "toggle", "lootForeverCards", L("Карточки предметов WoW Forever", "WoW Forever item cards"), default = true,
                 tooltip = L("Фон, обводка и подсветка строк добычи из текстур WoW Forever. Выкл. — карточки клиента.",
                     "Background, outline and highlight of loot rows from WoW Forever textures. Off: the client's cards.") },
             { "toggle", "lootQualityBorder", L("Обводка цветом качества", "Outline in quality colour"), default = true,
                 depends = "lootForeverCards" },
+        } },
+        { title = L("Подтверждение", "Confirmation"), options = {
+            { "toggle", "lootBindSpace", L("Пробел подтверждает «станет персональным»", "Space confirms “becomes soulbound”"),
+                default = true, width = "full",
+                apply = function() if ui.LootBindKey then ui.LootBindKey.Apply() end end,
+                tooltip = L("Пока открыто окно «Предмет станет персональным, если вы его поднимете», Пробел нажимает «ОК». "
+                    .. "На кнопке написано «Space». В бою не действует.",
+                    "While the “item becomes soulbound if you pick it up” dialog is open, Space presses “OK”. The button "
+                    .. "reads “Space”. Not in combat.") },
         } },
         { title = L("Анимация", "Animation"), options = {
             { "range", "lootFadeDuration", L("Длительность", "Duration"), min = 0.15, max = 1.5, step = 0.05, default = 0.3,

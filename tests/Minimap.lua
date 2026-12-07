@@ -23,6 +23,10 @@ function Region:SetHeight(h) self.h = h end
 function Region:GetWidth() return self.w end
 function Region:GetHeight() return self.h end
 function Region:SetPoint(...) self.points[#self.points + 1] = { ... } end
+function Region:GetPoint(i) local p = self.points[i or 1]; if p then return unpack(p) end end
+function Region:SetTexCoord(...) self.coords = { ... } end
+function Region:SetAlpha(a) self.alpha = a end
+function Region:GetAlpha() return self.alpha or 1 end
 function Region:ClearAllPoints() self.points = {} end
 function Region:SetScale(s) self.scale = s end
 function Region:GetScale() return self.scale end
@@ -51,7 +55,7 @@ function Region:HookScript(s, f)
     local old = self.scripts[s]
     self.scripts[s] = old and function(...) old(...); f(...) end or f
 end
-function Region:CreateTexture(name) return new("Texture", name, self) end
+function Region:CreateTexture(name, layer) local t = new("Texture", name, self); t.layer = layer; return t end
 function Region:CreateFontString(name) return new("FontString", name, self) end
 function Region:SetTexture(t) self.tex = t end
 function Region:GetTexture() return self.tex end
@@ -168,7 +172,10 @@ local function check(label)
                 assert(d >= 27, label .. ": overlap " .. b.name .. " / " .. o[3] .. " d=" .. d)
             end
             -- eye, moon, coordinates, battlefield
-            for _, s in ipairs({ { ex, ey, 17.5 + 13.5 }, { 47, 73.4, 12 + 13.5 }, { -35, -43, 18 + 13.5 } }) do
+            -- (no day/night badge in Retail)
+            local stockSpots = { { ex, ey, 17.5 + 13.5 }, { -35, -43, 18 + 13.5 } }
+            if settings.barLayout ~= "retail" then stockSpots[#stockSpots + 1] = { 47, 73.4, 12 + 13.5 } end
+            for _, s in ipairs(stockSpots) do
                 local d = math.sqrt((x - s[1]) ^ 2 + (y - s[2]) ^ 2)
                 assert(d >= s[3] - 0.01, label .. ": covers stock element " .. b.name .. " d=" .. d)
             end
@@ -182,6 +189,81 @@ local function check(label)
 end
 
 assert(check("initial") == 7, "plain button not gathered")
+
+-- Bigger round icons (2026-12-07): bronze ring over the icon hides its square corners; coordinates pinned.
+do
+    local b = lib.objects.Addon1
+    local icon = b.icon
+    assert(icon.w == 19 and icon.h == 19, "icon size " .. icon.w)
+    local ip = icon.points[#icon.points]
+    assert(ip[1] == "CENTER" and ip[2] == b and ip[4] == 0 and ip[5] == 0, "icon centred")
+    assert(b.foreverRim and b.foreverRim.layer == "OVERLAY" and b.foreverRim.w == 32, "ring over the icon")
+    assert(b.foreverRim.tex:find("Minimap%-DayNight"), "bronze ring art")
+    assert(b.foreverDisc and b.foreverDisc.layer == "BACKGROUND", "dark disc under the icon")
+    assert(math.abs(icon.coords[1] - 0.07) < 1e-9 and math.abs(icon.coords[2] - 0.93) < 1e-9, "icon edge cropped")
+    -- LibDBIcon on mouse down sets the whole file: the crop comes back at once.
+    icon:SetTexCoord(0, 1, 0, 1)
+    assert(math.abs(icon.coords[1] - 0.07) < 1e-9, "coordinates not pinned")
+    -- Custom data object coordinates are kept, minus the edge.
+    b.dataObject = { iconCoords = { 0.5, 1, 0, 0.5 } }
+    icon:SetTexCoord(0, 1, 0, 1)
+    assert(math.abs(icon.coords[1] - 0.535) < 1e-9 and math.abs(icon.coords[4] - 0.465) < 1e-9, "iconCoords lost")
+    b.dataObject = nil
+    icon:SetTexCoord(0, 1, 0, 1)
+    -- The old tracking border stays hidden.
+    for _, r in ipairs(b.regions) do
+        if r.tex and r.tex:find("TrackingBorder") then assert(r.alpha == 0, "tracking border shown") end
+    end
+    -- Plain button skinned too.
+    assert(plain.foreverRim and pi.w == 19, "plain button not skinned")
+end
+
+-- Each button stays where it was put (2026-12-07): saved angles are kept one by one, no chain.
+do
+    settings.mapButtonAngles = { LibDBIcon10_Addon1 = 300, LibDBIcon10_Addon2 = 330, LibDBIcon10_Addon3 = 0,
+        LibDBIcon10_Addon4 = 30 }
+    ui.Minimap.Layout(); frame()
+    check("own spots")
+    for i, want in ipairs({ 300, 330, 0, 30 }) do
+        local x, y = ringPos(lib.objects["Addon" .. i])
+        local got = math.deg(math.atan2(y, x)) % 360
+        assert(math.abs((got - want + 180) % 360 - 180) < 0.01, "Addon" .. i .. " moved off its spot: " .. got)
+    end
+    -- Dragging one button moves only that button.
+    local before = {}
+    for i = 1, 3 do before[i] = { ringPos(lib.objects["Addon" .. i]) } end
+    local b4 = lib.objects.Addon4
+    local mx4, my4 = Minimap:GetCenter()
+    local s4 = Minimap:GetEffectiveScale()
+    cursorX = (mx4 + math.cos(math.rad(100)) * 85) * s4
+    cursorY = (my4 + math.sin(math.rad(100)) * 85) * s4
+    b4.scripts.OnDragStart(b4); b4.scripts.OnUpdate(b4, 0); b4.scripts.OnDragStop(b4)
+    frame()
+    for i = 1, 3 do
+        local x, y = ringPos(lib.objects["Addon" .. i])
+        assert(math.abs(x - before[i][1]) < 0.01 and math.abs(y - before[i][2]) < 0.01, "Addon" .. i .. " moved with the dragged one")
+    end
+    local x4, y4 = ringPos(b4)
+    assert(math.abs(math.deg(math.atan2(y4, x4)) % 360 - 100) < 0.01, "dragged button not at the drop")
+    -- Buttons without a saved angle sit right next to each other (28 px, 2 x 14), no extra gap.
+    settings.mapButtonAngles = {}
+    ui.Minimap.Layout(); frame()
+    local ax, ay = ringPos(lib.objects.Addon1)
+    local bx, by = ringPos(lib.objects.Addon2)
+    local d = math.sqrt((ax - bx) ^ 2 + (ay - by) ^ 2)
+    assert(d >= 28 - 0.01 and d < 28 + 0.8, "gap between free buttons d=" .. d)
+end
+
+-- In combat a button LibDBIcon moved goes straight back to the ring.
+combat = true
+lib:Refresh("Addon2")
+frame()
+check("combat")
+-- A button that lost its anchor (drawn nowhere) is put back by the watcher.
+lib.objects.Addon3:ClearAllPoints()
+watcher.scripts.OnUpdate(watcher, 1.1); frame()
+check("lost anchor")
+combat = false
 
 assert(pin.scripts.OnDragStart == nil and nodeButton.scripts.OnDragStart == nil, "map pins were gathered")
 
@@ -282,4 +364,10 @@ settings.mapButtonsCircle = true
 settings.mapButtonAngles = {}
 for i = 1, 30 do lib:Register("Crowd" .. i) end
 frame()
+-- /fuimap lists the buttons.
+local said = {}
+DEFAULT_CHAT_FRAME = { AddMessage = function(_, t) said[#said + 1] = t end }
+SlashCmdList.FUIMAP("")
+local report = table.concat(said, " | ")
+assert(report:find("LibDBIcon10_Addon1 shown=true", 1, true) and report:find("icon 19x19", 1, true), report)
 print("Minimap OK: ring geometry, stock elements, map scale, late buttons, LibDBIcon Refresh, drag and drop, bar mode, crowded ring")

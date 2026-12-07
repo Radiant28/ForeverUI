@@ -1,5 +1,5 @@
 local _, ui = ...
-local max = math.max
+local max, min, floor = math.max, math.min, math.floor
 local keepRowsOnTop     -- defined below; the button hook needs it first
 local art = LootFrame.RetailArt
 
@@ -7,7 +7,122 @@ local art = LootFrame.RetailArt
 -- card background, hover glow, card outline (item quality colour) and a dim outline for locked
 -- slots, plus a soft shade over the lower half of the window. lootForeverCards off brings back the
 -- client's own card textures.
-local ATLAS = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Loot-Atlas.tga"
+local ART_ROOT = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\"
+local ATLAS = ART_ROOT .. "Loot-Atlas.tga"
+local METAL, METAL_H, METAL_V = ART_ROOT .. "Window-Metal", ART_ROOT .. "Window-MetalH", ART_ROOT .. "Window-MetalV"
+local GROUND_TEX = ART_ROOT .. "Window-InsetGround"
+local CLOSE_TEX = ART_ROOT .. "Window-Close"
+local SLOT_TEX = ART_ROOT .. "Slot-Frame"
+local STATS_TEX = ART_ROOT .. "Window-Stats"
+
+local SHEET_W, SHEET_H = 1024, 512
+local STATS_SIZE = 512
+local INSET_X0, INSET_Y0, INSET_X1, INSET_Y1, INSET_CORNER = 400, 0, 507, 109, 24
+local CARD_CORNER_SIZE = 12
+local CORNERS = {
+    TopLeft     = { 213, 22, 384, 192 },
+    TopRight    = { 192, 214, 384, 384 },
+    BottomLeft  = { 21, 0, 192, 197 },
+    BottomRight = { 0, 202, 192, 399 },
+}
+local EDGES = {
+    Top    = { METAL_H, 224, 289, 256, 512 },
+    Bottom = { METAL_H, 169, 197, 256, 512 },
+    Left   = { METAL_V, 21, 42, 512, 256 },
+    Right  = { METAL_V, 362, 384, 512, 256 },
+}
+local CHROME_SCALE = 0.45
+local OUTSET_X, OUTSET_TOP, OUTSET_BOTTOM = 5, 6, 6
+local GROUND_SIDE, GROUND_TOP, GROUND_BOTTOM = 12, 40, 12
+local HEADER_CENTER, TITLE_NUDGE = 31, 1
+local CLOSE_SIZE, CLOSE_X, CLOSE_Y = 56, -2, -1
+local SLOT_OUTSET = 2
+
+local function closeCoords(cell)
+    local cx, cy = (cell % 2) * 128, floor(cell / 2) * 128
+    return (cx + 4) / 256, (cx + 125) / 256, (cy + 2) / 256, (cy + 122) / 256
+end
+
+local function layoutChrome(w, h, s)
+    s = s or CHROME_SCALE
+    local pieces = {}
+    local fullLeftW = (CORNERS.TopLeft[3] - CORNERS.TopLeft[1]) * s
+    local fullRightW = (CORNERS.TopRight[3] - CORNERS.TopRight[1]) * s
+    local fullTopH = (CORNERS.TopLeft[4] - CORNERS.TopLeft[2]) * s
+    local fullBotH = (CORNERS.BottomLeft[4] - CORNERS.BottomLeft[2]) * s
+
+    local leftW, rightW = fullLeftW, fullRightW
+    if w < fullLeftW + fullRightW then
+        leftW = min(fullLeftW, w * (fullLeftW / (fullLeftW + fullRightW)))
+        rightW = w - leftW
+    end
+    local topH, botH = fullTopH, fullBotH
+    if h < fullTopH + fullBotH then
+        topH = min(fullTopH, max(65 * s, h * 0.55))
+        if topH > h then topH = h end
+        botH = h - topH
+    end
+
+    local cTL, cTR = CORNERS.TopLeft, CORNERS.TopRight
+    local cBL, cBR = CORNERS.BottomLeft, CORNERS.BottomRight
+    local function uv(v) return max(0, min(1, v)) end
+    if topH > 0.01 and leftW > 0.01 then
+        pieces[#pieces + 1] = { name = "TopLeft", file = METAL, x = 0, y = 0, w = leftW, h = topH,
+            l = uv(cTL[1] / SHEET_W), r = uv((cTL[1] + leftW / s) / SHEET_W),
+            t = uv(cTL[2] / SHEET_H), b = uv((cTL[2] + topH / s) / SHEET_H) }
+    end
+    if topH > 0.01 and rightW > 0.01 then
+        pieces[#pieces + 1] = { name = "TopRight", file = METAL, x = w - rightW, y = 0, w = rightW, h = topH,
+            l = uv((cTR[3] - rightW / s) / SHEET_W), r = uv(cTR[3] / SHEET_W),
+            t = uv(cTR[2] / SHEET_H), b = uv((cTR[2] + topH / s) / SHEET_H) }
+    end
+    if botH > 0.01 and leftW > 0.01 then
+        pieces[#pieces + 1] = { name = "BottomLeft", file = METAL, x = 0, y = h - botH, w = leftW, h = botH,
+            l = uv(cBL[1] / SHEET_W), r = uv((cBL[1] + leftW / s) / SHEET_W),
+            t = uv((cBL[4] - botH / s) / SHEET_H), b = uv(cBL[4] / SHEET_H) }
+    end
+    if botH > 0.01 and rightW > 0.01 then
+        pieces[#pieces + 1] = { name = "BottomRight", file = METAL, x = w - rightW, y = h - botH, w = rightW, h = botH,
+            l = uv((cBR[3] - rightW / s) / SHEET_W), r = uv(cBR[3] / SHEET_W),
+            t = uv((cBR[4] - botH / s) / SHEET_H), b = uv(cBR[4] / SHEET_H) }
+    end
+
+    local function emitEdge(side, from, to)
+        local e = EDGES[side]
+        local band = (e[3] - e[2]) * s
+        local horizontal = side == "Top" or side == "Bottom"
+        local step = (horizontal and e[4] or e[5]) * s
+        local pos = from
+        while to - pos > 0.01 do
+            local len = min(step, to - pos)
+            local p = { name = side, file = e[1] }
+            if horizontal then
+                p.x, p.w, p.h = pos, len, band
+                p.y = side == "Top" and 0 or h - band
+                p.l, p.r, p.t, p.b = 0, len / step, e[2] / e[5], e[3] / e[5]
+            else
+                p.y, p.h, p.w = pos, len, band
+                p.x = side == "Left" and 0 or w - band
+                p.l, p.r, p.t, p.b = e[2] / e[4], e[3] / e[4], 0, len / step
+            end
+            pieces[#pieces + 1] = p
+            pos = pos + len
+        end
+    end
+
+    if w - (leftW + rightW) > 0.01 then
+        emitEdge("Top", leftW, w - rightW)
+        emitEdge("Bottom", leftW, w - rightW)
+    end
+    if h - (topH + botH) > 0.01 then
+        emitEdge("Left", topH, h - botH)
+        emitEdge("Right", topH, h - botH)
+    end
+
+    local gx, gy = GROUND_SIDE * s, GROUND_TOP * s
+    return pieces, { x = gx, y = gy, w = max(w - 2 * gx, 1), h = max(h - gy - GROUND_BOTTOM * s, 1) }
+end
+
 local cells = {
     bg = { 0, 300, 0, 78 }, glow = { 0, 300, 78, 156 }, stroke = { 0, 300, 156, 234 }, strokeDim = { 0, 300, 234, 312 },
     shade = { 0, 512, 320, 472 },
@@ -38,51 +153,282 @@ local function restore(region)
     originals[region] = nil
 end
 
+local function slotQualityInfo(button)
+    local quality, locked = button and button.quality, false
+    if button and button.slot and GetLootSlotInfo then
+        local _, _, _, slotQuality, slotLocked = GetLootSlotInfo(button.slot)
+        if slotQuality ~= nil then quality = slotQuality end
+        locked = slotLocked and true or false
+    end
+    local isCoin = button and button.slot and LootSlotIsCoin and LootSlotIsCoin(button.slot)
+    return quality, locked, (quality == 0) and not isCoin
+end
+
+local function skinIconRim(button, isPoor)
+    if not button then return end
+    if isPoor == nil then
+        local _, _, poor = slotQualityInfo(button)
+        isPoor = poor
+    end
+    local buttonName = button.GetName and button:GetName()
+    local icon = buttonName and _G[buttonName .. "IconTexture"]
+    if setting("lootForeverFrame") and icon and not isPoor then
+        if not button.foreverIconRim then
+            local rim = button:CreateTexture(nil, "OVERLAY")
+            rim:SetTexture(SLOT_TEX)
+            rim:SetTexCoord(4 / 128, 108 / 128, 4 / 128, 110 / 128)
+            rim:SetPoint("TOPLEFT", icon, "TOPLEFT", -SLOT_OUTSET, SLOT_OUTSET)
+            rim:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", SLOT_OUTSET, -SLOT_OUTSET)
+            button.foreverIconRim = rim
+        end
+        button.foreverIconRim:Show()
+    elseif button.foreverIconRim then
+        button.foreverIconRim:Hide()
+    end
+end
+
+local function ensureCardFrame(button, anchor)
+    if button.foreverCardFrame then return button.foreverCardFrame end
+    local c = INSET_CORNER
+    local cs = CARD_CORNER_SIZE
+    local x0, y0, x1, y1 = INSET_X0, INSET_Y0, INSET_X1, INSET_Y1
+    local slices = {
+        { x0, y0, x0 + c, y0 + c, { "TOPLEFT", "TOPLEFT", 0, 0 } },
+        { x1 - c, y0, x1, y0 + c, { "TOPRIGHT", "TOPRIGHT", 0, 0 } },
+        { x0, y1 - c, x0 + c, y1, { "BOTTOMLEFT", "BOTTOMLEFT", 0, 0 } },
+        { x1 - c, y1 - c, x1, y1, { "BOTTOMRIGHT", "BOTTOMRIGHT", 0, 0 } },
+        { x0 + c, y0, x1 - c, y0 + c, { "TOPLEFT", "TOPLEFT", cs, 0 }, { "BOTTOMRIGHT", "TOPRIGHT", -cs, -cs } },
+        { x0 + c, y1 - c, x1 - c, y1, { "BOTTOMLEFT", "BOTTOMLEFT", cs, 0 }, { "TOPRIGHT", "BOTTOMRIGHT", -cs, cs } },
+        { x0, y0 + c, x0 + c, y1 - c, { "TOPLEFT", "TOPLEFT", 0, -cs }, { "BOTTOMRIGHT", "BOTTOMLEFT", cs, cs } },
+        { x1 - c, y0 + c, x1, y1 - c, { "TOPRIGHT", "TOPRIGHT", 0, -cs }, { "BOTTOMLEFT", "BOTTOMRIGHT", -cs, cs } },
+    }
+    local pieces = {}
+    for i, sl in ipairs(slices) do
+        local tex = button:CreateTexture(nil, "BORDER")
+        tex:SetTexture(STATS_TEX)
+        tex:SetTexCoord(sl[1] / STATS_SIZE, sl[3] / STATS_SIZE, sl[2] / STATS_SIZE, sl[4] / STATS_SIZE)
+        for k = 5, 6 do
+            local a = sl[k]
+            if a then tex:SetPoint(a[1], anchor, a[2], a[3], a[4]) end
+        end
+        if not sl[6] then
+            tex:SetWidth(cs)
+            tex:SetHeight(cs)
+        end
+        pieces[i] = tex
+    end
+    button.foreverCardFrame = pieces
+    return pieces
+end
+
+local function setCardFrame(button, anchor, show, r, g, b, a)
+    if not show then
+        if button and button.foreverCardFrame then
+            for _, tex in ipairs(button.foreverCardFrame) do tex:Hide() end
+        end
+        return
+    end
+    local pieces = ensureCardFrame(button, anchor)
+    for _, tex in ipairs(pieces) do
+        tex:SetVertexColor(r, g, b, a or 1)
+        tex:Show()
+    end
+end
+
 local function skinCard(button)
+    local quality, locked, isPoor = slotQualityInfo(button)
+    skinIconRim(button, isPoor)
     local card = button and button.RetailCard
     if not card then return end
     if not setting("lootForeverCards") then
+        setCardFrame(button, nil, false)
         restore(card.Bg)
         restore(card.Border)
         restore(card.Highlight)
+        if card.Border.SetAlpha then card.Border:SetAlpha(1) end
         card.Border:SetVertexColor(0.82, 0.64, 0.43)
         card.Highlight:SetVertexColor(unpack(GLOW_TINT))
         return
     end
-    local quality, locked = button.quality, false
-    if button.slot and GetLootSlotInfo then
-        local _, _, _, slotQuality, slotLocked = GetLootSlotInfo(button.slot)
-        quality, locked = slotQuality or quality, slotLocked and true or false
-    end
-    local color = setting("lootQualityBorder") and quality and quality >= 2 and ITEM_QUALITY_COLORS
-        and ITEM_QUALITY_COLORS[quality]
     setCell(card.Bg, "bg")
     setCell(card.Highlight, "glow")
-    setCell(card.Border, locked and "strokeDim" or "stroke")
-    if color then
-        card.Border:SetVertexColor(color.r, color.g, color.b)
-        -- a hint of the quality colour in the card, mostly the warm Forever brown
-        card.Bg:SetVertexColor(CARD_TINT[1] * 0.75 + color.r * 0.25, CARD_TINT[2] * 0.75 + color.g * 0.25,
-            CARD_TINT[3] * 0.75 + color.b * 0.25, 1)
+    if card.Border.SetAlpha then card.Border:SetAlpha(0) end
+    local anchor = card.Border or card.Bg
+    if isPoor then
+        setCardFrame(button, nil, false)
+        card.Bg:SetVertexColor(CARD_TINT[1] * 0.72, CARD_TINT[2] * 0.72, CARD_TINT[3] * 0.72, 0.85)
     else
-        card.Border:SetVertexColor(unpack(BORDER_TINT))
-        card.Bg:SetVertexColor(CARD_TINT[1], CARD_TINT[2], CARD_TINT[3], 1)
+        local color = setting("lootQualityBorder") and quality and quality >= 2 and ITEM_QUALITY_COLORS
+            and ITEM_QUALITY_COLORS[quality]
+        local frameAlpha = locked and 0.55 or 1
+        if color then
+            setCardFrame(button, anchor, true, color.r * 0.85 + 0.15, color.g * 0.85 + 0.15, color.b * 0.85 + 0.15,
+                frameAlpha)
+            -- a hint of the quality colour in the card, mostly the warm Forever brown
+            card.Bg:SetVertexColor(CARD_TINT[1] * 0.75 + color.r * 0.25, CARD_TINT[2] * 0.75 + color.g * 0.25,
+                CARD_TINT[3] * 0.75 + color.b * 0.25, 1)
+        else
+            setCardFrame(button, anchor, true, 1, 1, 1, frameAlpha)
+            card.Bg:SetVertexColor(CARD_TINT[1], CARD_TINT[2], CARD_TINT[3], 1)
+        end
     end
     card.Highlight:SetVertexColor(unpack(GLOW_TINT))
 end
 
-local shade
-local function applyFrame()
-    if not art then return end
-    art.Bg:SetTexture(0.12, 0.078, 0.045, 0.97)
-    for _, region in ipairs({ art.MetalBorder:GetRegions() }) do
-        if region:IsObjectType("Texture") then region:SetVertexColor(1, 0.84, 0.65) end
+local shade, chrome, ground
+local chromeTex, fadedRegions, savedTitle = {}, {}, nil
+local frameActive = false
+local skinnedClose, closeFace, closeGlow, closeFaded, closePoints, closeSize = nil, nil, nil, {}, nil, nil
+
+local function fadeRegion(region)
+    if not region or not region.SetAlpha then return end
+    if fadedRegions[region] == nil then
+        fadedRegions[region] = region.GetAlpha and region:GetAlpha() or 1
     end
-    art.MetalBorder.TitleText:SetTextColor(1, 0.82, 0.46)
-    if not shade then
-        shade = art:CreateTexture(nil, "BORDER")
-        shade:SetPoint("TOPLEFT", art.Bg, "LEFT", 0, 0)
-        shade:SetPoint("BOTTOMRIGHT", art.Bg, "BOTTOMRIGHT", 0, 0)
+    region:SetAlpha(0)
+end
+
+local function restoreRegions()
+    for region, alpha in pairs(fadedRegions) do
+        if region.SetAlpha then region:SetAlpha(alpha) end
+        fadedRegions[region] = nil
+    end
+end
+
+local function findCloseIn(frame, depth)
+    if not frame or depth > 2 or not frame.GetChildren then return end
+    for _, child in ipairs({ frame:GetChildren() }) do
+        if child.GetObjectType and child:GetObjectType() == "Button" then
+            local childName = child.GetName and child:GetName()
+            if type(childName) == "string" and childName:find("CloseButton$") then return child end
+            local normal = child.GetNormalTexture and child:GetNormalTexture()
+            local path = normal and normal.GetTexture and normal:GetTexture()
+            if type(path) == "string" and path:lower():find("ui%-panel%-minimizebutton%-up") then
+                return child
+            end
+        end
+        local found = findCloseIn(child, depth + 1)
+        if found then return found end
+    end
+end
+
+local function isFrame(v)
+    return type(v) == "table" and v.CreateTexture ~= nil
+end
+
+local function findCloseButton()
+    if isFrame(art and art.CloseButton) then return art.CloseButton end
+    if isFrame(art and art.MetalBorder and art.MetalBorder.CloseButton) then return art.MetalBorder.CloseButton end
+    if isFrame(LootFrame.CloseButton) then return LootFrame.CloseButton end
+    if isFrame(_G.LootFrameCloseButton) then return _G.LootFrameCloseButton end
+    return findCloseIn(art, 0) or findCloseIn(LootFrame, 0)
+end
+
+local function skinCloseButton(button)
+    if not isFrame(button) or not chrome then return end
+    skinnedClose = button
+    if not closeFace then
+        local face = button:CreateTexture(nil, "ARTWORK")
+        face:SetTexture(CLOSE_TEX)
+        local glow = button:CreateTexture(nil, "HIGHLIGHT")
+        glow:SetTexture(CLOSE_TEX)
+        glow:SetTexCoord(closeCoords(2))
+        glow:SetBlendMode("ADD")
+        closeFace, closeGlow = face, glow
+        if button.HookScript then
+            button:HookScript("OnMouseDown", function() if frameActive then face:SetTexCoord(closeCoords(1)) end end)
+            button:HookScript("OnMouseUp", function() if frameActive then face:SetTexCoord(closeCoords(0)) end end)
+            button:HookScript("OnLeave", function() if frameActive then face:SetTexCoord(closeCoords(0)) end end)
+        end
+    end
+    for _, region in ipairs({ button:GetRegions() }) do
+        if region.IsObjectType and region:IsObjectType("Texture") and region ~= closeFace and region ~= closeGlow then
+            if closeFaded[region] == nil then
+                closeFaded[region] = region.GetAlpha and region:GetAlpha() or 1
+            end
+            region:SetAlpha(0)
+        end
+    end
+    if not closePoints and button.GetNumPoints and button.GetPoint then
+        closePoints = {}
+        for i = 1, button:GetNumPoints() do closePoints[i] = { button:GetPoint(i) } end
+        closeSize = { button.GetWidth and button:GetWidth() or 32, button.GetHeight and button:GetHeight() or 32 }
+    end
+    local size = CLOSE_SIZE * CHROME_SCALE
+    if button.ClearAllPoints and button.SetPoint then
+        button:ClearAllPoints()
+        button:SetPoint("TOPRIGHT", chrome, "TOPRIGHT", CLOSE_X, CLOSE_Y)
+    end
+    if button.SetWidth then button:SetWidth(size) end
+    if button.SetHeight then button:SetHeight(size) end
+    for _, tex in ipairs({ closeFace, closeGlow }) do
+        if tex.ClearAllPoints and tex.SetPoint then
+            tex:ClearAllPoints()
+            tex:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
+            tex:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", 0, 0)
+        end
+    end
+    local on = not button.IsEnabled or button:IsEnabled()
+    closeFace:SetTexCoord(closeCoords((on and on ~= 0) and 0 or 3))
+    closeFace:Show()
+    closeGlow:Show()
+end
+
+local function restoreCloseButton()
+    if closeFace then closeFace:Hide() end
+    if closeGlow then closeGlow:Hide() end
+    for region, alpha in pairs(closeFaded) do
+        if region.SetAlpha then region:SetAlpha(alpha) end
+        closeFaded[region] = nil
+    end
+    if skinnedClose and closePoints and skinnedClose.ClearAllPoints and skinnedClose.SetPoint then
+        skinnedClose:ClearAllPoints()
+        for _, p in ipairs(closePoints) do skinnedClose:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
+        if closeSize then
+            if skinnedClose.SetWidth and closeSize[1] then skinnedClose:SetWidth(closeSize[1]) end
+            if skinnedClose.SetHeight and closeSize[2] then skinnedClose:SetHeight(closeSize[2]) end
+        end
+    end
+end
+
+local function styleTitle()
+    local title = art and art.MetalBorder and art.MetalBorder.TitleText
+    if not title then return end
+    title:SetTextColor(1, 0.82, 0.46)
+    if frameActive and chrome then
+        if not savedTitle and title.GetNumPoints and title.GetPoint then
+            local pts = {}
+            for i = 1, title:GetNumPoints() do pts[i] = { title:GetPoint(i) } end
+            savedTitle = {
+                points = pts,
+                jh = title.GetJustifyH and title:GetJustifyH() or nil,
+                jv = title.GetJustifyV and title:GetJustifyV() or nil,
+            }
+        end
+        if title.ClearAllPoints and title.SetPoint then
+            title:ClearAllPoints()
+            title:SetPoint("CENTER", chrome, "TOP", 0, -(HEADER_CENTER * CHROME_SCALE + TITLE_NUDGE))
+        end
+        if title.SetJustifyH then title:SetJustifyH("CENTER") end
+        if title.SetJustifyV then title:SetJustifyV("MIDDLE") end
+    elseif savedTitle then
+        if title.ClearAllPoints and title.SetPoint then
+            title:ClearAllPoints()
+            for _, p in ipairs(savedTitle.points) do title:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
+        end
+        if title.SetJustifyH and savedTitle.jh then title:SetJustifyH(savedTitle.jh) end
+        if title.SetJustifyV and savedTitle.jv then title:SetJustifyV(savedTitle.jv) end
+        savedTitle = nil
+    end
+end
+
+local function updateShade()
+    if not shade or not art then return end
+    shade:ClearAllPoints()
+    local target = (frameActive and ground) or art.Bg
+    if target then
+        shade:SetPoint("TOPLEFT", target, "LEFT", 0, 0)
+        shade:SetPoint("BOTTOMRIGHT", target, "BOTTOMRIGHT", 0, 0)
     end
     if setting("lootForeverCards") then
         local c = cells.shade
@@ -95,6 +441,107 @@ local function applyFrame()
     end
 end
 
+local function updateChrome(explicitW, explicitH)
+    if not (frameActive and chrome and art) then return end
+    local w = explicitW or (chrome.GetWidth and chrome:GetWidth()) or 0
+    local h = explicitH or (chrome.GetHeight and chrome:GetHeight()) or 0
+    if (w <= 0 or h <= 0) and art.GetWidth and art.GetHeight then
+        local aw, ah = art:GetWidth() or 0, art:GetHeight() or 0
+        if aw > 0 and ah > 0 then
+            w, h = aw + 2 * OUTSET_X, ah + OUTSET_TOP + OUTSET_BOTTOM
+        end
+    end
+    if w > 0 and h > 0 then
+        local pieces, g = layoutChrome(w, h, CHROME_SCALE)
+        for i, p in ipairs(pieces) do
+            local tex = chromeTex[i]
+            if not tex then
+                tex = chrome:CreateTexture(nil, "ARTWORK")
+                chromeTex[i] = tex
+            end
+            tex:SetTexture(p.file)
+            tex:SetTexCoord(p.l, p.r, p.t, p.b)
+            tex:ClearAllPoints()
+            tex:SetPoint("TOPLEFT", chrome, "TOPLEFT", p.x, -p.y)
+            tex:SetWidth(p.w)
+            tex:SetHeight(p.h)
+            tex:Show()
+        end
+        for i = #pieces + 1, #chromeTex do chromeTex[i]:Hide() end
+        if ground then
+            ground:ClearAllPoints()
+            ground:SetPoint("TOPLEFT", chrome, "TOPLEFT", g.x, -g.y)
+            ground:SetWidth(g.w)
+            ground:SetHeight(g.h)
+        end
+    end
+    styleTitle()
+    updateShade()
+end
+
+local function ensureChrome()
+    if chrome or not art then return end
+    ground = art:CreateTexture(nil, "BACKGROUND")
+    if ground.SetDrawLayer then ground:SetDrawLayer("BACKGROUND", -8) end
+    ground:SetTexture(GROUND_TEX)
+    ground:Hide()
+
+    chrome = CreateFrame("Frame", nil, art)
+    chrome:EnableMouse(false)
+    chrome:SetPoint("TOPLEFT", art, "TOPLEFT", -OUTSET_X, OUTSET_TOP)
+    chrome:SetPoint("BOTTOMRIGHT", art, "BOTTOMRIGHT", OUTSET_X, -OUTSET_BOTTOM)
+    chrome:SetFrameLevel(art:GetFrameLevel())
+    chrome:SetScript("OnSizeChanged", function(_, w, h)
+        if frameActive then updateChrome(w, h) end
+    end)
+    chrome:Hide()
+end
+
+local function applyFrame()
+    if not art then return end
+    if not shade then
+        shade = art:CreateTexture(nil, "BORDER")
+    end
+    local wantFrame = setting("lootForeverFrame")
+    if wantFrame then
+        frameActive = true
+        ensureChrome()
+        fadeRegion(art.Bg)
+        if art.GetRegions then
+            for _, region in ipairs({ art:GetRegions() }) do
+                if region.IsObjectType and region:IsObjectType("Texture")
+                    and region ~= ground and region ~= shade then
+                    fadeRegion(region)
+                end
+            end
+        end
+        if art.MetalBorder and art.MetalBorder.GetRegions then
+            for _, region in ipairs({ art.MetalBorder:GetRegions() }) do
+                if region.IsObjectType and region:IsObjectType("Texture") then fadeRegion(region) end
+            end
+        end
+        chrome:SetFrameLevel(art:GetFrameLevel())
+        ground:Show()
+        chrome:Show()
+        updateChrome()
+        skinCloseButton(findCloseButton())
+    else
+        frameActive = false
+        if chrome then chrome:Hide() end
+        if ground then ground:Hide() end
+        restoreRegions()
+        restoreCloseButton()
+        if art.Bg then art.Bg:SetTexture(0.12, 0.078, 0.045, 0.97) end
+        if art.MetalBorder and art.MetalBorder.GetRegions then
+            for _, region in ipairs({ art.MetalBorder:GetRegions() }) do
+                if region.IsObjectType and region:IsObjectType("Texture") then region:SetVertexColor(1, 0.84, 0.65) end
+            end
+        end
+        styleTitle()
+    end
+    updateShade()
+end
+
 local function apply()
     applyFrame()
     for index = 1, LOOTFRAME_NUMBUTTONS do
@@ -102,8 +549,12 @@ local function apply()
         if button and button.RetailIconHover then button.RetailIconHover:SetVertexColor(1, 0.76, 0.40) end
         skinCard(button)
     end
+    if keepRowsOnTop then keepRowsOnTop() end
 end
-ui.Loot = { Apply = apply, cells = cells, atlas = ATLAS }
+ui.Loot = {
+    Apply = apply, cells = cells, atlas = ATLAS,
+    LayoutChrome = layoutChrome, Chrome = function() return chrome, ground end,
+}
 apply()
 
 if art then
@@ -111,11 +562,12 @@ if art then
         local button = _G["LootButton" .. index]
         local card = button and button.RetailCard
         if not (card and button:IsShown() and button.slot) then return end
-        keepRowsOnTop()
+        if keepRowsOnTop then keepRowsOnTop() end
         if setting("lootForeverCards") then
             skinCard(button)    -- the client may reset textures and colours on every update
             return
         end
+        skinIconRim(button)
         -- Client cards: warm the colour the client set; skip if it is still our own, or it darkens on every update.
         local r, g, b, a = card.Bg:GetVertexColor()
         local tint = card.foreverTint
@@ -201,13 +653,24 @@ function keepRowsOnTop()
     if not art or art:GetParent() ~= LootFrame then return end
     if art:GetFrameStrata() ~= LootFrame:GetFrameStrata() then art:SetFrameStrata(LootFrame:GetFrameStrata()) end
     local level = art:GetFrameLevel()
+    if chrome then
+        if chrome:GetFrameStrata() ~= art:GetFrameStrata() then chrome:SetFrameStrata(art:GetFrameStrata()) end
+        chrome:SetFrameLevel(level)
+    end
     for index = 1, LOOTFRAME_NUMBUTTONS do
         local button = _G["LootButton" .. index]
         if button and button:GetFrameStrata() == art:GetFrameStrata() and button:GetFrameLevel() <= level then
             button:SetFrameLevel(level + 2)
         end
     end
+    for _, extra in ipairs({ skinnedClose, LootFrameUpButton, LootFrameDownButton }) do
+        if extra and extra.GetFrameStrata and extra.GetFrameLevel
+            and extra:GetFrameStrata() == art:GetFrameStrata() and extra:GetFrameLevel() <= level then
+            extra:SetFrameLevel(level + 2)
+        end
+    end
 end
+keepRowsOnTop()
 
 local function moveBackground()
     background:SetScale(LootFrame:GetEffectiveScale() / UIParent:GetEffectiveScale())
@@ -338,6 +801,10 @@ hooksecurefunc("LootFrame_Show", function(frame)
     lastFlyout = nil
     captureRows()
     if frame ~= LootFrame or not frame:IsVisible() then return end
+    if frameActive then
+        updateChrome()
+        skinCloseButton(findCloseButton())
+    end
     restoreOpenAlpha()
     openAlpha = frame:GetAlpha()
     if openAlpha == 0 then openAlpha = 1 end
@@ -348,7 +815,11 @@ LootFrameUpButton:HookScript("OnClick", captureRows)
 LootFrameDownButton:HookScript("OnClick", captureRows)
 LootFrame:HookScript("OnShow", function()
     finishBackground()
-    keepRowsOnTop()
+    if frameActive then
+        updateChrome()
+        skinCloseButton(findCloseButton())
+    end
+    if keepRowsOnTop then keepRowsOnTop() end
 end)
 LootFrame:HookScript("OnUpdate", function(frame, elapsed)
     if not openAlpha then return end
@@ -401,6 +872,8 @@ SlashCmdList.FOREVERUILOOT = function()
     end
     line("LootFrame", LootFrame)
     line("RetailArt", LootFrame.RetailArt)
+    line("ForeverChrome", chrome)
     line("MetalBorder", LootFrame.RetailArt and LootFrame.RetailArt.MetalBorder)
+    line("CloseButton", skinnedClose or findCloseButton())
     for index = 1, LOOTFRAME_NUMBUTTONS do line("LootButton" .. index, _G["LootButton" .. index]) end
 end

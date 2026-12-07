@@ -2,7 +2,7 @@ local _, ui = ...
 if not GameMenuFrame_AddButton then return end
 
 local ru = ui.russian
-local settings, layout, selected, dragging
+local settings, layout, selected, dragging, draggingDetached
 local entries, byName = {}, {}
 local nativeUnits = { PlayerFrame = true, TargetFrame = true, FocusFrame = true }
 local windows = NozdorWindowState
@@ -465,9 +465,25 @@ local function applyShown(entry)
     groupMembers(entry.members, function(member) park(member, hidden) end)
 end
 
+local function trimmedRect(entry, frame)
+    local left, bottom, width, height = rect(frame)
+    if not left then return end
+    if entry and entry.useHitInsets and frame.GetHitRectInsets then
+        local il, ir, it, ib = frame:GetHitRectInsets()
+        local ratio = screenScale(frame)
+        il, ir, it, ib = (il or 0) * ratio, (ir or 0) * ratio, (it or 0) * ratio, (ib or 0) * ratio
+        if width - il - ir > 1 and height - it - ib > 1 then
+            left, bottom = left + il, bottom + ib
+            width, height = width - il - ir, height - it - ib
+        end
+    end
+    return left, bottom, width, height
+end
+
 local function boundsRect(entry)
     local left, bottom, right, top
     groupMembers(entry.bounds, function(member)
+        if member.GetParent and member:GetParent() == hider then return end
         local x, y, w, h = rect(member)
         if not x then return end
         left, bottom = math.min(left or x, x), math.min(bottom or y, y)
@@ -477,12 +493,12 @@ local function boundsRect(entry)
 end
 
 local function entryBox(entry)
-    local left, bottom, width, height = rect(entry.frame)
+    local left, bottom, width, height = trimmedRect(entry, entry.frame)
     if not left then return end
     local right, top = left + width, bottom + height
     local function include(member)
         if not member:IsShown() then return end
-        local x, y, w, h = rect(member)
+        local x, y, w, h = trimmedRect(entry, member)
         if not x then return end
         left, bottom = math.min(left, x), math.min(bottom, y)
         right, top = math.max(right, x + w), math.max(top, y + h)
@@ -553,6 +569,27 @@ local function isDescendant(node, ancestor)
     return false
 end
 
+-- True when `frame` is `ancestor`, a WoW child/descendant of `ancestor`, or anchored (directly or
+-- transitively) to `ancestor` or one of its descendants. Anchoring `ancestor` to such a `frame` creates
+-- a C++ CSimpleFrame layout cycle in 3.3.5a that hangs the client (AppHangB1).
+local function dependsOnFrame(frame, ancestor, seen)
+    if not frame or not ancestor then return false end
+    seen = seen or {}
+    if seen[frame] then return false end
+    seen[frame] = true
+    if frame == ancestor then return true end
+    if frame == UIParent then return false end
+    local parent = frame.GetParent and frame:GetParent()
+    if parent and dependsOnFrame(parent, ancestor, seen) then return true end
+    if frame.GetNumPoints then
+        for i = 1, frame:GetNumPoints() do
+            local rel = select(2, frame:GetPoint(i))
+            if rel and dependsOnFrame(rel, ancestor, seen) then return true end
+        end
+    end
+    return false
+end
+
 local function anchorCoord(l, b, r, t, point)
     local x = point:find("LEFT") and l or point:find("RIGHT") and r or (l + r) / 2
     local y = point:find("TOP") and t or point:find("BOTTOM") and b or (b + t) / 2
@@ -599,6 +636,10 @@ end
 local function placeDockChild(entry)
     local parent, dock = entry and entry.dockParent, entry and entry.dock
     if not parent or not dock then return end
+    if dependsOnFrame(parent.frame, entry.frame) then
+        entry.dockParent, entry.dock = nil, nil
+        return
+    end
     local myPoint, relPoint = dockAnchorPair(dock.side, dock.align)
     local ratio = screenScale(entry.frame)
     local dx, dy = 0, 0
@@ -712,7 +753,10 @@ undockEntry = function(entry)
 end
 
 local function attachEntry(entry, target, side)
-    if not entry or not target or not side or entry == target or isDescendant(target, entry) then return end
+    if not entry or not target or not side or entry == target or isDescendant(target, entry)
+        or dependsOnFrame(target.frame, entry.frame) then
+        return
+    end
     local eL, eB, eR, eT = entryBox(entry)
     local pL, pB, pR, pT = entryBox(target)
     if not eL or not pL then return end
@@ -754,6 +798,7 @@ local function findDockTarget(entry)
     local side, target, nearest = nil, nil, DOCK_SNAP
     for _, peer in ipairs(entries) do
         if peer ~= entry and canDock(peer) and not isDescendant(peer, entry)
+            and not dependsOnFrame(peer.frame, entry.frame)
             and (not peer.isActive or peer.isActive())
             and ((peer.overlay and peer.overlay:IsShown()) or peer.frame:IsVisible()) then
             local peerLeft, peerBottom, peerRight, peerTop = entryBox(peer)
@@ -803,7 +848,8 @@ local function linkSavedDocks()
             local entry = byName[name]
             local target = type(rec.target) == "string" and byName[rec.target]
             if entry and not entry.dockParent and target and entry ~= target and canDock(entry) and canDock(target)
-                and validSides[rec.side] and validAligns[rec.align] and not isDescendant(target, entry) then
+                and validSides[rec.side] and validAligns[rec.align]
+                and not isDescendant(target, entry) and not dependsOnFrame(target.frame, entry.frame) then
                 entry.dockParent = target
                 entry.dock = {
                     target = target.name,
@@ -830,6 +876,10 @@ local function apply(entry)
     if entry.castOwner and not number(saved) then
         saved = displayedScale(entry)
         entry.config.scale = saved
+    end
+    if entry.fixedScale then
+        entry.config.scale = entry.fixedScale
+        saved = entry.fixedScale
     end
     if not entry.slider and number(saved) and saved >= 0.4 and saved <= 2 then setScale(entry, saved) end
     local position = getPosition(entry)
@@ -858,7 +908,7 @@ refreshOverlay = function(entry)
         overlay:Hide()
         return
     end
-    local left, bottom, width, height = rect(entry.frame)
+    local left, bottom, width, height = trimmedRect(entry, entry.frame)
     if not left or held(entry) or (entry.castOwner and entry.config.detached ~= true) then
         overlay:Hide()
         return
@@ -872,7 +922,7 @@ refreshOverlay = function(entry)
     local visible = entry.frame:IsVisible()
     local function include(member)
         if not member:IsShown() then return end
-        local x, y, w, h = rect(member)
+        local x, y, w, h = trimmedRect(entry, member)
         if not x then return end
         left, bottom = math.min(left, x), math.min(bottom, y)
         right, top = math.max(right, x + w), math.max(top, y + h)
@@ -901,6 +951,7 @@ local function schedule()
             if entry ~= dragging and not entry.moving then apply(entry) end
         end
         placeAllDocks()
+        if ui.ActionBars and ui.ActionBars.LayoutForeverBars then ui.ActionBars.LayoutForeverBars() end
         if editor:IsShown() then
             for _, entry in ipairs(entries) do refreshOverlay(entry) end
         end
@@ -916,6 +967,11 @@ local function configureScale(entry)
     selected = nil
     local low, high, step = 40, 200, 1
     local value = math.floor(displayedScale(entry) * 100 + 0.5)
+    -- A fixed scale (the micro menu): the slider stands still at that value.
+    if entry.fixedScale then
+        value = math.floor(entry.fixedScale * 100 + 0.5)
+        low, high = value, value
+    end
     if entry.slider then
         low, high = entry.slider:GetMinMaxValues()
         step = entry.slider:GetValueStep()
@@ -1003,7 +1059,10 @@ rowsSlider:SetScript("OnValueChanged", barChanged)
 scale:SetScript("OnValueChanged", function(_, value)
     if not selected or InCombatLockdown() or held(selected) then return end
     value = math.floor(value + 0.5)
-    if selected.slider then
+    if selected.fixedScale then
+        value = math.floor(selected.fixedScale * 100 + 0.5)
+        setScale(selected, selected.fixedScale)
+    elseif selected.slider then
         selected.slider:SetValue(value)
         value = selected.slider:GetValue()
     elseif not selected.changeScale or not selected.changeScale(value / 100) then
@@ -1040,6 +1099,9 @@ local reset = button(options, 104, ru and "Сбросить" or "Reset", functio
     elseif entry.castOwner then
         entry.frame:SetScale(entry.nativeScale)
         if Target_Spellbar_AdjustPosition then Target_Spellbar_AdjustPosition(entry.frame) end
+    elseif entry.fixedScale then
+        entry.config.scale = entry.fixedScale
+        setScale(entry, entry.fixedScale)
     else
         setScale(entry, entry.defaultScale)
     end
@@ -1227,6 +1289,7 @@ local function preview(entry)
         end
     end
     move(target, entry.x, entry.y)
+    if ui.ActionBars and ui.ActionBars.LayoutForeverBars then ui.ActionBars.LayoutForeverBars() end
     if draggingCluster then
         refreshClusterOverlays(draggingCluster)
     elseif canDock(entry) then
@@ -1244,7 +1307,7 @@ end
 local function stopDrag(commit)
     local entry = dragging
     if not entry then return end
-    local root, cluster = draggingRoot, draggingCluster
+    local root, cluster, detached = draggingRoot, draggingCluster, draggingDetached
     local target = root or entry
     entry.overlay:StopMovingOrSizing()
     entry.overlay:SetScript("OnUpdate", nil)
@@ -1263,6 +1326,16 @@ local function stopDrag(commit)
             end
             if target.onDragStop then target.onDragStop() end
         end
+        for _, item in ipairs(detached or {}) do
+            if item.entry.legacy then
+                settings[item.entry.legacy] = { item.x, item.y }
+            elseif item.entry.config then
+                item.entry.config.position = { item.x, item.y }
+            end
+            unmanage(item.entry)
+            if item.entry.onDragStop then item.entry.onDragStop() end
+            refreshOverlay(item.entry)
+        end
         if root then
             placeDockSubtree(root)
             refreshClusterOverlays(cluster)
@@ -1271,9 +1344,13 @@ local function stopDrag(commit)
             if side and dockTarget then attachEntry(entry, dockTarget, side) end
         end
     else
+        for _, item in ipairs(detached or {}) do
+            restorePoints(item.entry)
+            refreshOverlay(item.entry)
+        end
         target.cancelled = true
     end
-    dragging, draggingRoot, draggingCluster = nil, nil, nil
+    dragging, draggingRoot, draggingCluster, draggingDetached = nil, nil, nil, nil
     schedule()
 end
 
@@ -1484,6 +1561,37 @@ local function createOverlay(entry)
         if entry.panel ~= nil then extra:Show() else extra:Hide() end
         options:Show()
     end)
+    local function isAnchoredTo(frame, ancestor)
+        if not frame or not ancestor or not frame.GetNumPoints then return false end
+        for i = 1, frame:GetNumPoints() do
+            local rel = select(2, frame:GetPoint(i))
+            local seen = {}
+            while rel and rel ~= UIParent and not seen[rel] do
+                if rel == ancestor then return true end
+                seen[rel] = true
+                rel = rel.GetParent and rel:GetParent() or nil
+            end
+        end
+        return false
+    end
+    local function detachClientDependents(target)
+        local list = {}
+        for _, peer in ipairs(entries) do
+            if peer ~= target and peer.frame and not peer.removed and not held(peer)
+                and not peer.dockParent and not getPosition(peer) and not peer.castOwner
+                and not (peer.config and peer.config.hidden == true)
+                and peer.frame:IsShown() and isAnchoredTo(peer.frame, target.frame) then
+                local left, bottom, width, height = rect(peer.frame)
+                if left then
+                    local px = left + width - UIParent:GetRight()
+                    local py = bottom + height - UIParent:GetTop()
+                    move(peer, px, py)
+                    list[#list + 1] = { entry = peer, x = px, y = py }
+                end
+            end
+        end
+        return list
+    end
     overlay:SetScript("OnDragStart", function(self)
         if InCombatLockdown() or held(entry) then return end
         local inCluster = entry.dockParent ~= nil or #dockChildren(entry) > 0
@@ -1501,9 +1609,10 @@ local function createOverlay(entry)
         entry.startY = bottom + height - UIParent:GetTop()
         entry.handleX, entry.handleY = self:GetCenter()
         if not entry.handleX then draggingRoot, draggingCluster = nil, nil return end
+        dragging = entry
+        draggingDetached = not draggingCluster and detachClientDependents(target) or nil
         entry.x, entry.y = nil, nil
         if target.onDragStart then target.onDragStart() end
-        dragging = entry
         self:StartMoving()
         self:SetScript("OnUpdate", function() preview(entry) end)
     end)
@@ -1573,7 +1682,15 @@ local function add(name, russian, english, members)
     return entry
 end
 
-add("MainMenuBar", "Главная панель", "Main action bar")
+local mainBar = add("MainMenuBar", "Главная панель", "Main action bar")
+if mainBar then
+    mainBar.bounds = {
+        "ActionButton1", "ActionButton2", "ActionButton3", "ActionButton4",
+        "ActionButton5", "ActionButton6", "ActionButton7", "ActionButton8",
+        "ActionButton9", "ActionButton10", "ActionButton11", "ActionButton12",
+    }
+    mainBar.boundsOnly = true
+end
 add("MultiBarBottomLeft", "Нижняя левая панель", "Bottom left bar")
 add("MultiBarBottomRight", "Нижняя правая панель", "Bottom right bar")
 add("MultiBarLeft", "Левая боковая панель", "Left side bar")
@@ -1594,8 +1711,11 @@ local micro = add("CharacterMicroButton", "Микроменю", "Micro menu", {
     -- Buttons of the Nozdor client patch (they may appear after login; names are looked up when used).
     "EncounterJournalMicroButton", "StoreMicroButton", "CollectionsMicroButton", "CollectionMicroButton",
 })
--- After a reset the stock point is back; the micro menu centres its (wider) row again.
+-- After a reset the stock point is back; the micro menu centres its (wider) row again. Its size is fixed at
+-- 110 % (user's request 2026-12-07): the scale slider stands still and a reset or a saved layout keeps it.
 if micro then
+    micro.fixedScale = 1.1
+    micro.useHitInsets = true
     micro.resetPosition = function()
         if ui.MicroMenu and ui.MicroMenu.Centre then ui.MicroMenu.Centre() end
     end
@@ -1919,6 +2039,7 @@ ui.EditMode = {
         local entry = byName[name]
         if not entry or not entry.config or not settings or InCombatLockdown() or held(entry) then return false end
         if entry.slider or entry.changeScale then return false end
+        if entry.fixedScale then value = entry.fixedScale end
         entry.config.scale = value
         setScale(entry, value)
         schedule()
@@ -1935,6 +2056,7 @@ ui.EditMode = {
         return entry and entry.dockParent ~= nil or false
     end,
     IsOpen = function() return editor:IsShown() end,
+    IsDragging = function() return dragging ~= nil end,
     Close = function() editor:Hide() end,
 }
 

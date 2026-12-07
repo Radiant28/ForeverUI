@@ -1461,9 +1461,12 @@ driver:SetScript("OnUpdate", function(_, elapsed)
                         deco.afkDirty = true
                         anyDirty = true
                     end
-                    if check.active and deco.guid and GetReadyCheckStatus and UnitGUID(deco.unit) == deco.guid then
+                    if check.active and (check.canSee or check.confirmed) and deco.guid and GetReadyCheckStatus
+                        and UnitGUID(deco.unit) == deco.guid then
                         local val = GetReadyCheckStatus(deco.unit)
-                        if (val == "ready" or val == "notready" or val == "waiting") and check.status[deco.guid] ~= val then
+                        if (val == "ready" or val == "notready"
+                            or (check.canSee and val == "waiting" and check.status[deco.guid] == nil))
+                            and check.status[deco.guid] ~= val then
                             check.status[deco.guid] = val
                             deco.readyDirty = true
                             anyDirty = true
@@ -2468,15 +2471,17 @@ function RF.UpdateAfk(deco)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Badges: the leader (and raid assistants) and the ready check status. Rule of the project: what the client
--- draws is not drawn twice. The retail compact frames keep a ready check icon (frame.readyCheckIcon) and no
--- leader icon; the Lua of Nozdor's Custom_CompactRaidFrames was never seen, so both are looked up on the
--- button (RF.ClientBadge). A client icon is only sized, placed (out of combat) and faded by the settings,
--- and while it shows, ForeverUI hides its own one; /fuiraid prints what the button has.
+-- Badges: the leader (and raid assistants) and the ready check status.
+-- Leader: what the client draws is not drawn twice; the client's icon is sized, placed (out of combat)
+-- and faded by the settings while ForeverUI hides its own crown.
+-- Ready check: Nozdor's Custom_CompactRaidFrames leaves its readyCheckIcon in "waiting" on confirmations
+-- and turns it into a red cross at READY_CHECK_FINISHED, so ForeverUI suppresses the client's ready
+-- icon (alpha 0 while rfEnabled) and draws its own deco.ready.
 -- Ranks: one read of the roster per roster pass (RF.RosterPass: RAID_ROSTER_UPDATE, PARTY_MEMBERS_CHANGED,
 -- PARTY_LEADER_CHANGED), by GUID so shifting raid tokens do not matter.
--- Ready check: READY_CHECK reads everybody's status, READY_CHECK_CONFIRM one member, READY_CHECK_FINISHED
--- turns "waiting" into "not ready"; RF.READY_STAY seconds later the icons fade out over RF.READY_FADE.
+-- Ready check: READY_CHECK reads everybody's status, READY_CHECK_CONFIRM syncs all group tokens (with
+-- numeric/unit fallback), READY_CHECK_FINISHED syncs final statuses and turns "waiting" into "not ready";
+-- RF.ReadyStay() seconds later the icons fade out over RF.READY_FADE.
 ---------------------------------------------------------------------------------------------------
 RF.ranks = {}   -- guid -> 2 leader, 1 assistant
 RF.readyCheck = { status = {} }   -- active (running), shown (running or held), hideAt, client, status[guid]
@@ -2498,17 +2503,53 @@ function RF.ReadyTexture(status)
     if status == "waiting" then return _G.READY_CHECK_WAITING_TEXTURE or "Interface\\RaidFrame\\ReadyCheck-Waiting" end
 end
 
+-- In WoW 3.3.5a the server sends READY_CHECK_CONFIRM only to the party/raid leader and raid assistants.
+function RF.CanSeeReadyCheck()
+    local raid = GetNumRaidMembers and GetNumRaidMembers() or 0
+    if raid > 0 then
+        if IsRaidLeader or IsRaidOfficer then
+            return ((IsRaidLeader and IsRaidLeader()) or (IsRaidOfficer and IsRaidOfficer())) and true or false
+        end
+        return true
+    end
+    local party = GetNumPartyMembers and GetNumPartyMembers() or 0
+    if party > 0 then
+        if GetPartyLeaderIndex then
+            local idx = tonumber(GetPartyLeaderIndex())
+            if idx and idx > 0 then return false end
+        end
+        if IsPartyLeader then return IsPartyLeader() and true or false end
+        return true
+    end
+    return false
+end
+
+local function isBadgeRegion(value)
+    return type(value) == "table" and type(value.IsShown) == "function" and type(value.SetAlpha) == "function"
+end
+
 -- The client's own icon of that kind on the button ("leader" or "ready"), nil when it has none.
 function RF.ClientBadge(frame, kind)
     local names = RF.clientBadgeFields[kind]
     for i = 1, #names do
         local value = frame[names[i]]
-        if type(value) == "table" and type(value.IsShown) == "function" and type(value.SetAlpha) == "function" then
+        if isBadgeRegion(value) then
             return value
         end
     end
+    if kind == "ready" then
+        local holder = frame.ignoreParentAlpha
+        if type(holder) == "table" and isBadgeRegion(holder.readyCheckIcon) then
+            return holder.readyCheckIcon
+        end
+        local name = frame.GetName and frame:GetName()
+        if type(name) == "string" then
+            local named = _G[name .. "ReadyCheckIcon"]
+            if isBadgeRegion(named) then return named end
+        end
+        return RF.FindClientReady(frame)
+    end
     if kind == "leader" then return RF.FindClientLeader(frame) end
-    if kind == "ready" then return RF.FindClientReady(frame) end
 end
 
 -- A leader or ready-check icon of the client under another name: a texture of the button (or of its direct child
@@ -2609,43 +2650,67 @@ local function badgeSpot(deco, region, prefix, settings)
         tonumber(settings[prefix .. "Y"]) or 0)
 end
 
--- The client's icons: size and place out of combat (their geometry is the client's before the first move and
--- comes back when the extension is turned off); fading by the settings works in combat too.
+-- The client's leader icon: size and place out of combat (its geometry is the client's before the first move
+-- and comes back when the extension is turned off); fading by the settings works in combat too.
 function RF.PlaceClientBadges(deco, settings)
     deco.badgeLayoutDirty = nil
     if deco.preview then return end
     settings = settings or cfg()
-    for kind, prefix in pairs({ leader = "rfLeader", ready = "rfReady" }) do
-        local icon = RF.ClientBadge(deco.frame, kind)
-        if icon and icon.SetPoint and icon.GetNumPoints then
-            if InCombatLockdown() then
-                deco.badgeLayoutDirty = true
-            else
-                local saved = deco.clientBadgeSaved
-                if not saved then
-                    saved = {}
-                    deco.clientBadgeSaved = saved
+    local icon = RF.ClientBadge(deco.frame, "leader")
+    if icon and icon.SetPoint and icon.GetNumPoints then
+        if InCombatLockdown() then
+            deco.badgeLayoutDirty = true
+        else
+            local saved = deco.clientBadgeSaved
+            if not saved then
+                saved = {}
+                deco.clientBadgeSaved = saved
+            end
+            if settings.rfEnabled then
+                if not saved.leader then
+                    saved.leader = { points = savePoints(icon), w = icon.GetWidth and icon:GetWidth(),
+                        h = icon.GetHeight and icon:GetHeight() }
                 end
-                if settings.rfEnabled then
-                    if not saved[kind] then
-                        saved[kind] = { points = savePoints(icon), w = icon.GetWidth and icon:GetWidth(),
-                            h = icon.GetHeight and icon:GetHeight() }
-                    end
-                    badgeSpot(deco, icon, prefix, settings)
-                elseif saved[kind] then
-                    local old = saved[kind]
-                    saved[kind] = nil
-                    if #old.points > 0 then restorePoints(icon, old.points) end
-                    if old.w and old.h then
-                        icon:SetWidth(old.w)
-                        icon:SetHeight(old.h)
-                    end
+                badgeSpot(deco, icon, "rfLeader", settings)
+            elseif saved.leader then
+                local old = saved.leader
+                saved.leader = nil
+                if #old.points > 0 then restorePoints(icon, old.points) end
+                if old.w and old.h then
+                    icon:SetWidth(old.w)
+                    icon:SetHeight(old.h)
                 end
             end
         end
     end
 end
 
+-- Suppresses the client's ready-check icon while rfEnabled is true so ForeverUI draws the accurate status.
+local function suppressClientReady(deco, settings)
+    local icon = RF.ClientBadge(deco.frame, "ready")
+    if not icon then return end
+    if not icon.foreverBadgeHooked and icon.Show then
+        icon.foreverBadgeHooked = true
+        hooksecurefunc(icon, "Show", function()
+            if cfg().rfEnabled then
+                icon.foreverBadgeAlpha = 0
+                icon:SetAlpha(0)
+            end
+            deco.readyDirty = true
+            RF.MarkDirty()
+        end)
+    end
+    if settings.rfEnabled then
+        local curAlpha = icon.GetAlpha and icon:GetAlpha() or 1
+        if icon.foreverBadgeAlpha ~= 0 or curAlpha > 0.01 then
+            icon.foreverBadgeAlpha = 0
+            icon:SetAlpha(0)
+        end
+    elseif icon.foreverBadgeAlpha ~= nil then
+        icon.foreverBadgeAlpha = nil
+        icon:SetAlpha(1)
+    end
+end
 -- Fades the client's icon of a kind by the settings; true when the client shows it now.
 local function clientBadgeShown(deco, kind, settings)
     local icon = RF.ClientBadge(deco.frame, kind)
@@ -2727,24 +2792,20 @@ function RF.DrawReady(deco, settings)
         status = deco.previewReady
     elseif check.shown and deco.guid then
         status = check.status[deco.guid]
-        if status == nil and check.active and deco.unit and GetReadyCheckStatus and UnitGUID(deco.unit) == deco.guid then
+        if status == nil and check.active and (check.canSee or check.confirmed) and deco.unit and GetReadyCheckStatus
+            and UnitGUID(deco.unit) == deco.guid then
             -- A member the first read missed (a button that showed them later).
             local val = GetReadyCheckStatus(deco.unit)
-            if val == "ready" or val == "notready" or val == "waiting" then
+            if val == "ready" or val == "notready" or (check.canSee and val == "waiting") then
                 status = val
-                if check.finished and status == "waiting" then status = "notready" end
-                check.status[deco.guid] = status
+                if check.finished and status == "waiting" then status = check.canSee and "notready" or nil end
+                if status then check.status[deco.guid] = status end
             end
         end
     end
     local texture = settings.rfEnabled and settings.rfReady and status and RF.ReadyTexture(status) or nil
     if not deco.preview then
-        if clientBadgeShown(deco, "ready", settings) and not check.client then
-            check.client = true
-            RF.MarkReady()
-        end
-        -- Once the client is seen drawing this check, it keeps it to the end (its own hold and fade).
-        if check.client then texture = nil end
+        suppressClientReady(deco, settings)
     end
     drawBadge(deco.ready, texture, "readyShown", deco)
 end
@@ -2755,22 +2816,39 @@ function RF.MarkReady()
     RF.MarkDirty()
 end
 
+local function syncReadyStatuses(status, allowWaiting)
+    if not GetReadyCheckStatus then return false end
+    local changed = false
+    for _, token in ipairs(groupTokens) do
+        local guid = UnitExists(token) and UnitGUID(token)
+        if guid then
+            local val = GetReadyCheckStatus(token)
+            if (val == "ready" or val == "notready" or (allowWaiting and val == "waiting" and status[guid] == nil))
+                and status[guid] ~= val then
+                status[guid] = val
+                changed = true
+            end
+        end
+    end
+    return changed
+end
+
 function RF.ReadyCheckEvent(event, unit, isReady)
     RF.readySerial = RF.readySerial + 1
     local check = RF.readyCheck
     local status = check.status
     if event == "READY_CHECK" then
         for guid in pairs(status) do status[guid] = nil end
-        check.active, check.shown, check.finished, check.client, check.hideAt = true, true, nil, nil, nil
+        local canSee = RF.CanSeeReadyCheck()
+        check.active, check.shown, check.finished, check.client, check.hideAt = true, canSee and true or nil, nil, nil, nil
+        check.canSee, check.confirmed = canSee, nil
         local initiator = type(unit) == "string" and (unit:gsub("%-.*$", "")) or nil
         check.initiator = initiator
-        for _, token in ipairs(groupTokens) do
-            local guid = UnitExists(token) and UnitGUID(token)
-            if guid then
-                local val = GetReadyCheckStatus and GetReadyCheckStatus(token)
-                if val == "ready" or val == "notready" or val == "waiting" then
-                    status[guid] = val
-                elseif status[guid] == nil and (not UnitIsConnected or UnitIsConnected(token)) then
+        if canSee then
+            syncReadyStatuses(status, true)
+            for _, token in ipairs(groupTokens) do
+                local guid = UnitExists(token) and UnitGUID(token)
+                if guid and status[guid] == nil and (not UnitIsConnected or UnitIsConnected(token)) then
                     local name = UnitName and UnitName(token)
                     status[guid] = (initiator and name and name == initiator) and "ready" or "waiting"
                 end
@@ -2779,24 +2857,57 @@ function RF.ReadyCheckEvent(event, unit, isReady)
         RF.FadeReady(1)
         RF.MarkReady()
     elseif event == "READY_CHECK_CONFIRM" then
-        local guid = unit and UnitGUID(unit)
-        if not guid then return end
-        local value = GetReadyCheckStatus and GetReadyCheckStatus(unit)
-        if value ~= "ready" and value ~= "notready" then
-            value = (isReady == true or isReady == 1) and "ready" or "notready"
+        check.confirmed = true
+        local changed = syncReadyStatuses(status, check.canSee)
+        local targetUnit
+        if type(unit) == "string" and UnitExists(unit) then
+            targetUnit = unit
+        elseif type(unit) == "number" then
+            if unit == 0 then
+                targetUnit = "player"
+            else
+                local inRaid = GetNumRaidMembers and GetNumRaidMembers() or 0
+                targetUnit = (inRaid > 0 and "raid" or "party") .. unit
+            end
         end
-        if not check.shown then RF.FadeReady(1) end
-        status[guid] = value
-        check.active = check.active or not check.finished
-        check.shown, check.hideAt = true, nil
-        markGUID(unit, "readyDirty")
+        local guid = targetUnit and UnitGUID(targetUnit)
+        if guid then
+            local value = GetReadyCheckStatus and GetReadyCheckStatus(targetUnit)
+            if value ~= "ready" and value ~= "notready" then
+                local fallback
+                if isReady == true or isReady == 1 then
+                    fallback = "ready"
+                elseif isReady == false or isReady == 0 then
+                    fallback = "notready"
+                end
+                if fallback and status[guid] ~= fallback then
+                    status[guid] = fallback
+                    changed = true
+                end
+            end
+        end
+        if changed or (guid and status[guid]) or check.shown then
+            if not check.shown then RF.FadeReady(1) end
+            check.active = check.active or not check.finished
+            check.shown, check.hideAt = true, nil
+            RF.MarkReady()
+        end
     elseif event == "READY_CHECK_FINISHED" then
-        -- Whoever did not answer is not ready; the icons stay a few seconds, then fade.
+        -- Sync any last-moment answers before turning remaining "waiting" into "notready" (only when confirmations are visible).
+        if check.canSee or check.confirmed then
+            syncReadyStatuses(status, false)
+        end
         for guid, value in pairs(status) do
-            if value == "waiting" then status[guid] = "notready" end
+            if value == "waiting" then
+                status[guid] = check.canSee and "notready" or nil
+            end
         end
         check.active, check.finished = nil, true
-        if check.shown then check.hideAt = GetTime() + RF.ReadyStay() end
+        if check.shown and next(status) ~= nil then
+            check.hideAt = GetTime() + RF.ReadyStay()
+        else
+            check.shown, check.hideAt = nil, nil
+        end
         RF.MarkReady()
     end
 end
@@ -2864,6 +2975,10 @@ function RF.DescribeBadges()
                 for _, name in ipairs(RF.clientBadgeFields[kind]) do
                     if deco.frame[name] == icon then fields[kind] = name end
                 end
+                if not fields[kind] and kind == "ready" and type(deco.frame.ignoreParentAlpha) == "table"
+                    and deco.frame.ignoreParentAlpha.readyCheckIcon == icon then
+                    fields[kind] = "ignoreParentAlpha.readyCheckIcon"
+                end
                 fields[kind] = fields[kind] or "picture"   -- found by its file (RF.FindClientLeader / RF.FindClientReady)
             end
         end
@@ -2872,9 +2987,10 @@ function RF.DescribeBadges()
     end
     local check = RF.readyCheck
     return ("Badges: client leader=%s (%d buttons, %d shown) ready=%s (%d buttons, %d shown); own leader %d ready %d; "
-        .. "check active=%s held=%s client draws=%s"):format(fields.leader or "-", counts.leader, counts.leaderShown,
+        .. "check active=%s held=%s client draws=%s canSee=%s"):format(fields.leader or "-", counts.leader, counts.leaderShown,
         fields.ready or "-", counts.ready, counts.readyShown, counts.ownLeader, counts.ownReady,
-        tostring(check.active and true or false), tostring(check.hideAt ~= nil), tostring(check.client and true or false))
+        tostring(check.active and true or false), tostring(check.hideAt ~= nil), tostring(check.client and true or false),
+        tostring(RF.CanSeeReadyCheck() and true or false))
 end
 
 ---------------------------------------------------------------------------------------------------

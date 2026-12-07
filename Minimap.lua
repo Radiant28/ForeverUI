@@ -327,6 +327,13 @@ local ignored = { "pin", "poi", "note", "node", "blip", "arrow", "ping", "gather
 local firstAngle = 135
 local tracked = {}
 local skinned = {}
+-- Ring buttons (2026-12-07, user's report: icons went missing, square or shifted; make them bigger, no gaps):
+-- the bronze ring of the day/night badge (Minimap-DayNight.tga, 0..40 px, opaque band 0.73..0.85 of the radius)
+-- is drawn OVER the icon at BUTTON_RIM px, so it hides the square corners of a BUTTON_ICON px icon; buttons are
+-- packed by BUTTON_REACH (the visible outer edge of the ring), with no extra gap.
+local BUTTON_RIM, BUTTON_ICON, BUTTON_DISC, BUTTON_REACH = 32, 19, 24, 14
+local ICON_CROP = 0.07
+local spots = {}  -- [button] = {x, y} offsets from the minimap centre the layout gave it (button units)
 local hooked = {}
 local dragUpdates = {}
 local libraryHooks = {}
@@ -354,9 +361,9 @@ local function ringRadius()
     return Minimap:GetWidth() / 2 + (ui.Settings().mapRingOffset or 2)
 end
 
--- Radius of a ring button in minimap units; a skinned button shows a 27 px rim.
+-- Radius of a ring button in minimap units; a skinned button reaches BUTTON_REACH px from its centre.
 local function buttonRadius(button)
-    local size = skinned[button] and 27 or math.max(button:GetWidth(), button:GetHeight())
+    local size = skinned[button] and BUTTON_REACH * 2 or math.max(button:GetWidth(), button:GetHeight())
     return size * button:GetEffectiveScale() / Minimap:GetEffectiveScale() / 2
 end
 
@@ -396,7 +403,7 @@ local function clearance(angle, radius, size, blocks, placed)
     end
     for _, other in ipairs(placed) do
         local dx, dy = x - other[1], y - other[2]
-        worst = math.min(worst, math.sqrt(dx * dx + dy * dy) - size - other[3] - 1)
+        worst = math.min(worst, math.sqrt(dx * dx + dy * dy) - size - other[3])
     end
     return worst
 end
@@ -404,9 +411,9 @@ end
 -- Nearest free angle from start (counter-clockwise only unless both), or the roomiest one on a full ring.
 local function findAngle(start, radius, size, blocks, placed, both)
     local best, bestGap = start, -math.huge
-    for step = 0, 359 do
+    for step = 0, 719 do
         for sign = 1, both and -1 or 1, -2 do
-            local angle = (start + sign * step) % 360
+            local angle = (start + sign * step / 2) % 360
             local gap = clearance(angle, radius, size, blocks, placed)
             if gap >= 0 then return angle end
             if gap > bestGap then best, bestGap = angle, gap end
@@ -423,9 +430,11 @@ end
 local function placeOnRing(button, angle)
     local radius = ringRadius() * Minimap:GetEffectiveScale() / button:GetEffectiveScale()
     local radians = math.rad(angle)
+    local x, y = math.cos(radians) * radius, math.sin(radians) * radius
     placing = true
-    anchor(button, "CENTER", Minimap, "CENTER", math.cos(radians) * radius, math.sin(radians) * radius)
+    anchor(button, "CENTER", Minimap, "CENTER", x, y)
     placing = nil
+    spots[button] = { x, y }
 end
 
 local function updateRingDrag(button, elapsed)
@@ -442,14 +451,15 @@ local function updateRingDrag(button, elapsed)
     placeOnRing(button, angle)
 end
 
--- A dropped button slides to the nearest spot that covers no stock element and no pinned button.
+-- A dropped button slides to the nearest spot that covers no stock element and no other button; the others stay.
 local function settleDropped(button)
     local settings = ui.Settings()
     local angle = savedAngle(button:GetName())
     if not settings.mapButtonsCircle or not angle or InCombatLockdown() then return end
     local radius, placed = ringRadius(), {}
     for other in pairs(tracked) do
-        local otherAngle = other ~= button and other:IsShown() and savedAngle(other:GetName())
+        local otherAngle = other ~= button and other:IsShown() and spots[other]
+            and math.deg(math.atan2(spots[other][2], spots[other][1])) % 360
         if otherAngle then occupy(placed, other, otherAngle, radius) end
     end
     settings.mapButtonAngles[button:GetName()] =
@@ -507,6 +517,28 @@ local function findIcon(button)
     return border and icon
 end
 
+-- Icon coordinates: the data object's own (LibDBIcon iconCoords) or the whole file, minus the icon's edge.
+local function iconCoords(button)
+    local base = button.dataObject and type(button.dataObject.iconCoords) == "table" and button.dataObject.iconCoords
+    local l, r, t, b = 0, 1, 0, 1
+    if base and base[4] then l, r, t, b = base[1], base[2], base[3], base[4] end
+    local dx, dy = (r - l) * ICON_CROP, (b - t) * ICON_CROP
+    return l + dx, r - dx, t + dy, b - dy
+end
+
+-- Size, centre and coordinates of a skinned icon. Re-applied on every layout; the coordinates also right after
+-- anyone sets them (LibDBIcon and Gatherer switch them on mouse down/up and drag, which showed the square edge).
+local pinningIcon
+local function fitIcon(button)
+    local icon = skinned[button]
+    if not icon or icon == true then return end
+    icon:SetSize(BUTTON_ICON, BUTTON_ICON)
+    anchor(icon, "CENTER", button, "CENTER", 0, 0)
+    pinningIcon = true
+    icon:SetTexCoord(iconCoords(button))
+    pinningIcon = nil
+end
+
 local function skinAddonButton(button)
     local icon = findIcon(button)
     if not icon then return end
@@ -519,14 +551,24 @@ local function skinAddonButton(button)
             end
         end
     end
-    local rim = button:CreateTexture(nil, "BACKGROUND", nil, -1)
-    rim:SetTexture(art .. "Level")
-    rim:SetTexCoord(0, 78 / 128, 0, 78 / 128)
+    -- Dark round disc under the icon, bronze ring over it.
+    local disc = button:CreateTexture(nil, "BACKGROUND", nil, -8)
+    disc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    disc:SetSize(BUTTON_DISC, BUTTON_DISC)
+    disc:SetPoint("CENTER", button, "CENTER")
+    local rim = button:CreateTexture(nil, "OVERLAY", nil, 7)
+    rim:SetTexture(art .. "Forever\\Minimap-DayNight")
+    rim:SetTexCoord(0, 40 / 128, 0, 40 / 64)
+    rim:SetSize(BUTTON_RIM, BUTTON_RIM)
     rim:SetPoint("CENTER", button, "CENTER")
-    rim:SetSize(27, 27)
-    icon:SetSize(12, 12)
-    anchor(icon, "CENTER", button, "CENTER", 0, 0)
-    skinned[button] = true
+    button.foreverRim, button.foreverDisc = rim, disc
+    skinned[button] = icon
+    if icon.SetTexCoord then
+        hooksecurefunc(icon, "SetTexCoord", function()
+            if not pinningIcon then fitIcon(button) end
+        end)
+    end
+    fitIcon(button)
 end
 
 local function collect(container, visible)
@@ -537,10 +579,11 @@ local function collect(container, visible)
             if not tracked[button] then
                 tracked[button] = button:GetScale()
                 hooked[button] = {}
-                skinAddonButton(button)
                 hooksecurefunc(button, "SetPoint", onMoved)
                 if not name:match("^LibDBIcon10_") then button:RegisterForDrag("LeftButton") end
             end
+            -- A button seen before its icon was set is skinned on a later layout (it stayed square before).
+            if not skinned[button] then skinAddonButton(button) end
             hookScript(button, "OnShow", scheduleLayout)
             hookScript(button, "OnHide", stopRingDrag)
             hookScript(button, "OnDragStart", startRingDrag)
@@ -562,10 +605,16 @@ local function hookLibrary()
     end
 end
 
+local placeButtons
 local function layout()
-    if InCombatLockdown() then return end
     local settings = ui.Settings()
     if type(settings.mapButtonAngles) ~= "table" then settings.mapButtonAngles = {} end
+    -- Addon buttons are plain frames: in combat they are still put back (LibDBIcon moving one there left it off
+    -- the ring until combat ended); the map, header and buffs wait.
+    if InCombatLockdown() then
+        if settings.mapButtonsEnabled ~= false then placeButtons(settings) end
+        return
+    end
     local mapScale = (settings.mapScale or 100) / 100
     local panelScale = (settings.mapButtonsScale or 100) / 100
     MinimapCluster:SetScale(mapScale)
@@ -602,29 +651,48 @@ local function layout()
         row:Hide()
         return
     end
+    placeButtons(settings)
+end
+
+placeButtons = function(settings)
+    local combat = InCombatLockdown()
     local spacing = settings.mapButtonsSpacing or 2
     hookLibrary()
 
+    local found = {}
+    collect(Minimap, found)
+    collect(MinimapBackdrop, found)
+    collect(MinimapCluster, found)
     local buttons = {}
-    collect(Minimap, buttons)
-    collect(MinimapBackdrop, buttons)
-    collect(MinimapCluster, buttons)
+    for _, button in ipairs(found) do
+        -- A secure button of some addon cannot be moved in combat.
+        if not (combat and button.IsProtected and button:IsProtected()) then buttons[#buttons + 1] = button end
+    end
     table.sort(buttons, function(a, b) return a:GetName() < b:GetName() end)
 
     local ring = settings.mapButtonsCircle
     -- On the ring buttons follow the minimap scale; in the bar they follow the bar scale.
     local effectiveScale = ring and Minimap:GetEffectiveScale() or row:GetEffectiveScale()
+    local level = Minimap:GetFrameLevel() + 8
     for _, button in ipairs(buttons) do
         button:SetScale(tracked[button] * effectiveScale / button:GetParent():GetEffectiveScale())
         button:ClearAllPoints()
+        -- Above the map ring and the day/night badge (Minimap + 6), whatever strata the addon gave it.
+        button:SetFrameStrata("MEDIUM")
+        if (button:GetFrameLevel() or 0) < level then button:SetFrameLevel(level) end
+        fitIcon(button)
     end
+    spots = {}
 
     if ring then
+        -- Every button with a saved angle stands where it was dropped (moved one by one, user's wish
+        -- 2026-12-07); only an overlap or a stock element moves it to the nearest free spot. Buttons without a
+        -- saved angle fill in after the last one, right next to each other.
         local radius, blocks, placed, free = ringRadius(), stockBlocks(), {}, {}
+        local previous
         for _, button in ipairs(buttons) do
             local angle = savedAngle(button:GetName())
             if angle then
-                -- A saved spot can end up covered after the ring offset changes; use the nearest free one.
                 angle = findAngle(angle, radius, buttonRadius(button), blocks, placed, true)
                 placeOnRing(button, angle)
                 occupy(placed, button, angle, radius)
@@ -633,9 +701,10 @@ local function layout()
             end
         end
         for _, button in ipairs(free) do
-            local angle = findAngle(firstAngle, radius, buttonRadius(button), blocks, placed)
+            local angle = findAngle(previous or firstAngle, radius, buttonRadius(button), blocks, placed)
             placeOnRing(button, angle)
             occupy(placed, button, angle, radius)
+            previous = angle
         end
         row:Hide()
         return
@@ -677,6 +746,19 @@ watcher:SetScript("OnUpdate", function(_, delta)
     if count ~= childCount then
         childCount = count
         scheduleLayout()
+        return
+    end
+    -- A ring button that lost its place without SetPoint (ClearAllPoints, a parent change) drew nowhere: the
+    -- icon "went missing". Any button off its spot is put back.
+    for button, spot in pairs(spots) do
+        if button:IsShown() then
+            local point, relative, _, x, y = button:GetPoint(1)
+            if point ~= "CENTER" or relative ~= Minimap or math.abs((x or 0) - spot[1]) > 0.5
+                or math.abs((y or 0) - spot[2]) > 0.5 then
+                scheduleLayout()
+                return
+            end
+        end
     end
 end)
 
@@ -728,3 +810,29 @@ ui.Minimap = { Layout = function() scheduleLayout() end, ApplyLayout = function(
     -- Ring buttons move off the compass marks of the Retail ring (and back onto them in Classic).
     scheduleLayout()
 end }
+
+-- /fuimap: every gathered addon button (what to look at when one goes missing, square or off its place).
+SLASH_FUIMAP1 = "/fuimap"
+SlashCmdList = SlashCmdList or {}
+SlashCmdList["FUIMAP"] = function()
+    local function say(text) DEFAULT_CHAT_FRAME:AddMessage("|cffffd100ForeverUI map:|r " .. text) end
+    local names = {}
+    for button in pairs(tracked) do names[#names + 1] = button end
+    table.sort(names, function(a, b) return a:GetName() < b:GetName() end)
+    say(("buttons=%d, ring=%s, combat=%s"):format(#names, tostring(ui.Settings().mapButtonsCircle and true or false),
+        tostring(InCombatLockdown() and true or false)))
+    for _, button in ipairs(names) do
+        local point, relative, _, x, y = button:GetPoint(1)
+        local icon = skinned[button]
+        local iconText = "not skinned"
+        if icon and icon ~= true then
+            local w, h = icon:GetWidth(), icon:GetHeight()
+            iconText = ("icon %.0fx%.0f %s alpha=%.2f"):format(w or 0, h or 0, tostring((icon:GetTexture())),
+                icon:GetAlpha() or 0)
+        end
+        say(("%s shown=%s alpha=%.2f %s/%d point=%s %s %.1f,%.1f angle=%s, %s"):format(button:GetName(),
+            tostring(button:IsShown() and true or false), button:GetAlpha() or 0, tostring((button:GetFrameStrata())),
+            button:GetFrameLevel() or 0, tostring(point), relative and relative.GetName and tostring((relative:GetName()))
+            or "-", x or 0, y or 0, tostring((savedAngle(button:GetName()))), iconText))
+    end
+end

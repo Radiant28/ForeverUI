@@ -129,10 +129,13 @@ local function addToOverall(segment, zone)
             for key, spell in pairs(actor.spells) do
                 local sum = row.spells[key]
                 if not sum then
-                    sum = { name = spell.name, total = 0 }
+                    sum = { name = spell.name, id = spell.id, total = 0, hits = 0, crits = 0, max = 0 }
                     row.spells[key] = sum
                 end
                 sum.total = sum.total + spell.total
+                sum.hits = sum.hits + (spell.hits or 0)
+                sum.crits = sum.crits + (spell.crits or 0)
+                sum.max = math.max(sum.max, spell.max or 0)
             end
         end
     end
@@ -272,7 +275,8 @@ function data.ActorTime(actor)
     return actor and actor.activity and activityTime(actor.activity)
 end
 
-local function addAmount(segment, kind, member, id, spellName, amount, minion, activity)
+-- Each spell row keeps, for the breakdown window, its ID (icon), hits, critical hits and the biggest hit.
+local function addAmount(segment, kind, member, id, spellName, amount, minion, activity, crit)
     local actors = segment[kind]
     local actor = actors[member.guid]
     if not actor then
@@ -285,15 +289,19 @@ local function addAmount(segment, kind, member, id, spellName, amount, minion, a
     local key = minion and minion .. ":" .. id or id
     local spell = actor.spells[key]
     if not spell then
-        spell = { name = minion and spellName .. " (" .. minion .. ")" or spellName, total = 0 }
+        spell = { name = minion and spellName .. " (" .. minion .. ")" or spellName, id = id, total = 0,
+            hits = 0, crits = 0, max = 0 }
         actor.spells[key] = spell
     end
     spell.total = spell.total + amount
+    spell.hits = spell.hits + 1
+    if crit then spell.crits = spell.crits + 1 end
+    if amount > spell.max then spell.max = amount end
 end
 
 -- Records damage (kind 1) or healing (kind 2). As Details, a fight starts at a group member's first hit on an enemy
 -- (its time is that hit's, not the player's combat start); healing outside a fight is not counted.
-local function record(kind, member, id, spellName, amount, minion, targetName)
+local function record(kind, member, id, spellName, amount, minion, targetName, crit)
     local now = GetTime()
     data.Update()
     if not active then
@@ -303,7 +311,7 @@ local function record(kind, member, id, spellName, amount, minion, targetName)
     active.last = now
     if not active.name and kind == 1 then active.name = targetName end
     local activity = touch(active, kind, member, now)
-    addAmount(active, kind, member, id, spellName, amount, minion, activity)
+    addAmount(active, kind, member, id, spellName, amount, minion, activity, crit)
 end
 
 -- Activity without an amount (a miss, a full overheal) in a fight that is going on: starts no segment.
@@ -427,20 +435,20 @@ local function onCombatLog(_, token, source, sourceName, sourceFlags, target, ta
 
     -- 3.3.5a fields. Damage: amount, overkill, school, resisted, blocked, absorbed (after spellId, spellName,
     -- spellSchool for spells). Healing: spellId, spellName, spellSchool, amount, overhealing, absorbed.
-    -- Misses: (spellId, spellName, spellSchool,) missType, amountMissed.
-    local id, spellName, school, amount, excess, absorbed, missType, missAmount
+    -- Misses: (spellId, spellName, spellSchool,) missType, amountMissed. The critical flag follows `absorbed`.
+    local id, spellName, school, amount, excess, absorbed, missType, missAmount, crit
     if swing then
         id, spellName, school = 0, ui.russian and "Атака ближнего боя" or "Melee", 1
-        amount, excess, _, _, _, absorbed = ...
+        amount, excess, _, _, _, absorbed, crit = ...
     elseif token == "SWING_MISSED" then
         school = 1
         missType, missAmount = ...
     elseif missed then
         id, spellName, school, missType, missAmount = ...
     elseif healing then
-        id, spellName, school, amount, excess, absorbed = ...
+        id, spellName, school, amount, excess, absorbed, crit = ...
     else
-        id, spellName, school, amount, excess, _, _, _, absorbed = ...
+        id, spellName, school, amount, excess, _, _, _, absorbed, crit = ...
     end
     if missType == "ABSORB" then absorbed = missAmount end
     if not healing then creditShield(target, targetFlags, school, absorbed) end
@@ -466,7 +474,7 @@ local function onCombatLog(_, token, source, sourceName, sourceFlags, target, ta
         return
     end
     local minion = source ~= member.guid and (sourceName or "?") or nil
-    record(healing and 2 or 1, member, id, spellName, amount, minion, targetName)
+    record(healing and 2 or 1, member, id, spellName, amount, minion, targetName, crit and crit ~= 0)
 end
 
 -- The player is in a battleground or an arena now. Details switches every window to the activity time there, past
