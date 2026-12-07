@@ -195,10 +195,11 @@ for _ = 1, 5 do LootFrame_UpdateButton(1) end
 assert(cellOf(card.Bg) == "bg" and cellOf(card.Highlight) == "glow" and card.Border:GetAlpha() == 0,
     "Forever card cells and flat border hidden")
 local cf = LootButton1.foreverCardFrame
-assert(cf and #cf == 8 and cf[1]:IsShown() and cf[1]:GetTexture():find("Window%-Stats"),
+assert(cf and #cf == 8 and cf[1]:IsShown() and cf[1]:GetTexture():find("Loot%-Atlas"),
     "8-slice carved bronze border shown")
 local fr, fg, fb, fa = cf[1]:GetVertexColor()
-assert(fr == 1 and fg == 1 and fb == 1 and fa == 1, "common items get native bronze border")
+assert(math.abs(fr - 0.95) < 0.01 and math.abs(fg - 0.80) < 0.01 and math.abs(fb - 0.58) < 0.01 and fa == 1,
+    "common item uses warm bright bronze border tint")
 local r, g, b = card.Bg:GetVertexColor()
 assert(r == 1 and math.abs(g - 0.86) < 1e-6, "common items: warm card, not darkened by repeated updates")
 slotInfo[1] = { quality = 3 }
@@ -212,7 +213,8 @@ assert(math.abs(fa - 0.55) < 1e-4, "locked slots dim the bronze border")
 settings.lootQualityBorder = false
 LootFrame_UpdateButton(1)
 fr, fg, fb = cf[1]:GetVertexColor()
-assert(fr == 1 and fg == 1 and fb == 1, "quality outline can be turned off")
+assert(math.abs(fr - 0.95) < 0.01 and math.abs(fg - 0.80) < 0.01 and math.abs(fb - 0.58) < 0.01,
+    "quality outline can be turned off")
 
 -- Poor / grey junk items (quality == 0, not coin): no card border and no icon rim, subdued fill.
 slotInfo[1] = { quality = 0 }

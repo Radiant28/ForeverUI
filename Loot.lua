@@ -13,11 +13,10 @@ local METAL, METAL_H, METAL_V = ART_ROOT .. "Window-Metal", ART_ROOT .. "Window-
 local GROUND_TEX = ART_ROOT .. "Window-InsetGround"
 local CLOSE_TEX = ART_ROOT .. "Window-Close"
 local SLOT_TEX = ART_ROOT .. "Slot-Frame"
-local STATS_TEX = ART_ROOT .. "Window-Stats"
 
 local SHEET_W, SHEET_H = 1024, 512
-local STATS_SIZE = 512
-local INSET_X0, INSET_Y0, INSET_X1, INSET_Y1, INSET_CORNER = 400, 0, 507, 109, 24
+local CARD_FRAME_ATLAS_SIZE = 512
+local INSET_X0, INSET_Y0, INSET_X1, INSET_Y1, INSET_CORNER = 352, 0, 459, 109, 24
 local CARD_CORNER_SIZE = 12
 local CORNERS = {
     TopLeft     = { 213, 22, 384, 192 },
@@ -205,8 +204,9 @@ local function ensureCardFrame(button, anchor)
     local pieces = {}
     for i, sl in ipairs(slices) do
         local tex = button:CreateTexture(nil, "BORDER")
-        tex:SetTexture(STATS_TEX)
-        tex:SetTexCoord(sl[1] / STATS_SIZE, sl[3] / STATS_SIZE, sl[2] / STATS_SIZE, sl[4] / STATS_SIZE)
+        tex:SetTexture(ATLAS)
+        tex:SetTexCoord(sl[1] / CARD_FRAME_ATLAS_SIZE, sl[3] / CARD_FRAME_ATLAS_SIZE,
+            sl[2] / CARD_FRAME_ATLAS_SIZE, sl[4] / CARD_FRAME_ATLAS_SIZE)
         for k = 5, 6 do
             local a = sl[k]
             if a then tex:SetPoint(a[1], anchor, a[2], a[3], a[4]) end
@@ -268,7 +268,7 @@ local function skinCard(button)
             card.Bg:SetVertexColor(CARD_TINT[1] * 0.75 + color.r * 0.25, CARD_TINT[2] * 0.75 + color.g * 0.25,
                 CARD_TINT[3] * 0.75 + color.b * 0.25, 1)
         else
-            setCardFrame(button, anchor, true, 1, 1, 1, frameAlpha)
+            setCardFrame(button, anchor, true, 0.95, 0.80, 0.58, frameAlpha)
             card.Bg:SetVertexColor(CARD_TINT[1], CARD_TINT[2], CARD_TINT[3], 1)
         end
     end
