@@ -938,6 +938,7 @@ local COPY_ICON = [[Interface\Buttons\UI-GuildButton-PublicNote-Up]]
 local function addCopyButton(frame)
     if copyButtons[frame] or isCombatLog(frame) or not frame.CreateTexture then return end
     local button = W.IconButton(frame, 18, COPY_ICON, function() CE.OpenCopy(frame) end)
+    if frame == ChatFrame1 and _G then _G["ForeverStockUIChatCopyButton1"] = button end
     button:SetFrameLevel((frame:GetFrameLevel() or 1) + 6)
     button:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -2, -2)
     button:HookScript("OnEnter", function(self)
@@ -1090,9 +1091,7 @@ local function applyPicker()
         else
             b:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", 8, 12)
         end
-        if ui.RegisterEditFrame then
-            ui.RegisterEditFrame(b, L("Кнопка смайликов", "Smiley button"), "chat")
-        end
+        if settings().editLayout then settings().editLayout.ForeverStockUISmileyButton = nil end
         local icon = b:CreateTexture(nil, "ARTWORK")
         icon:SetTexture(SMILEY_PATH .. "smile" .. artFor(b, 24))
         icon:SetAllPoints(b)
@@ -1105,8 +1104,8 @@ local function applyPicker()
         b:SetScript("OnClick", function(self) CE.TogglePicker(self) end)
         b:SetScript("OnEnter", function(self)
             W.ShowTooltip(self, L("Смайлики", "Smileys"),
-                L("Выберите смайлик: его код встанет в строку ввода. Позицию можно поменять в режиме редактирования.",
-                    "Pick a smiley: its code goes into the input line. Move it in Edit Mode."))
+                L("Выберите смайлик: его код встанет в строку ввода.",
+                    "Pick a smiley: its code goes into the input line."))
         end)
         b:SetScript("OnLeave", function() if GameTooltip_Hide then GameTooltip_Hide() end end)
         pickerButton = b

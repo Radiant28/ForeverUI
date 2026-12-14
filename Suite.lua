@@ -660,8 +660,24 @@ function Suite.ZoneType()
 end
 
 -- Group role of a unit: "TANK", "HEALER", "DAMAGER" or nil. 3.3.5 UnitGroupRolesAssigned returns three
--- booleans (later clients return a string); the raid main tank assignment counts as a tank unless
--- noMainTank is set. Used by the healer mana alert (the raid frames draw no roles of their own).
+-- booleans (later clients return a string); raid main tank assignment counts as a tank unless noMainTank
+-- is set; LibGroupTalents-1.0 supplies talent-based roles in raids and manual groups.
+local LGT_ROLES = { tank = "TANK", healer = "HEALER", melee = "DAMAGER", caster = "DAMAGER" }
+local lgtHooked
+
+function Suite.GroupTalents()
+    return LibStub and LibStub("LibGroupTalents-1.0", true) or nil
+end
+
+function Suite.HookGroupTalents()
+    local lib = Suite.GroupTalents()
+    if not (lib and lib.RegisterCallback) or lgtHooked == lib then return end
+    lgtHooked = lib
+    lib.RegisterCallback(Suite, "LibGroupTalents_RoleChange", function(_, guid, unit, role)
+        ui.Fire("SuiteRoleChanged", unit, guid, LGT_ROLES[role])
+    end)
+end
+
 function Suite.UnitRole(unit, noMainTank)
     -- Pets have no role; the client answers "raidpet1 is not in your group" in chat when asked.
     if not unit or unit:find("pet%d*$") or not UnitExists(unit) then return nil end
@@ -678,6 +694,11 @@ function Suite.UnitRole(unit, noMainTank)
         end
     end
     if not noMainTank and GetPartyAssignment and GetPartyAssignment("MAINTANK", unit) then return "TANK" end
+    local lib = Suite.GroupTalents()
+    if lib and lib.GetUnitRole then
+        local role = LGT_ROLES[lib:GetUnitRole(unit)]
+        if role then return role end
+    end
     return nil
 end
 
@@ -912,6 +933,7 @@ driver:SetScript("OnEvent", function(self, event, unit)
         rebuildTalents()
         rebuildSpellbook()
         Suite.RefreshDispels()
+        Suite.HookGroupTalents()
         Suite.CheckSpecProfile()
         ui.Fire("SuiteReady")
         return

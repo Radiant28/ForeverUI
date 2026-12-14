@@ -242,8 +242,8 @@ local function setIcon(class)
         banner.icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
         return
     end
-    local rf = ui.RaidFrames
-    if not (rf and rf.SetRoleTexture and rf.SetRoleTexture(banner.icon, "HEALER", "blizzard2")) then
+    local gf = ui.GroupFrames
+    if not (gf and gf.SetRoleTexture and gf.SetRoleTexture(banner.icon, "HEALER", "blizzard2")) then
         banner.icon:SetTexture("Interface\\Icons\\Spell_Holy_FlashHeal")
         banner.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     end

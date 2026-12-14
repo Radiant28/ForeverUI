@@ -1,0 +1,11 @@
+<Ui xmlns="http://www.blizzard.com/wow/ui/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xsi:schemaLocation="http://www.blizzard.com/wow/ui/ ..\..\FrameXML\UI.xsd">
+    <!-- Unit button of the own party and raid frames (GroupFrames.lua). The secure group headers make every
+         button from this template once, out of combat; the look, the clicks (RegisterForClicks, button.menu)
+         and the attributes type1/type2/toggleForVehicle are set in Lua right after that. -->
+    <Button name="ForeverStockUIGroupButtonTemplate" inherits="SecureUnitButtonTemplate,SecureHandlerEnterLeaveTemplate,SecureHandlerShowHideTemplate" virtual="true">
+        <Size>
+            <AbsDimension x="72" y="38"/>
+        </Size>
+    </Button>
+</Ui>

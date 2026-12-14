@@ -358,7 +358,7 @@ local function schemaFrames()
         { "CastingBarFrame", "combat", true },
     }
     local function module(id) return Setup.GetModule(id) end
-    if module("raidframes") then list[#list + 1] = { "ForeverStockUIRaidAnchor", "combat", true } end
+    if module("groupframes") then list[#list + 1] = { "ForeverStockUIRaidAnchor", "combat", true } end
     if module("prd") then list[#list + 1] = { "ForeverStockUIPersonalResource", "combat", true } end
     if module("healermana") then list[#list + 1] = { "ForeverStockUIHealerManaBanner", "combat", true } end
     local EM = ui.EditMode
@@ -792,9 +792,15 @@ local function buildChrome(window)
     local chrome = CreateFrame("Frame", nil, window)
     chrome:SetAllPoints(window)
     chrome:SetFrameLevel(window:GetFrameLevel() + 1)
+
     local ground = window:CreateTexture(nil, "BACKGROUND")
-    ground:SetTexture(ART .. "InsetGround")
+    ground:SetTexture(0.11, 0.115, 0.125, 0.80)
+    ground:SetPoint("TOPLEFT", 4, -4)
+    ground:SetPoint("BOTTOMRIGHT", -4, 4)
+
     local portrait = chrome:CreateTexture(nil, "BACKGROUND")
+    portrait:SetTexture(0, 0, 0, 0)
+    portrait:Hide()
     window.portrait = portrait
     local layout = ui.WindowSkin and ui.WindowSkin.Layout
     if not layout then

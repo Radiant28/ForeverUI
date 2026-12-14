@@ -591,7 +591,8 @@ end
 -- (user's request 2026-12-07; the page keys are blocked in ActionBarPaging.lua). The frames stay for the micro
 -- menu, which centres its row against the page number.
 local function applyPager()
-    local hidden = true
+    local s = ui.Settings and ui.Settings()
+    local hidden = not s or s.barScrollingHidden ~= false
     for _, name in ipairs({ "ActionBarUpButton", "ActionBarDownButton", "MainMenuBarPageNumber" }) do
         local frame = _G[name]
         if frame then
@@ -752,7 +753,8 @@ local function applyNarrow()
         return
     end
     narrow.busy = true
-    local cut = retailLayout() and 0 or narrow.measure()
+    local s = ui.Settings and ui.Settings()
+    local cut = (retailLayout() or (s and s.barScrollingHidden == false)) and 0 or narrow.measure()
     local changed = cut ~= narrow.cut
     narrow.cut = cut
     narrow.shrunk = {}
@@ -1488,49 +1490,63 @@ local function skinProgress(bar)
 end
 skinProgress(ReputationWatchStatusBar)
 
--- No stance, form or stealth pages (like Bartender4 without stance paging). In a form the client shows
--- BonusActionBarFrame (ShowBonusActionBar from UPDATE_BONUS_ACTIONBAR or after a vehicle): its
--- BonusActionButton1..12 cover ActionButton1..12, and the stock ACTIONBUTTON1..12 bindings (ActionButtonDown/Up)
--- press the bonus buttons while the frame IsShown. So the frame stays hidden, also in combat: a secure state
--- header hides it, and a wrapped OnShow puts it away whenever client code shows it. Possess (mind control, Eye of
--- Acherus: [bonusbar:5]) keeps the bar, else those abilities are lost; the client's slide-in still runs then.
--- The main buttons and the vehicle bar (VehicleMenuBar, its own keys path) are not touched.
--- The state snippet keeps the possess flag on the bonus frame (attribute `fuiPossess`), so the wrap needs only
--- `self`: in the first version it read `owner`, and on Nozdor the bar stayed shown (2026-11-26).
-local BONUS_STATE = "[bonusbar:5] possess; none"
-local BONUS_ON_STATE = [[
-    local bar = self:GetFrameRef("bonus")
-    local possess = newstate == "possess"
-    bar:SetAttribute("fuiPossess", possess)
-    if possess then bar:Show() else bar:Hide() end
-]]
-local BONUS_ON_SHOW = [[
-    if not self:GetAttribute("fuiPossess") then self:Hide() end
-]]
-local bonusStats = { shows = 0, missed = 0, hidden = 0 }
+-- No stance, form or stealth pages (like Bartender4 without stance paging). In a form the client's
+-- BonusActionBar_OnEvent handles UPDATE_BONUS_ACTIONBAR by calling ShowBonusActionBar(), which shows
+-- BonusActionBarFrame (BonusActionButton1..12 cover ActionButton1..12, and stock ACTIONBUTTON1..12 bindings press
+-- the bonus buttons while BonusActionBarFrame IsShown).
+-- In WoW 3.3.5a BonusActionBarFrame is only implicitly protected (via its child buttons), so SecureHandlerWrapScript
+-- and restricted frame handles fail and cannot hide it in combat. Instead:
+--  1. Unregister UPDATE_BONUS_ACTIONBAR from BonusActionBarFrame so form/stance/stealth/shadowform changes never
+--     trigger ShowBonusActionBar() in combat (BonusActionButton1..12 keep their own UPDATE_BONUS_ACTIONBAR events).
+--  2. Seat BonusActionBarFrame at BONUSACTIONBAR_YPOS (43) so possess ([bonusbar:5], mind control, Eye of Acherus)
+--     still shows it directly over ActionButton1..12 without needing the slide-in animation.
+--  3. Register Blizzard's direct visibility state driver ("[bonusbar:5] show; hide") on BonusActionBarFrame, which
+--     runs through SecureStateDriverManager in combat without WrapScript or explicit protection.
+--  4. Keep the out-of-combat backup hooks (OnShow, ShowBonusActionBar) as a safety net.
+local BONUS_STATE = "[bonusbar:5] show; hide"
+local bonusStats = { shows = 0, missed = 0, hidden = 0, driver = false, unregistered = false }
 local function possessing() return GetBonusBarOffset and GetBonusBarOffset() == 5 end
+local function seatBonusBar()
+    local frame = BonusActionBarFrame
+    if not frame or not frame.SetPoint then return end
+    local point, rel, relPoint, x = frame.GetPoint and frame:GetPoint(1)
+    local y = BONUSACTIONBAR_YPOS or 43
+    frame:ClearAllPoints()
+    if point == "TOPLEFT" and rel and relPoint == "BOTTOMLEFT" then
+        frame:SetPoint(point, rel, relPoint, x or BONUSACTIONBAR_XPOS or 4, y)
+    else
+        frame:SetPoint("TOPLEFT", frame:GetParent() or MainMenuBar, "BOTTOMLEFT", BONUSACTIONBAR_XPOS or 4, y)
+    end
+end
 local function hideBonus()
     local frame = BonusActionBarFrame
+    if not frame then return end
     if frame:IsShown() and not possessing() then
         frame:Hide()
         bonusStats.hidden = bonusStats.hidden + 1
     end
+    seatBonusBar()
 end
 local function setupBonusBar()
     local frame = BonusActionBarFrame
     if not frame or bonusStats.setup then return end
     bonusStats.setup = true
-    local ok, err = pcall(function()
-        local header = CreateFrame("Frame", "ForeverStockUIBonusBarHeader", UIParent, "SecureHandlerStateTemplate")
-        header:SetFrameRef("bonus", frame)
-        header:SetAttribute("_onstate-bonus", BONUS_ON_STATE)
-        header:WrapScript(frame, "OnShow", BONUS_ON_SHOW)
-        RegisterStateDriver(header, "bonus", BONUS_STATE)
-        ui.ActionBars.bonusHeader = header
-    end)
-    if not ok then bonusStats.error = tostring(err) end
-    -- Backup, after the wrapped OnShow: still shown outside possess means the secure hide did not work. Then it is
-    -- hidden here out of combat, or once combat ends.
+    if frame.UnregisterEvent then
+        frame:UnregisterEvent("UPDATE_BONUS_ACTIONBAR")
+        bonusStats.unregistered = true
+    end
+    seatBonusBar()
+    if RegisterStateDriver then
+        local ok, err = pcall(RegisterStateDriver, frame, "visibility", BONUS_STATE)
+        if ok then
+            bonusStats.driver = true
+        else
+            bonusStats.error = tostring(err)
+        end
+    else
+        bonusStats.error = "RegisterStateDriver missing"
+    end
+    -- Backup, after any direct Show(): still shown outside possess is hidden out of combat, or once combat ends.
     frame:HookScript("OnShow", function(self)
         bonusStats.shows = bonusStats.shows + 1
         if not self:IsShown() or possessing() then return end
@@ -1546,27 +1562,18 @@ ui.ActionBars.BONUS_STATE = BONUS_STATE
 ui.ActionBars.bonusStats = bonusStats
 ui.RunOutOfCombat("bonusbar", setupBonusBar)
 
--- /fuibonus: what the bonus bar and its header say; out of combat it also tries the secure hide.
+-- /fuibonus: what the bonus bar, its event registration and its visibility driver say.
 SLASH_FOREVERUIBONUS1 = "/fuibonus"
 SlashCmdList.FOREVERUIBONUS = function()
-    local frame, header = BonusActionBarFrame, ui.ActionBars.bonusHeader
+    local frame = BonusActionBarFrame
     if not frame then print("FUI bonus: no BonusActionBarFrame") return end
     local function yes(value) return value and "yes" or "no" end
     local protected, explicit = frame:IsProtected()
     print("FUI bonus: shown", yes(frame:IsShown()), "visible", yes(frame:IsVisible()),
         "protected", yes(protected), "explicit", yes(explicit), "offset", tostring(GetBonusBarOffset()),
         "combat", yes(InCombatLockdown()))
-    print("FUI bonus: header", yes(header), "state", tostring(header and header:GetAttribute("state-bonus")),
-        "fuiPossess", tostring(frame:GetAttribute("fuiPossess")), "error", tostring(bonusStats.error))
-    print("FUI bonus: OnShow", bonusStats.shows, "missed by the secure hide", bonusStats.missed,
-        "hidden by the backup", bonusStats.hidden)
-    if not header or InCombatLockdown() then return end
-    local ok, err = pcall(header.Execute, header, [[
-        local bar = self:GetFrameRef("bonus")
-        if not bar then self:SetAttribute("fuiProbe", "no frame ref") return end
-        bar:Hide()
-        self:SetAttribute("fuiProbe", bar:IsShown() and "still shown" or "hidden")
-    ]])
-    print("FUI bonus: secure hide", ok and tostring(header:GetAttribute("fuiProbe")) or tostring(err),
-        "-> shown", yes(frame:IsShown()))
+    print("FUI bonus: event", yes(frame.IsEventRegistered and frame:IsEventRegistered("UPDATE_BONUS_ACTIONBAR")),
+        "driver", yes(bonusStats.driver), "state", tostring(frame.GetAttribute and frame:GetAttribute("state-visibility")),
+        "error", tostring(bonusStats.error))
+    print("FUI bonus: OnShow", bonusStats.shows, "missed", bonusStats.missed, "hidden by backup", bonusStats.hidden)
 end

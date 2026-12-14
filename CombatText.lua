@@ -413,7 +413,7 @@ function CombatText:OnUpdate(elapsed)
             end
 
             local anchor, point = f.anchorFrame, f.anchorPoint
-            if not anchor:IsVisible() or anchor.identityName ~= f.anchorName or anchor.identityGUID ~= f.anchorGUID then
+            if not anchor.textPoint and (not anchor:IsVisible() or anchor.identityName ~= f.anchorName or anchor.identityGUID ~= f.anchorGUID) then
                 anchor, point = fallbackAnchor, ZONE_POINT
                 if db.onlyOnUnits then
                     -- The unit's plate is gone and the user does not want text on the screen.
@@ -507,7 +507,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                     local r, g, b = GetDamageColor(spellSchool, true, critical, false)
                     local text = "+" .. FormatAmount(amount)
                     if critical then text = text .. "!" end
-                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, isPlayerDest and not db.anchorToNameplates)
+                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, isPlayerDest)
                 end
                 return
             end
@@ -525,8 +525,8 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
         return
     end
 
-    -- 3. ВХОДЯЩЕЕ ИСЦЕЛЕНИЕ / УРОН ПО ИГРОКУ (от других источников)
-    if isPlayerDest and not isPlayerSource then
+    -- 3. ВХОДЯЩЕЕ ИСЦЕЛЕНИЕ / УРОН ПО ИГРОКУ
+    if isPlayerDest then
         if db.showIncomingHeal and (eventType == "SPELL_HEAL" or eventType == "SPELL_PERIODIC_HEAL") then
             local spellId, spellName, spellSchool, amount, overhealing, absorbed, critical = ...
             if amount and amount > 0 then
@@ -535,7 +535,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                 local text = "+" .. FormatAmount(amount)
                 SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, true)
             end
-        elseif db.showIncomingDamage and (eventType == "SPELL_DAMAGE" or eventType == "SPELL_PERIODIC_DAMAGE" or eventType == "RANGE_DAMAGE" or eventType == "SWING_DAMAGE") then
+        elseif not isPlayerSource and db.showIncomingDamage and (eventType == "SPELL_DAMAGE" or eventType == "SPELL_PERIODIC_DAMAGE" or eventType == "RANGE_DAMAGE" or eventType == "SWING_DAMAGE") then
             local spellId, amount, critical, spellSchool
             if eventType == "SWING_DAMAGE" then
                 amount, _, spellSchool, _, _, _, critical = ...

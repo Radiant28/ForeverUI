@@ -4,6 +4,7 @@ local function apply() if ui.Enchanting then ui.Enchanting.Apply() end end
 
 ui.RegisterOptions("enchanting", {
     title = L("Наложение чар", "Enchanting"),
+    hidden = true,
     description = L("Кнопки распыления и просеивания в сумке и переналожение чар на один предмет. Диагностика: /fuienchant.",
         "Disenchant and prospecting buttons in the bags and repeating an enchant on one item. Diagnostics: /fuienchant."),
     icon = "Interface\\Icons\\Trade_Engraving",

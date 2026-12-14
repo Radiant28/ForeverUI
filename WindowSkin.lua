@@ -163,7 +163,7 @@ local RECIPES = {
     CharacterFrame = {
         -- Its checkbox on the Skins page (key in ForeverStockUIDB, label).
         key = "skinCharacter", label = { "Окно персонажа", "Character window" },
-        unit = "player", stats = true, topLevel = true,
+        unit = "player", stats = true, topLevel = true, leftOut = 5,
         ground = { "CharacterFrameBg", "CharacterFrameTopTileStreaks" },
         portraits = { "CharacterFramePortrait" },
         models = { "CharacterFramePortraitModel" },
@@ -531,7 +531,10 @@ local function restore(st)
     end
     st.iconButtons = {}
     marbleSetting = true                     -- putting the client's file back is not the client re-setting it
-    for region, path in pairs(st.swaps or {}) do region:SetTexture(path) end
+    for region, path in pairs(st.swaps or {}) do
+        region:SetTexture(path)
+        if region.SetVertexColor then region:SetVertexColor(1, 1, 1, 1) end
+    end
     marbleSetting = false
     st.swaps = {}
     for region, justify in pairs(st.justify or {}) do region:SetJustifyH(justify) end
@@ -831,41 +834,27 @@ local function skinHeaderArt(st, button, colSpec, size)
     art.glow:Show()
 end
 
--- Item slots: the client's slot frame (char-paperdoll-parts, on the button or as <slot>Frame) is made
--- transparent and the WoW Forever rim goes around the icon. Icon, quality border and labels are not touched.
+-- Item slots: keep stock Blizzard equipment slot frames, tinted warm WoW Forever bronze.
+local function tintSlotRegion(st, region)
+    if not region or not region.SetVertexColor then return end
+    region:SetVertexColor(1.0, 0.72, 0.34)
+    st.slotTints = st.slotTints or {}
+    st.slotTints[region] = true
+end
+
 local function skinSlot(st, button)
-    if not button or not button.CreateTexture then return end
-    local rim = st.rims[button]
-    if not rim then
-        rim = button:CreateTexture(nil, "OVERLAY")
-        rim:SetTexture(SLOT_ART)
-        rim:SetTexCoord(4 / 128, 108 / 128, 4 / 128, 110 / 128)
-        rim:SetPoint("TOPLEFT", button, "TOPLEFT", -SLOT_OUTSET, SLOT_OUTSET)
-        rim:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", SLOT_OUTSET, -SLOT_OUTSET)
-        st.rims[button] = rim
-        st.own[rim] = true
-    end
-    -- A frame around the icon is either char-paperdoll-parts or any texture clearly larger than the button
-    -- (the ammo slot's frame has its own file). Icon, quality border and highlight are button-sized and stay.
-    -- The icon can be larger than the button on this client: the icon region, the quality border and every item
-    -- or empty-slot picture are never touched, whatever their size.
-    local bw, bh = button:GetWidth() or 0, button:GetHeight() or 0
+    if not button then return end
     local name = button.GetName and button:GetName()
-    local keep = {}
-    for _, region in ipairs({ name and _G[name .. "IconTexture"], button.icon, button.Icon, button.IconTexture,
-        button.IconBorder, button.iconBorder }) do
-        if region then keep[region] = true end
-    end
+    if name then tintSlotRegion(st, _G[name .. "Frame"]) end
+    local bw, bh = button:GetWidth() or 0, button:GetHeight() or 0
     for _, region in ipairs({ button:GetRegions() }) do
-        if isTexture(region) and not st.own[region] and not keep[region] then
+        if isTexture(region) and not st.own[region] then
             local path = type(region:GetTexture()) == "string" and region:GetTexture():lower() or ""
             local picture = path:find("interface[\\/]icons[\\/]") or path:find("ui%-paperdoll%-slot")
             local larger = bw > 0 and ((region:GetWidth() or 0) >= bw + SLOT_LARGER or (region:GetHeight() or 0) >= bh + SLOT_LARGER)
-            if not picture and (larger or path:find("paperdoll%-parts")) then fade(st, region) end
+            if not picture and (larger or path:find("paperdoll%-parts")) then tintSlotRegion(st, region) end
         end
     end
-    if name then fade(st, _G[name .. "Frame"]) end
-    rim:Show()
 end
 
 -- Item cells of the guild bank (recipe.guildCells) and the merchant (recipe.merchantCells): the client's cell art
@@ -939,21 +928,11 @@ end
 local function skinSlotFrames(st, frame, depth)
     if depth > 6 or frame == st.chrome then return end
     for _, region in ipairs({ frame:GetRegions() }) do
-        if isTexture(region) and not st.own[region] and st.alpha[region] == nil then
+        if isTexture(region) and not st.own[region] then
             local path = region:GetTexture()
             local w, h = region:GetWidth() or 0, region:GetHeight() or 0
             if type(path) == "string" and path:lower():find("paperdoll%-parts") and w >= 30 and w <= 80 and h >= 30 and h <= 80 then
-                fade(st, region)
-                local rim = st.rims[region]
-                if not rim then
-                    rim = region:GetParent():CreateTexture(nil, "OVERLAY")
-                    rim:SetTexture(SLOT_ART)
-                    rim:SetTexCoord(4 / 128, 108 / 128, 4 / 128, 110 / 128)
-                    rim:SetAllPoints(region)
-                    st.rims[region] = rim
-                    st.own[rim] = true
-                end
-                rim:Show()
+                tintSlotRegion(st, region)
             end
         end
     end
@@ -1315,7 +1294,7 @@ end
 -- ground of the same size, so the client's tiling stays as it is: the warm brown stone of the bank
 -- (bankframebackgroundc60; the Forever marble is near black and looked like the client's grey). The file is
 -- swapped on the region itself and put back when the skin goes.
-local MARBLE = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Window-InsetGround"
+local SLATE_BG = "Interface\\Buttons\\WHITE8X8"
 
 -- Icons swapped for WoW Forever ones: the texture of the client's icon (recognised by its file) on a named button
 -- takes Window-Merchant.tga (merchant.tga, 512 x 256) with the given cell (texture px).
@@ -1355,7 +1334,8 @@ local function keepMarble(st, region)
             st.swaps = st.swaps or {}
             st.swaps[self] = path
             marbleSetting = true
-            self:SetTexture(MARBLE)
+            self:SetTexture(SLATE_BG)
+            if self.SetVertexColor then self:SetVertexColor(0.055, 0.06, 0.07, 0.78) end
             marbleSetting = false
         end
     end)
@@ -1370,7 +1350,8 @@ local function swapMarble(st, frame, depth)
                 st.swaps = st.swaps or {}
                 if not st.swaps[region] then st.swaps[region] = path end
                 marbleSetting = true
-                region:SetTexture(MARBLE)
+                region:SetTexture(SLATE_BG)
+                if region.SetVertexColor then region:SetVertexColor(0.055, 0.06, 0.07, 0.78) end
                 marbleSetting = false
                 keepMarble(st, region)
             end
@@ -1954,8 +1935,12 @@ local function create(window, recipe)
     -- The rock ground lies under everything of the window (a moved client portrait included).
     st.ground = window:CreateTexture(nil, "BACKGROUND")
     if st.ground.SetDrawLayer then st.ground:SetDrawLayer("BACKGROUND", -8) end
-    -- Every window on the warm brown stone of WoW Forever (the grey rock looked like the client's own ground).
-    st.ground:SetTexture(MARBLE)
+    st.ground:SetTexture(SLATE_BG)
+    if window and window.GetName and (window:GetName() == "ForeverStockInventory" or window:GetName() == "ForeverStockBank") then
+        st.ground:SetVertexColor(0.10, 0.105, 0.115, 0.82)
+    else
+        st.ground:SetVertexColor(0.085, 0.09, 0.10, 0.86)
+    end
     st.own[st.ground] = true
     chrome:Hide()
     st.ground:Hide()
@@ -2283,17 +2268,20 @@ local function applyWindow(window, recipe)
                 for i = 1, button:GetNumPoints() do points[i] = { button:GetPoint(i) } end
                 st.moved[button] = points
             end
-            button:ClearAllPoints()
-            -- The first one sits HEADER_BUTTON_Y lower than the close button (checked in game), the rest in its row;
-            -- a button with a WoW Forever face is the close button's twin and sits level with it.
             local col = recipe.headerArt and recipe.headerArt[n]
-            if ringRight and left == chrome then
-                button:SetPoint("LEFT", chrome, "TOPLEFT", ringRight[1], ringRight[2])
-            elseif ringRight then
-                button:SetPoint("LEFT", left, "RIGHT", 4, 0)
-            else
-                button:SetPoint("RIGHT", left, "LEFT", col and -2 or -4, (left == close and not col) and HEADER_BUTTON_Y or 0)
+            local anchorLeft, anchorRing = left, ringRight
+            local function placeHeaderBtn()
+                button:ClearAllPoints()
+                if anchorRing and anchorLeft == chrome then
+                    button:SetPoint("LEFT", chrome, "TOPLEFT", anchorRing[1], anchorRing[2])
+                elseif anchorRing then
+                    button:SetPoint("LEFT", anchorLeft, "RIGHT", 4, 0)
+                else
+                    button:SetPoint("RIGHT", anchorLeft, "LEFT", col and -2 or -4, (anchorLeft == close and not col) and HEADER_BUTTON_Y or 0)
+                end
             end
+            placeHeaderBtn()
+            if col then pin(st, button, placeHeaderBtn) end
             lift(button, 1)
             if col then
                 local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
@@ -2969,11 +2957,13 @@ end
 -- per session in frameDumps, so it can be added to WINDOWS with its real name.
 local SPY_SKIP = { "ForeverStock", "ForeverUI", "Chat", "Minimap", "Nameplate", "Cell", "DBM", "WeakAuras", "Bagnon",
     "ActionBar", "MainMenuBar", "Tooltip", "PlayerFrame", "TargetFrame", "FocusFrame", "Compact", "Party", "Raid",
-    "Container", "WorldStateAlways", "UIParent", "Recount", "Skada", "Details" }
+    "Container", "WorldStateAlways", "UIParent", "Recount", "Skada", "Details",
+    "DBT", "Boss", "Range", "HudMap", "Keystone", "Mythic", "SpecialWarning", "RaidWarning" }
 local listed = {}
 for _, name in ipairs(ORDER) do listed[name] = true end
 local spied = {}
 local function spyFrame(frame)
+    if InCombatLockdown and InCombatLockdown() then return end
     local name = frame.GetName and frame:GetName()
     if not name or listed[name] or spied[name] or not frame:IsShown() then return end
     if (frame:GetWidth() or 0) < 300 or (frame:GetHeight() or 0) < 250 then return end
@@ -2997,6 +2987,7 @@ lateTimer:SetScript("OnUpdate", function(self, elapsed)
     lateWait = lateWait + elapsed
     if lateWait < 2 then return end
     lateWait = 0
+    if InCombatLockdown and InCombatLockdown() then return end
     hookWindows()
     spyChildren(UIParent:GetChildren())
 end)

@@ -102,7 +102,7 @@ end
 local function procCd(spell, aura, stacks, unit, extra)
     local opts = {
         condAura = tostring(aura), condUnit = unit or "player",
-        condStacks = stacks or 0, condShowStacks = true, glowWhen = "aura",
+        condStacks = stacks or 0, condShowStacks = true, glowWhen = (stacks and stacks > 0) and "stacks" or "aura",
     }
     for k, v in pairs(extra or {}) do opts[k] = v end
     return item("cooldown", spell, opts)
@@ -118,6 +118,41 @@ local function debuff(spell, unit, extra)
     return item("debuff", spell, opts)
 end
 
+local PASSIVE_DEBUFF_DOTS = { [55078] = true, [55095] = true }
+local DOT_SPELLS = {
+    [589] = true, [2944] = true, [34914] = true,
+    [172] = true, [980] = true, [30108] = true, [348] = true, [603] = true,
+    [8921] = true, [5570] = true, [1079] = true, [1822] = true, [33745] = true,
+    [772] = true,
+    [1943] = true, [703] = true,
+    [1978] = true,
+    [8050] = true,
+    [44457] = true,
+    [55078] = true, [55095] = true,
+}
+local dotNames
+function CDM.IsDotSpell(spell)
+    if not spell then return false end
+    local id = tonumber(spell)
+    if id and DOT_SPELLS[id] then return true end
+    if not dotNames and GetSpellInfo then
+        dotNames = {}
+        for sid in pairs(DOT_SPELLS) do
+            local n = GetSpellInfo(sid)
+            if n then dotNames[n] = true end
+        end
+    end
+    return dotNames and dotNames[tostring(spell)] or false
+end
+
+local function dot(id)
+    return item("debuff", id, {
+        unit = "target", warn = 3, showMissing = true,
+        glowMissing = true, glowExpire = true,
+        hideUnknown = not PASSIVE_DEBUFF_DOTS[id],
+    })
+end
+
 -- Class presets (WotLK spell ids; unknown spells hide themselves). For each class: `all` holds what every
 -- spec tracks, [1]..[3] what only that talent tree (in the order of the talent tabs) tracks. Starting
 -- groups put the spec entries first, then the common ones; every entry is tagged with its class and
@@ -130,7 +165,7 @@ local presets = {
             buffs = buffs({ 18499, 23920, 1719 }),
             bars = { item("buff", 6673, { warn = 10 }), item("buff", 469, { warn = 10 }) },
             missing = { item("missing", "6673, 469", { onlyCombat = true }), item("missing", "", { missingType = "form" }) } },
-        { essential = cds({ 12294, procCd(7384, 60503), procCd(5308, 52437), 46924, 12328 }),
+        { essential = cds({ 12294, procCd(7384, 60503), procCd(5308, 52437), 46924, 12328, dot(772) }),
             buffs = buffs({ 52437, 60503, 46924, 12328, 57519 }),
             bars = dots({ 772, 12294 }) },
         { essential = cds({ 23881, 1680, procCd(1464, 46916), 5308, 12292, 60970 }),
@@ -165,7 +200,8 @@ local presets = {
     },
     PRIEST = {
         trees = { L("Послушание", "Discipline"), L("Свет", "Holy"), L("Тьма", "Shadow") },
-        all = { utility = cds({ 6346, 8122, 586, 34433, 64843, 64901, 32375, 988 }),
+        all = { essential = { dot(589), dot(2944) },
+            utility = cds({ 6346, 8122, 586, 34433, 64843, 64901, 32375, 988 }),
             buffs = buffs({ debuff(6788, "player") }),
             missing = { item("missing", 588), item("missing", "1243, 21562", { onlyGroup = true }),
                 item("missing", "14752, 27681", { onlyGroup = true }) } },
@@ -177,7 +213,7 @@ local presets = {
             utility = cds({ 19236 }),
             buffs = buffs({ 33151, stackBuff(63735, 3), 47788 }),
             bars = { item("buff", 63735) } },
-        { essential = cds({ 8092, 32379, 47585, 64044, 14751 }),
+        { essential = cds({ 8092, 32379, 47585, 64044, 14751, dot(34914) }),
             utility = cds({ 15487 }),
             buffs = buffs({ stackBuff(15258, 5), 47585 }),
             bars = dots({ 589, 34914, 2944 }),
@@ -189,10 +225,10 @@ local presets = {
             utility = cds({ 1850, 20484, 33786, 2782, 2893, 16689 }),
             buffs = buffs({ 16870, 22812, 29166 }),
             missing = { item("missing", "1126, 21849", { onlyGroup = true }), item("missing", "", { missingType = "form" }) } },
-        { essential = cds({ 48505, 33831, 50516, procCd(5176, 48517), procCd(2912, 48518) }),
+        { essential = cds({ 48505, 33831, 50516, procCd(5176, 48517), procCd(2912, 48518), dot(8921), dot(5570) }),
             buffs = buffs({ 48517, 48518, 48505, 48391 }),
             bars = dots({ 8921, 5570, 770 }) },
-        { essential = cds({ 5217, 50334, 33878, 33876, 61336, 5229, procCd(5185, 69369) }),
+        { essential = cds({ 5217, 50334, 33878, 33876, 61336, 5229, procCd(5185, 69369), dot(1079), dot(1822), dot(33745) }),
             utility = cds({ 5211, 22842, 16979, 49376, 6795, 5209, 16857, 22570 }),
             buffs = buffs({ 52610, 50334, 69369, 5217, 61336 }),
             bars = { item("buff", 52610, { warn = 3 }),
@@ -209,11 +245,11 @@ local presets = {
         all = { utility = cds({ 57994, 51514, 8177, 32182, 2825, 2484, 2894, 2062, 8143, 370, 526, 51886 }),
             bars = { item("totem", 1), item("totem", 2), item("totem", 3), item("totem", 4) },
             missing = { item("missing", "", { missingType = "weapon_mh" }) } },
-        { essential = cds({ procCd(51505, 8050, 0, "target"), 8050, 16166, 51490 }),
+        { essential = cds({ procCd(51505, 8050, 0, "target"), dot(8050), 16166, 51490 }),
             buffs = buffs({ 16246, 16166, 324 }),
             bars = dots({ 8050 }),
             missing = { item("missing", "324, 52127") } },
-        { essential = cds({ 17364, 60103, procCd(403, 53817, 5), 51533, 30823, 8042, 1535 }),
+        { essential = cds({ 17364, 60103, procCd(403, 53817, 5), 51533, 30823, 8042, 1535, dot(8050) }),
             buffs = buffs({ stackBuff(53817, 5), 30823, 16280 }),
             bars = dots({ 8050, 17364 }),
             missing = { item("missing", 324), item("missing", "", { missingType = "weapon_oh" }) } },
@@ -233,7 +269,7 @@ local presets = {
             utility = cds({ 31589 }),
             buffs = buffs({ 44401, 12042, 12043, debuff(36032, "player", { stacks = 4, glowStacks = true }) }),
             bars = { item("buff", 12042), item("buff", 44401) } },
-        { essential = cds({ 11129, procCd(11366, 48108), 44457, 31661, 11113, 2136 }),
+        { essential = cds({ 11129, procCd(11366, 48108), dot(44457), 31661, 11113, 2136 }),
             buffs = buffs({ 48108, 11129, 64343, 54741 }),
             bars = dots({ 44457, 12654, 22959 }) },
         { essential = cds({ 12472, 11958, 31687, procCd(44572, 44544), procCd(44614, 57761), 120, 11426 }),
@@ -246,19 +282,19 @@ local presets = {
             buffs = buffs({ 6229, 63321 }),
             bars = { item("buff", 63321, { warn = 5 }) },
             missing = { item("missing", "28176, 706, 687") } },
-        { essential = cds({ 48181, procCd(686, 17941), 18220 }),
+        { essential = cds({ 48181, procCd(686, 17941), 18220, dot(172), dot(980), dot(30108) }),
             buffs = buffs({ 17941, 64371 }),
             bars = dots({ 172, 980, 30108, 48181 }) },
-        { essential = cds({ 47193, 47241, 50589, 54785, procCd(6353, 63167), procCd(29722, 71165) }),
+        { essential = cds({ 47193, 47241, 50589, 54785, procCd(6353, 63167), procCd(29722, 71165), dot(172), dot(348), dot(603) }),
             buffs = buffs({ 63167, 71165, 47241, 47193 }),
             bars = dots({ 172, 348, 603 }) },
-        { essential = cds({ 17962, 50796, procCd(29722, "34936, 54277"), 17877, 30283 }),
+        { essential = cds({ 17962, 50796, procCd(29722, "34936, 54277"), 17877, 30283, dot(348), dot(980) }),
             buffs = buffs({ 54277, 34936, 47283 }),
             bars = dots({ 348, 1490, 980 }) },
     },
     HUNTER = {
         trees = { L("Чувство зверя", "Beast Mastery"), L("Стрельба", "Marksmanship"), L("Выживание", "Survival") },
-        all = { essential = cds({ 3045, 53351, 2643 }),
+        all = { essential = cds({ 3045, 53351, 2643, dot(1978) }),
             utility = cds({ 34477, 5384, 781, 19263, 1499, 13813, 60192, 19503, 53271, 19801, 5116, 1543 }),
             buffs = buffs({ 3045, 19263, 34477 }),
             bars = dots({ 1978, 1130 }),
@@ -275,7 +311,8 @@ local presets = {
     },
     ROGUE = {
         trees = { L("Ликвидация", "Assassination"), L("Бой", "Combat"), L("Скрытность", "Subtlety") },
-        all = { utility = cds({ 1766, 5277, 31224, 1856, 2094, 408, 57934, 2983, 1776, 1966, 51722, 5938 }),
+        all = { essential = { dot(1943) },
+            utility = cds({ 1766, 5277, 31224, 1856, 2094, 408, 57934, 2983, 1776, 1966, 51722, 5938 }),
             buffs = buffs({ 5171, 5277, 31224, 57934 }),
             bars = { item("buff", 5171, { warn = 3 }), item("debuff", 1943, { unit = "target", warn = 3, showMissing = true }) },
             missing = { item("missing", "", { missingType = "weapon_mh" }), item("missing", "", { missingType = "weapon_oh" }) } },
@@ -285,14 +322,14 @@ local presets = {
         { essential = cds({ 13750, 13877, 51690 }),
             buffs = buffs({ 13750, 13877, 51690 }),
             bars = { item("debuff", 8647, { unit = "target", warn = 3, showMissing = true }), item("buff", 13750) } },
-        { essential = cds({ 14185, 51713, 36554, 14183 }),
+        { essential = cds({ 14185, 51713, 36554, 14183, dot(703) }),
             buffs = buffs({ 51713, 36554, 31665 }),
             bars = { item("debuff", 703, { unit = "target", warn = 3, showMissing = true }),
                 item("debuff", 16511, { unit = "target", warn = 3, showMissing = true }), item("buff", 51713) } },
     },
     DEATHKNIGHT = {
         trees = { L("Кровь", "Blood"), L("Лёд", "Frost"), L("Нечестивость", "Unholy") },
-        all = { essential = cds({ 48792, 48707, 47568, 42650 }),
+        all = { essential = cds({ 48792, 48707, 47568, 42650, dot(55078), dot(55095) }),
             utility = cds({ 47528, 47476, 49576, 56222, 48743, 46584, 49039, 43265, 57330, 45529 }),
             buffs = buffs({ 53365, 48792, 48707, 49039 }),
             bars = dots({ 55078, 55095 }),
@@ -421,7 +458,7 @@ CDM.autoModeDefaults = AUTO_MODES
 -- The five starting groups; `preset` marks a group as one of them, so a deleted group can be restored.
 local PRESET_GROUPS = {
     { key = "essential", name = "Essential Cooldowns", kind = "icons",
-        extra = { size = 42, perRow = 8, sort = "role", grow = "CENTER" } },
+        extra = { size = 42, perRow = 8, sort = "manual", grow = "CENTER" } },
     { key = "utility", name = "Utility Cooldowns", kind = "icons",
         extra = { size = 30, perRow = 10, sort = "role", grow = "CENTER" } },
     { key = "buffs", name = "Tracked Buffs", kind = "icons", extra = { size = 32, perRow = 8, cdShow = "always", grow = "CENTER" } },
@@ -654,6 +691,46 @@ Suite.RegisterProfilePart("cdm", function(db)
             end
         end
         db.version = 6
+    end
+    -- Essential Cooldowns keeps exact manual order and tracks class DoTs as target debuffs.
+    if db.version < 7 then
+        for _, group in pairs(db.groups) do
+            if group.preset == "essential" then
+                group.sort = "manual"
+                local seen = {}
+                for _, entry in ipairs(group.items or {}) do
+                    local spId = tonumber(entry.spell)
+                    if entry.kind == "cooldown" and CDM.IsDotSpell(entry.spell) then
+                        entry.kind = "debuff"
+                        entry.unit = "target"
+                        entry.warn = 3
+                        entry.showMissing = true
+                        entry.glowMissing = true
+                        entry.glowExpire = true
+                        entry.hideUnknown = not PASSIVE_DEBUFF_DOTS[spId or 0]
+                    end
+                    if spId then seen[spId] = true end
+                    local sname = Suite.SpellInfo(entry.spell)
+                    if sname then seen[sname] = true end
+                end
+                if class then
+                    for _, def in ipairs(presetItems("essential", class)) do
+                        if def.kind == "debuff" then
+                            local defId = tonumber(def.spell)
+                            local defName = Suite.SpellInfo(def.spell)
+                            if not (defId and seen[defId]) and not (defName and seen[defName]) then
+                                local copy = Suite.Copy(def)
+                                Suite.Merge(copy, ITEM_DEFAULTS)
+                                group.items[#group.items + 1] = copy
+                                if defId then seen[defId] = true end
+                                if defName then seen[defName] = true end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        db.version = 7
     end
 end)
 
@@ -1308,7 +1385,7 @@ function CDM.ModeShows(group, mode)
 end
 
 local function conditionsBlock(entry)
-    if not entryActive(entry) then return true end
+    if entry.disabled or not entryActive(entry) then return true end
     if entry.kind == "cooldown" then
         local hide = MODE_RULES[modeNow()].hide
         if hide then
@@ -1341,14 +1418,25 @@ local function applyCondAura(entry, r)
         rec = findAura("player", spellList(text), true, false)
     end
     if not rec then return end
-    if entry.condShowStacks ~= false and (rec.count or 0) > 0 then r.count = rec.count end
+    if entry.condShowStacks or entry.glowWhen == "stacks" then
+        if (rec.count or 0) > 0 then r.count = rec.count end
+    end
     local need = entry.condStacks or 0
     local cnt = (rec.count and rec.count > 0) and rec.count or 1
-    if need <= 0 or cnt >= need then
-        r.condMet = true
-        if entry.glowWhen == "aura" then
+    if entry.glowWhen == "aura" then
+        if need <= 0 or cnt >= need then
+            r.condMet = true
             r.glow = true
-            r.glowColor = r.glowColor or (need > 0 and GLOW_COLORS.stacks or GLOW_COLORS.proc)
+            r.glowColor = r.glowColor or GLOW_COLORS.proc
+            r.urgent = true
+            if not r.trigger then r.trigger = "aura" end
+        end
+    elseif entry.glowWhen == "stacks" then
+        local req = max(1, need)
+        if cnt >= req then
+            r.condMet = true
+            r.glow = true
+            r.glowColor = r.glowColor or GLOW_COLORS.stacks
             r.urgent = true
             if not r.trigger then r.trigger = "aura" end
         end
@@ -1487,6 +1575,22 @@ local function evaluate(group, entry, r, now)
 
     elseif kind == "buff" or kind == "debuff" then
         local unit = entry.unit or (kind == "debuff" and "target" or "player")
+        local strictMissing = kind == "debuff" and entry.showMissing
+        if strictMissing and group.kind == "icons" then
+            local spId = tonumber(list[1])
+            if entry.hideUnknown ~= false and not PASSIVE_DEBUFF_DOTS[spId or 0] then
+                local sname = Suite.SpellInfo(list[1])
+                if not (sname and GetSpellInfo and GetSpellInfo(sname)) then
+                    return r
+                end
+            end
+            if unit ~= "player" and (not UnitExists(unit) or not UnitCanAttack("player", unit)
+                or (UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit))) then
+                local name, icon = Suite.SpellInfo(list[1])
+                r.name, r.icon, r.show, r.ready = name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", true, true
+                return r
+            end
+        end
         if unit ~= "player" and not UnitExists(unit) then
             if group.layout == "fixed" and group.kind == "icons" then
                 local name, icon = Suite.SpellInfo(list[1])
@@ -1494,7 +1598,6 @@ local function evaluate(group, entry, r, now)
             end
             return r
         end
-        local strictMissing = kind == "debuff" and entry.showMissing
         local record = findAura(unit, list, kind == "debuff", strictMissing and true or entry.mine)
         -- A shared debuff another player re-applied is not "mine" any more, but the effect is up: show
         -- theirs, faded (r.others), instead of an empty slot (unless strictMissing is on).
@@ -1512,13 +1615,20 @@ local function evaluate(group, entry, r, now)
                 if kind == "debuff" and entry.warn and entry.warn > 0 and remaining <= entry.warn then
                     r.warn = true
                     r.urgent = true
+                    if entry.glowExpire ~= false then
+                        r.glow = true
+                        r.glowColor = GLOW_COLORS.warn
+                    end
                 end
             end
         elseif strictMissing and UnitCanAttack("player", unit)
             and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit)) then
             local name, icon = Suite.SpellInfo(list[1])
             r.show, r.name, r.icon = true, name, icon or "Interface\\Icons\\INV_Misc_QuestionMark"
-            r.warn, r.glow, r.glowColor, r.urgent, r.trigger = true, true, GLOW_COLORS.warn, true, "missingDebuff"
+            r.warn, r.urgent, r.trigger = true, true, "missingDebuff"
+            if entry.glowMissing ~= false then
+                r.glow, r.glowColor = true, GLOW_COLORS.warn
+            end
         elseif group.layout == "fixed" then
             local name, icon = Suite.SpellInfo(list[1])
             r.name, r.icon, r.show, r.inactive = name, icon, true, true
@@ -1637,18 +1747,22 @@ local function createBar(parent)
     bar.status = CreateFrame("StatusBar", nil, bar)
     bar.status:SetMinMaxValues(0, 1)
     bar.back = bar.status:CreateTexture(nil, "BACKGROUND")
-    bar.back:SetAllPoints(bar.status)
+    bar.back:SetPoint("TOPLEFT", 1, -1)
+    bar.back:SetPoint("BOTTOMRIGHT", -1, 1)
     bar.back:SetTexture(Suite.art.white)
     bar.edge = CreateFrame("Frame", nil, bar.status)
-    bar.edge:SetPoint("TOPLEFT", -1, 1)
-    bar.edge:SetPoint("BOTTOMRIGHT", 1, -1)
-    bar.edge:SetBackdrop({ edgeFile = Suite.art.white, edgeSize = 1 })
-    bar.edge:SetBackdropBorderColor(0, 0, 0, 0.9)
-    bar.label = bar.status:CreateFontString(nil, "OVERLAY")
-    bar.label:SetPoint("LEFT", 4, 0)
+    bar.edge:SetAllPoints(bar.status)
+    bar.edge:SetFrameLevel(bar.status:GetFrameLevel() + 2)
+    bar.edgeTex = bar.edge:CreateTexture(nil, "ARTWORK")
+    bar.edgeTex:SetTexture("Interface\\AddOns\\ForeverUI\\Art\\MidCast\\uicastingbarborder-atlas")
+    bar.edgeTex:SetTexCoord(0, 428 / 512, 0, 0.0625)
+    bar.edgeTex:SetPoint("TOPLEFT", -2, 2)
+    bar.edgeTex:SetPoint("BOTTOMRIGHT", 2, -2)
+    bar.label = bar.edge:CreateFontString(nil, "OVERLAY")
+    bar.label:SetPoint("LEFT", 8, 0)
     bar.label:SetJustifyH("LEFT")
-    bar.time = bar.status:CreateFontString(nil, "OVERLAY")
-    bar.time:SetPoint("RIGHT", -4, 0)
+    bar.time = bar.edge:CreateFontString(nil, "OVERLAY")
+    bar.time:SetPoint("RIGHT", -8, 0)
     bar.time:SetJustifyH("RIGHT")
     bar.label:SetPoint("RIGHT", bar.time, "LEFT", -4, 0)
     return bar
@@ -2376,7 +2490,7 @@ local function drawGroup(group, now)
         evaluate(group, entry, r, now)
         r.category = (sorted or group.categoryBorder) and entry.kind == "cooldown" and categoryOf(entry) or nil
         -- Edit and test modes fill in only what belongs to the current spec; test mode also skips unlearned spells.
-        if forced and not r.show and activeSpec
+        if forced and not r.show and activeSpec and not entry.disabled
             and (not testing or entry.kind ~= "cooldown" or r.name ~= nil) then
             local name, icon = Suite.SpellInfo(spellList(entry.spell)[1])
             r.show, r.inactive, r.name = true, true, r.name or name or CDM.kindNames[entry.kind]

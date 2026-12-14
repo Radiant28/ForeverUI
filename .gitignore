@@ -7,3 +7,21 @@ desktop.ini
 *.bak
 *.tmp
 *.swp
+*.orig
+*.log
+*.zip
+.antigravitycli/
+
+# Development & AI tooling files (kept locally, excluded from production git)
+tests/
+docs/
+*.py
+*.pyc
+__pycache__/
+AGENTS.md
+ARCHITECTURE.md
+CLAUDE.md
+ForeverTextures-report.md
+INDEX.md
+.antigravityignore
+.geminiignore

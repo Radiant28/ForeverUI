@@ -182,8 +182,10 @@ local function enableAlternative(bar, state)
 
     state.restore = function()
         rememberNativeColor(bar, state)
-        if bar == CastingBarFrame then
+        if bar == CastingBarFrame or state.kind == "target" or state.kind == "focus" then
             bar:SetSize(width, height)
+        end
+        if bar == CastingBarFrame then
             bar:SetScale(scale)
         end
         bar:SetStatusBarTexture(nativeFill)
@@ -237,6 +239,18 @@ local function layout(bar, state)
     if player then
         bar:SetSize(settings.castWidth, settings.castHeight)
         bar:SetScale(settings.castScale / 100)
+    elseif state.kind == "target" then
+        local w = tonumber(settings.castTargetWidth)
+        local h = tonumber(settings.castTargetHeight)
+        if w and h then bar:SetSize(w, h)
+        elseif w then bar:SetWidth(w)
+        elseif h then bar:SetHeight(h) end
+    elseif state.kind == "focus" then
+        local w = tonumber(settings.castFocusWidth)
+        local h = tonumber(settings.castFocusHeight)
+        if w and h then bar:SetSize(w, h)
+        elseif w then bar:SetWidth(w)
+        elseif h then bar:SetHeight(h) end
     end
 
     local font = ui.MediaPath("font", settings.castFont)

@@ -24,6 +24,10 @@ for _, template in ipairs({ DURABILITY_TEMPLATE or "" }) do
     local prefix = template:match("^(.-)%%") or template
     if prefix ~= "" then skipPrefixes[#skipPrefixes + 1] = prefix end
 end
+local retrieving = { ["Retrieving item information"] = true, ["Получение сведений о предмете"] = true }
+if type(RETRIEVING_ITEM_INFO) == "string" and RETRIEVING_ITEM_INFO ~= "" then
+    retrieving[RETRIEVING_ITEM_INFO] = true
+end
 
 local function isRed(line)
     if not line then return false end
@@ -85,6 +89,7 @@ function U.CannotUse(link)
     if known ~= nil then return known end
     local name, _, _, _, minLevel = GetItemInfo(link)
     if not name then return nil end
+    if UnitLevel and (UnitLevel("player") or 0) <= 0 then return nil end
     if minLevel and UnitLevel and minLevel > (UnitLevel("player") or 0) then
         cache[link] = true
         return true
@@ -95,6 +100,14 @@ function U.CannotUse(link)
     tip:SetHyperlink(link)
     local lines = tip:NumLines() or 0
     local prefix = tip:GetName()
+    local l1 = _G[prefix .. "TextLeft1"]
+    local l2 = _G[prefix .. "TextLeft2"]
+    local t1 = l1 and l1:GetText()
+    local t2 = l2 and l2:GetText()
+    if lines < 2 or (t1 and retrieving[t1]) or (t2 and retrieving[t2]) then
+        tip:Hide()
+        return nil
+    end
     local red = false
     for index = 2, lines do
         if requirementLine(_G[prefix .. "TextLeft" .. index], _G[prefix .. "TextRight" .. index], index) then
@@ -103,7 +116,6 @@ function U.CannotUse(link)
         end
     end
     tip:Hide()
-    if lines < 2 then return nil end          -- the tooltip is still empty: the server has not answered
     cache[link] = red
     return red
 end
@@ -222,23 +234,35 @@ end
 
 local events = CreateFrame("Frame")
 for _, event in ipairs({ "PLAYER_LEVEL_UP", "SKILL_LINES_CHANGED", "UPDATE_FACTION", "LEARNED_SPELL_IN_TAB",
-    "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE" }) do
+    "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE", "SPELLS_CHANGED" }) do
     pcall(events.RegisterEvent, events, event)
 end
+events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 -- After a loading screen (hearthstone, instance) tooltips come back empty for a while and the red was lost: every
--- window is checked again 2 s later.
+-- window is checked again 2 s later, and once more at 5 s for slow cold logins.
 local reloadWait = CreateFrame("Frame")
 reloadWait:Hide()
 reloadWait:SetScript("OnUpdate", function(self, elapsed)
     self.left = (self.left or 0) - elapsed
     if self.left > 0 then return end
-    self:Hide()
+    if self.again then
+        self.left = self.again
+        self.again = nil
+    else
+        self:Hide()
+    end
     U.Reset()
 end)
 events:SetScript("OnEvent", function(_, event)
+    if event == "PLAYER_LOGIN" then
+        for link in pairs(cache) do cache[link] = nil end
+        return
+    end
     if event == "PLAYER_ENTERING_WORLD" then
+        for link in pairs(cache) do cache[link] = nil end
         reloadWait.left = 2
+        reloadWait.again = 3
         reloadWait:Show()
         return
     end

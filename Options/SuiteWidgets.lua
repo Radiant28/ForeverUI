@@ -228,8 +228,8 @@ end
 -- Captures the next mouse button, wheel turn or key with modifiers. onCaptured(key, mods).
 -- While a button captures, one transparent catcher covers the whole screen above every window: a click with
 -- any mouse button anywhere (left and right included) is the binding, no second click on the button needed.
-local CAPTURE_MOUSE = { LeftButton = "BUTTON1", RightButton = "BUTTON2", MiddleButton = "BUTTON3",
-    Button4 = "BUTTON4", Button5 = "BUTTON5" }
+local CAPTURE_MOUSE = { LeftButton = "BUTTON1", RightButton = "BUTTON2", MiddleButton = "BUTTON3" }
+for i = 4, 31 do CAPTURE_MOUSE["Button" .. i] = "BUTTON" .. i end
 local function captureMods()
     return ui.ClickCast and ui.ClickCast.NormalizeMods(IsAltKeyDown(), IsControlKeyDown(), IsShiftKeyDown())
         or ((IsAltKeyDown() and "alt-" or "") .. (IsControlKeyDown() and "ctrl-" or "") .. (IsShiftKeyDown() and "shift-" or ""))
@@ -272,6 +272,21 @@ local function captureCatcher()
     return catcher
 end
 SU.CaptureCatcher = captureCatcher
+
+function SU.CaptureKey(onCaptured)
+    local frame = captureCatcher()
+    if frame.owner and frame.owner.StopCapture then frame.owner:StopCapture() end
+    frame.owner = {
+        onCaptured = onCaptured,
+        StopCapture = function()
+            if frame.owner then
+                frame.owner = nil
+                frame:Hide()
+            end
+        end,
+    }
+    frame:Show()
+end
 
 function SU.CaptureButton(parent, width, onCaptured)
     local idle = L("Нажмите и задайте клавишу", "Click, then press a key")

@@ -49,6 +49,14 @@ local function apply()
         ui.RunOutOfCombat("ActionBarPaging", apply)
         return
     end
+    local hideScroll = not ui.Settings or ui.Settings().barScrollingHidden ~= false
+    if not hideScroll then
+        if next(blocked) then
+            ClearOverrideBindings(owner)
+            blocked = {}
+        end
+        return
+    end
     local keys = wantedKeys()
     -- Setting an override fires UPDATE_BINDINGS again: nothing is reset when the keys are the same.
     if not sameKeys(keys, blocked) then

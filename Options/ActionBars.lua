@@ -15,6 +15,8 @@ ui.RegisterOptions("actionbars", {
             { "toggle", "barArtHidden", L("Без фона панелей и грифонов", "No bar background or gryphons"), default = false,
                 tooltip = L("Остаются только кнопки: без фона основной панели, панелей стоек, питомца и подчинения и без грифонов. То же — в режиме редактирования.",
                     "Only the buttons stay: no background of the main, stance, pet and possess bars, no gryphons. Also in Edit Mode.") },
+            { "toggle", "barScrollingHidden", L("Скрыть прокрутку панели", "Hide Bar Scrolling"), default = true,
+                apply = function() apply(); if ui.ActionBarPaging then ui.ActionBarPaging.Apply() end end },
             { "color", "barArtColor", L("Оттенок панели и грифонов", "Bar and gryphon tint"), default = { 1, 0.84, 0.65 } },
             { "toggle", "barForeverFrame", L("Подложка панелей WoW Forever (Classic)", "WoW Forever bar background (Classic)"),
                 default = true,

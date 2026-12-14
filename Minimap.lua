@@ -20,11 +20,40 @@ local retailMarks = {
     { 86.1, -0.5, 4.3, 9.1 },  -- right
 }
 local coordinates
+local lastRimAngle
+local function updateRimRotation()
+    if GetCVar and GetCVar("rotateMinimap") == "1" and GetPlayerFacing then
+        local angle = GetPlayerFacing() or 0
+        if lastRimAngle ~= angle then
+            lastRimAngle = angle
+            local c = math.cos(-angle)
+            local s = math.sin(-angle)
+            local function rot(x, y)
+                local dx, dy = x - 0.5, y - 0.5
+                return 0.5 + dx * c - dy * s, 0.5 + dx * s + dy * c
+            end
+            local ulx, uly = rot(0, 0)
+            local llx, lly = rot(0, 1)
+            local urx, wry = rot(1, 0)
+            local lrx, lry = rot(1, 1)
+            MinimapBorder:SetTexCoord(ulx, uly, llx, lly, urx, wry, lrx, lry)
+        end
+    elseif lastRimAngle ~= nil then
+        lastRimAngle = nil
+        MinimapBorder:SetTexCoord(0, 1, 0, 1)
+    end
+end
+
+local rimRotDriver = CreateFrame("Frame", nil, Minimap)
+rimRotDriver:SetScript("OnUpdate", updateRimRotation)
+
 local function applyRim()
     local retail = isRetail()
     -- Classic: the WoW Forever ring (uiminimapc60, band middle scaled to the same 85.5 px radius as Map-Rim).
     MinimapBorder:SetTexture(art .. (retail and "Map\\Retail-Border" or "Forever\\Minimap-Ring"))
+    lastRimAngle = nil
     MinimapBorder:SetTexCoord(0, 1, 0, 1)
+    updateRimRotation()
     MinimapBorder:ClearAllPoints()
     if retail then
         MinimapBorder:SetSize(RETAIL_RIM.size, RETAIL_RIM.size)
@@ -83,13 +112,30 @@ local eyeY = math.sin(math.rad(eyeAngle)) * rimRadius
 local battlefieldX, battlefieldY = -35, -43
 local moonX, moonY = 47, 73.4
 
+local BUTTON_RIM, BUTTON_ICON, BUTTON_DISC, BUTTON_REACH = 32, 19, 24, 14
+
 local queue = MiniMapLFGFrame
-if queue and queue.eye and queue.eye.texture then
-    queue:SetSize(35, 35)
-    -- Sit on the rim at the lower left, clear of the map and the PvP queue icon.
+local pinningQueue
+local function pinQueue()
+    if not queue or pinningQueue then return end
+    pinningQueue = true
     anchor(queue, "CENTER", Minimap, "CENTER", eyeX, eyeY)
+    if queue.RegisterForDrag then queue:RegisterForDrag() end
+    if queue.SetMovable then queue:SetMovable(false) end
+    if queue.SetScript then
+        queue:SetScript("OnDragStart", nil)
+        queue:SetScript("OnDragStop", nil)
+    end
+    pinningQueue = nil
+end
+if queue and queue.eye and queue.eye.texture then
+    queue:SetSize(42, 42)
+    -- Sit on the rim at the lower left, clear of the map and the PvP queue icon.
+    pinQueue()
+    if queue.HookScript then queue:HookScript("OnShow", pinQueue) end
+    if hooksecurefunc then hooksecurefunc(queue, "SetPoint", pinQueue) end
     if MiniMapLFGFrameBorder then MiniMapLFGFrameBorder:SetAlpha(0) end
-    queue.eye:SetSize(35, 35)
+    queue.eye:SetSize(42, 42)
     anchor(queue.eye, "CENTER", queue, "CENTER", 0, 0)
     queue.eye.texture:SetTexture(art .. "Map\\uigroupfinderflipbookeye")
     queue.eye.texture:SetTexCoord(0, 0.125, 0, 0.25)
@@ -162,13 +208,13 @@ end
 if GameTimeTexture then GameTimeTexture:Hide() end
 local dayNightArt = art .. "Forever\\Minimap-DayNight"
 local dayNight = CreateFrame("Frame", nil, Minimap)
-dayNight:SetSize(26, 26)
+dayNight:SetSize(BUTTON_RIM, BUTTON_RIM)
 dayNight:SetPoint("CENTER", Minimap, "CENTER", moonX, moonY)
 dayNight:SetFrameLevel(Minimap:GetFrameLevel() + 6)
 dayNight:EnableMouse(true)
 dayNight.disc = dayNight:CreateTexture(nil, "ARTWORK")
 dayNight.disc:SetTexture(dayNightArt)
-dayNight.disc:SetSize(26 * 0.8, 26 * 0.8)
+dayNight.disc:SetSize(BUTTON_RIM * 0.8, BUTTON_RIM * 0.8)
 dayNight.disc:SetPoint("CENTER")
 dayNight.ring = dayNight:CreateTexture(nil, "OVERLAY")
 dayNight.ring:SetTexture(dayNightArt)
@@ -331,7 +377,7 @@ local skinned = {}
 -- the bronze ring of the day/night badge (Minimap-DayNight.tga, 0..40 px, opaque band 0.73..0.85 of the radius)
 -- is drawn OVER the icon at BUTTON_RIM px, so it hides the square corners of a BUTTON_ICON px icon; buttons are
 -- packed by BUTTON_REACH (the visible outer edge of the ring), with no extra gap.
-local BUTTON_RIM, BUTTON_ICON, BUTTON_DISC, BUTTON_REACH = 32, 19, 24, 14
+local BUTTON_REACH_OLD = BUTTON_REACH -- constant moved above queue/dayNight
 local ICON_CROP = 0.07
 local spots = {}  -- [button] = {x, y} offsets from the minimap centre the layout gave it (button units)
 local hooked = {}
@@ -623,6 +669,7 @@ local function layout()
         anchor(MiniMapTracking, "CENTER", header, "LEFT", 9.4, 0)
         MiniMapTrackingButton:RegisterForDrag()
     end
+    pinQueue()
     if GameTimeFrame then
         GameTimeFrame:SetScale(header:GetEffectiveScale() / GameTimeFrame:GetParent():GetEffectiveScale())
         anchor(GameTimeFrame, "CENTER", header, "RIGHT", -9.4, 0)

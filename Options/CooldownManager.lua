@@ -37,7 +37,8 @@ local glowWhenValues = {
     { "active", L("Когда активно", "When active") },
     { "expiring", L("Когда заканчивается", "When expiring") },
     { "missing", L("Когда отсутствует", "When missing") },
-    { "aura", L("По ауре / стакам", "By aura / stacks") },
+    { "aura", L("Если есть бафф / дебафф", "If buff / debuff is present") },
+    { "stacks", L("По стакам баффа / дебаффа", "By buff / debuff stacks") },
 }
 
 -- Hints by setting key: what the option is for. hinted() makes a grid attach them as tooltips.
@@ -278,6 +279,12 @@ local function buildOverview(parent, width, _, page)
             ui.EditMode.Open()
         end
     end })
+    grid:Add({ "button", L("Открыть настройки кулдаунов", "Open Cooldown Settings"), func = function()
+        if ui.CooldownSettingsUI and ui.CooldownSettingsUI.Open then
+            if ForeverUIOptions then ForeverUIOptions:Hide() end
+            ui.CooldownSettingsUI.Open()
+        end
+    end })
     grid:Add({ "button", L("Сбросить раскладку ветки", "Reset spec layout"),
         func = function()
             su.Confirm(L("Вернуть заводскую раскладку текущей ветки талантов? Её элементы и позиции групп сбросятся.",
@@ -330,17 +337,10 @@ local function fillLook(grid)
     }, false, isIcons)
     grid:Add({ "toggle", L("Уводить КД в конец ряда", "Move cooldowns to tail") }, g("stackCooldowns"), false, isIcons)
     grid:Add({ "toggle", L("Клавиша на иконке", "Keybind on icon") }, g("showKeybind"), false, isIcons)
-    grid:Add({ "range", L("Размер иконки", "Icon size"), min = 12, max = 96, step = 1 }, g("size"), false, isIcons)
-    grid:Add({ "range", L("Ширина полосы", "Bar width"), min = 60, max = 500, step = 1 }, g("barWidth"), false, isBars)
-    grid:Add({ "range", L("Высота полосы", "Bar height"), min = 8, max = 60, step = 1 }, g("barHeight"), false, isBars)
-    grid:Add({ "range", L("Элементов в ряду", "Per row"), min = 1, max = 40, step = 1 }, g("perRow"), false, hasGroup)
-    grid:Add({ "range", L("Отступ", "Spacing"), min = 0, max = 40, step = 1 }, g("spacing"), false, hasGroup)
-    grid:Add({ "range", L("Размер цифр таймера", "Timer font size"), min = 7, max = 30, step = 1 }, g("timerSize"), false, hasGroup)
     grid:Add({ "toggle", L("Спираль перезарядки", "Cooldown spiral") }, g("showSwipe"), false, isIcons)
     grid:Add({ "toggle", L("Цифры таймера", "Timer numbers") }, g("showTimer"), false, isIcons)
-    grid:Add({ "range", L("Прозрачность в бою", "Opacity in combat"), min = 0.1, max = 1, step = 0.05 }, g("alpha"), false, hasGroup)
-    grid:Add({ "range", L("Прозрачность вне боя", "Opacity out of combat"), min = 0, max = 1, step = 0.05 },
-        g("oocAlpha"), false, hasGroup)
+    grid:Text(L("Размеры, отступы и прозрачность настраиваются по ПКМ в режиме редактирования.",
+        "Sizes, spacing, and opacity are configured via Right-Click in Edit Mode."))
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -620,17 +620,22 @@ local function buildSpells(parent, width, _, page)
     }, false, hasItem)
     local isCondAura = function()
         local entry = selectedItem()
-        return entry and entry.glowWhen == "aura"
+        return entry and (entry.condShowStacks == true or entry.glowWhen == "aura" or entry.glowWhen == "stacks"
+            or (entry.condAura and entry.condAura ~= ""))
     end
-    entryGrid:Add({ "text", L("Аура условия (ID или имя)", "Condition aura (ID or name)"), spellDrop = true },
+    local isCondStacks = function()
+        local entry = selectedItem()
+        return entry and entry.glowWhen == "stacks"
+    end
+    entryGrid:Add({ "toggle", L("Стаки (показывать на иконке)", "Stacks (show on icon)") },
+        it("condShowStacks"), false, hasItem)
+    entryGrid:Add({ "text", L("Аура стаков / условия (ID или имя)", "Stacks / condition aura (ID or name)"), spellDrop = true },
         it("condAura"), false, isCondAura)
     entryGrid:Add({ "select", L("Где искать ауру", "Aura unit"), values = {
-        { "player", L("Бафф на игроке", "Player buff") },
-        { "target", L("Дебафф на цели", "Target debuff") } } }, it("condUnit"), false, isCondAura)
-    entryGrid:Add({ "range", L("Стаков ауры (>= X, 0 = любая)", "Aura stacks (>= X, 0 = any)"), min = 0, max = 20, step = 1 },
-        it("condStacks"), false, isCondAura)
-    entryGrid:Add({ "toggle", L("Подсвечивать на добивание", "Highlight when lethal") },
-        it("executeGlow"), false, itemKind("cooldown"))
+        { "player", L("На персонаже (бафф / дебафф)", "Player (buff / debuff)") },
+        { "target", L("На цели (дебафф)", "Target (debuff)") } } }, it("condUnit"), false, isCondAura)
+    entryGrid:Add({ "range", L("Порог стаков для свечения (>= X)", "Stacks threshold for glow (>= X)"), min = 1, max = 20, step = 1 },
+        it("condStacks"), false, isCondStacks)
     entryGrid:Add({ "range", L("Предупреждать за, с", "Warn before fade, s"), min = 0, max = 15, step = 0.5 },
         it("warn"), false, itemKind("debuff", "buff"))
     entryGrid:Add({ "toggle", L("Показывать при отсутствии на цели", "Show when missing on target") },

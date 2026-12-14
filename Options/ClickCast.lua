@@ -1,14 +1,74 @@
--- Options page of click-casting: capture a mouse button, wheel turn or key with modifiers, pick a
--- spell from the spellbook, a macro or an action, and keep one binding set per talent group
--- (switched automatically with the spec) or one common set.
+-- Options page of click-casting: inline binding table (key, type, action with icon, order, remove),
+-- spell/macro/item pickers, drag-and-drop, class spell presets, always-targeting, smart resurrection,
+-- and the hint panel settings.
 local _, ui = ...
 local L, W, S = ui.L, ui.Widgets, ui.Style
+local max, min = math.max, math.min
+
+local GENERAL_ACTIONS = {
+    { "target", L("Выбрать цель", "Target unit") },
+    { "focus", L("Сделать фокусом", "Set focus") },
+    { "assist", L("Помочь (цель цели)", "Assist") },
+    { "menu", L("Меню юнита", "Unit menu") },
+    { "menu_nocombat", L("Меню (вне боя)", "Unit menu (out of combat)") },
+}
+
+local TYPE_CHOICES = {
+    { "general", L("Общее", "General") },
+    { "spell", L("Заклинание", "Spell") },
+    { "macro", L("Макрос", "Macro") },
+    { "macrotext", L("Свой макрос", "Custom macro") },
+    { "item", L("Предмет", "Item") },
+}
+
+local TYPE_LABELS = {}
+for _, t in ipairs(TYPE_CHOICES) do TYPE_LABELS[t[1]] = t[2] end
+
+local function typeOfAction(action)
+    if action == "spell" or action == "macro" or action == "macrotext" or action == "item" then return action end
+    return "general"
+end
+
+local function buildMacroEditor(parent, su)
+    local box = CreateFrame("Frame", nil, parent)
+    box:SetFrameStrata("DIALOG")
+    box:SetFrameLevel(parent:GetFrameLevel() + 40)
+    box:SetSize(360, 200)
+    box:SetPoint("CENTER", parent, "CENTER", 0, 40)
+    W.Skin(box, { 0.06, 0.045, 0.03, 0.96 }, S.accent)
+    box:EnableMouse(true)
+    box:Hide()
+    local title = W.Text(box, W.fonts.heading)
+    title:SetPoint("TOPLEFT", 10, -8)
+    title:SetText(L("Текст макроса (используйте @fuicc для цели наведения)", "Macro text (use @fuicc for hovered unit)"))
+    local textBox = su.TextBox(box, 340, 120)
+    textBox:SetPoint("TOPLEFT", 10, -30)
+    local ok = W.Button(box, L("Готово", "Done"), 90, function()
+        box:Hide()
+        if box.onSave then box.onSave(textBox:GetText()) end
+    end, 24)
+    ok:SetPoint("BOTTOMRIGHT", -10, 10)
+    local cancel = W.Button(box, L("Отмена", "Cancel"), 90, function() box:Hide() end, 24)
+    cancel:SetPoint("RIGHT", ok, "LEFT", -6, 0)
+    local tpl = W.Button(box, L("Шаблон @fuicc", "@fuicc template"), 120, function()
+        textBox:SetText("/stopcasting\n/cast [@fuicc] ")
+        textBox.edit:SetFocus()
+    end, 24)
+    tpl:SetPoint("BOTTOMLEFT", 10, 10)
+    function box:Open(initial, onSave)
+        box.onSave = onSave
+        textBox:SetText(initial or "")
+        box:Show()
+        textBox.edit:SetFocus()
+    end
+    return box
+end
 
 local function build(parent, width)
     local cc, su = ui.ClickCast, ui.SuiteUI
     if not cc or not su or not ui.Suite then return su and su.Unavailable(parent, width) or 20 end
-    local state = { listKey = nil, index = nil, draft = { key = nil, mods = "", action = "spell", value = "" } }
-    local refresh
+    local state = { listKey = nil, offset = 0 }
+    local refresh, macroEditor
     local function data() return cc.Data() end
     local function listKey() return state.listKey or cc.ListKey() end
     local function changed()
@@ -17,6 +77,7 @@ local function build(parent, width)
     end
 
     local y = 0
+    su.Anchor(parent, L("Привязки", "Bindings"), 0)
     local grid = su.Grid(parent, 0, y, width, 2)
     grid:Add({ "toggle", L("Включить назначение клавиш", "Enable click-casting") }, su.Access(data, "enabled", true, changed))
     grid:Add({ "toggle", L("Также на стандартных рамках", "Also on the stock unit frames") },
@@ -27,6 +88,12 @@ local function build(parent, width)
         su.Access(data, "downClick", true, changed))
     grid:Add({ "toggle", L("Один набор для обоих наборов талантов", "One set for both talent specs") },
         su.Access(data, "useCommon", false, function() state.listKey = nil changed() end))
+    grid:Add({ "select", L("Всегда брать в цель", "Always target"), values = {
+        { "off", L("Выключено", "Off") }, { "left", L("Только ЛКМ", "Left click only") },
+        { "any", L("Любые заклинания", "Any spell") } } }, su.Access(data, "alwaysTarget", "off", changed))
+    grid:Add({ "select", L("Умное воскрешение", "Smart resurrection"), values = {
+        { "off", L("Выключено", "Off") }, { "normal", L("Обычное", "Normal") },
+        { "normal+combat", L("Обычное + в бою", "Normal + Combat") } } }, su.Access(data, "smartRes", "off", changed))
     grid:Add({ "select", L("Редактировать набор", "Edit the set"), values = function()
         local current = ui.Suite.TalentGroup()
         return {
@@ -36,108 +103,270 @@ local function build(parent, width)
         }
     end }, {
         get = function() return listKey() end,
-        set = function(value)
-            state.listKey, state.index = value, nil
-            refresh()
-        end,
-    })
-    y = y - grid:Height() - 6
+        set = function(value) state.listKey = value; state.offset = 0; refresh() end,
+    }, true)
+    y = y - grid:Height() - 4
 
-    local header = W.Header(parent, L("Новая привязка", "New binding"), width)
-    header:SetPoint("TOPLEFT", 0, y)
-    y = y - 30
-    local keyLabel = W.Text(parent, W.fonts.heading)
-    keyLabel:SetPoint("TOPLEFT", 0, y - 4)
-    keyLabel:SetWidth(200)
-    local capture = su.CaptureButton(parent, width - 210, function(key, mods)
-        state.draft.key, state.draft.mods = key, mods
+    -- SELFCAST conflict warning
+    local conflictText = W.Text(parent, W.fonts.small)
+    conflictText:SetPoint("TOPLEFT", 0, y)
+    conflictText:SetTextColor(1, 0.35, 0.3)
+    local clearSelfCast = W.Button(parent, L("Убрать конфликт", "Clear conflict"), 130, function()
+        if not InCombatLockdown() and SetModifiedClick and SaveBindings and GetCurrentBindingSet then
+            SetModifiedClick("SELFCAST", "NONE")
+            SaveBindings(GetCurrentBindingSet())
+        end
         refresh()
-    end)
-    capture:SetPoint("TOPLEFT", 210, y)
-    y = y - 36
-    local draft = function() return state.draft end
-    local actionRow = W.Create(parent, { type = "select", label = L("Действие", "Action"), values = cc.actions },
-        su.Access(draft, "action", "spell", function() refresh() end), 220)
-    actionRow:SetPoint("TOPLEFT", 0, y)
-    local valueRow = W.Create(parent, { type = "text", label = L("Заклинание, макрос или предмет", "Spell, macro or item"),
-        spellDrop = { as = "name" } },
-        su.Access(draft, "value", "", function() refresh() end), width - 240)
-    valueRow:SetPoint("TOPLEFT", 240, y)
-    y = y - 52
-    local function readValue()
-        for _, child in ipairs({ valueRow:GetChildren() }) do
-            if child.GetText and child.SetAutoFocus and child:GetText() then state.draft.value = child:GetText() end
+    end, 20)
+    clearSelfCast:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, y + 2)
+    local hasConflict = GetModifiedClick and GetModifiedClick("SELFCAST") and GetModifiedClick("SELFCAST") ~= "NONE"
+    if hasConflict then
+        conflictText:SetText(L("Конфликт: клавиша самоприменения клиента (", "Conflict: client self-cast key (")
+            .. tostring(GetModifiedClick("SELFCAST")) .. ")")
+        y = y - 24
+    else
+        conflictText:Hide()
+        clearSelfCast:Hide()
+    end
+
+    local listHeader = W.Header(parent, L("Привязки набора (ПКМ по строке — удалить)", "Bindings (right-click a row to remove)"), width)
+    listHeader:SetPoint("TOPLEFT", 0, y)
+    y = y - 28
+
+    -- Inline binding table
+    local VISIBLE, ROW_H = 10, 26
+    local tableH = VISIBLE * ROW_H + 4
+    local tbl = CreateFrame("Frame", nil, parent)
+    tbl:SetPoint("TOPLEFT", 0, y)
+    tbl:SetWidth(width)
+    tbl:SetHeight(tableH)
+    W.Skin(tbl, { 0.045, 0.032, 0.022, 0.68 }, S.border)
+    tbl:EnableMouseWheel(true)
+    local thumb = tbl:CreateTexture(nil, "OVERLAY")
+    thumb:SetTexture("Interface\\Buttons\\WHITE8X8")
+    thumb:SetVertexColor(W.rgba(S.accent, 0.72))
+    thumb:SetWidth(2)
+
+    local keyW = max(115, math.floor(width * 0.27))
+    local typeW = max(86, math.floor(width * 0.19))
+    local ctrlW = 68
+    local actW = max(120, width - keyW - typeW - ctrlW - 18)
+
+    local function openSpellMenu(owner, idx, b)
+        local items = { { "__custom__", "|cffffd27a" .. L("Ввести ID или название…", "Enter ID or name…") .. "|r" } }
+        local seen = {}
+        for _, sp in ipairs(cc.ClassSpells()) do
+            seen[sp.name] = true
+            items[#items + 1] = { sp.name, ("|T%s:16:16:0:0|t %s"):format(sp.icon or "", sp.name) }
+        end
+        for _, sp in ipairs(su.SpellbookItems()) do
+            if not seen[sp[1]] then items[#items + 1] = sp end
+        end
+        W.OpenList(owner, items, b.value, function(val)
+            if val == "__custom__" then
+                su.Prompt(L("ID или название заклинания", "Spell ID or name"), tostring(b.value or ""), function(text)
+                    local id = tonumber(text)
+                    local name = id and GetSpellInfo and GetSpellInfo(id) or text
+                    cc.Update(listKey(), idx, { action = "spell", value = name })
+                    refresh()
+                end)
+            else
+                cc.Update(listKey(), idx, { action = "spell", value = val })
+                refresh()
+            end
+        end, 260)
+    end
+
+    local function openItemMenu(owner, idx, b)
+        local items = { { "__custom__", "|cffffd27a" .. L("Ввести название или ID…", "Enter item name or ID…") .. "|r" } }
+        for _, slot in ipairs(cc.QUICK_SLOTS or { 13, 14, 6, 10, 15 }) do
+            local tex = GetInventoryItemTexture and GetInventoryItemTexture("player", slot) or "Interface\\Icons\\INV_Misc_Bag_08"
+            items[#items + 1] = { tostring(slot), ("|T%s:16:16:0:0|t %s"):format(tex, cc.SLOT_NAMES[slot] or ("Slot " .. slot)) }
+        end
+        if GetInventoryItemID and IsUsableItem then
+            for slot = 1, 17 do
+                local id = GetInventoryItemID("player", slot)
+                if id and IsUsableItem(id) then
+                    local link = GetInventoryItemLink and GetInventoryItemLink("player", slot) or ("item:" .. id)
+                    local name = link:gsub("[%[%]]", "")
+                    local tex = GetInventoryItemTexture and GetInventoryItemTexture("player", slot) or ""
+                    items[#items + 1] = { tostring(slot), ("|T%s:16:16:0:0|t %s"):format(tex, name) }
+                end
+            end
+        end
+        W.OpenList(owner, items, tostring(b.value or ""), function(val)
+            if val == "__custom__" then
+                su.Prompt(L("Название или ID предмета", "Item name or ID"), tostring(b.value or ""), function(text)
+                    cc.Update(listKey(), idx, { action = "item", value = text })
+                    refresh()
+                end)
+            else
+                cc.Update(listKey(), idx, { action = "item", value = val })
+                refresh()
+            end
+        end, 260)
+    end
+
+    local function openActionMenu(owner, idx, b)
+        local kind = typeOfAction(b.action)
+        if kind == "general" then
+            W.OpenList(owner, GENERAL_ACTIONS, b.action, function(val)
+                cc.Update(listKey(), idx, { action = val, value = "" })
+                refresh()
+            end, 220)
+        elseif kind == "spell" then
+            openSpellMenu(owner, idx, b)
+        elseif kind == "macro" then
+            local items = { { "__custom__", "|cffffd27a" .. L("Ввести имя макроса…", "Enter macro name…") .. "|r" } }
+            for _, m in ipairs(su.MacroItems()) do items[#items + 1] = m end
+            W.OpenList(owner, items, b.value, function(val)
+                if val == "__custom__" then
+                    su.Prompt(L("Имя макроса", "Macro name"), tostring(b.value or ""), function(text)
+                        cc.Update(listKey(), idx, { action = "macro", value = text })
+                        refresh()
+                    end)
+                else
+                    cc.Update(listKey(), idx, { action = "macro", value = val })
+                    refresh()
+                end
+            end, 240)
+        elseif kind == "macrotext" then
+            if not macroEditor then macroEditor = buildMacroEditor(parent, su) end
+            macroEditor:Open(b.value, function(text)
+                cc.Update(listKey(), idx, { action = "macrotext", value = text })
+                refresh()
+            end)
+        elseif kind == "item" then
+            openItemMenu(owner, idx, b)
         end
     end
-    local book = W.Button(parent, L("Из книги заклинаний", "From spellbook"), 170, function(self)
-        W.OpenList(self, su.SpellbookItems(), state.draft.value, function(value)
-            state.draft.action, state.draft.value = "spell", value
-            refresh()
-        end, 280)
-    end, 24)
-    book:SetPoint("TOPLEFT", 0, y)
-    local macros = W.Button(parent, L("Макросы", "Macros"), 120, function(self)
-        W.OpenList(self, su.MacroItems(), state.draft.value, function(value)
-            state.draft.action, state.draft.value = "macro", value
-            refresh()
-        end, 280)
-    end, 24)
-    macros:SetPoint("TOPLEFT", 178, y)
-    local add = W.Button(parent, L("Сохранить привязку", "Save binding"), 180, function()
-        readValue()
-        local d = state.draft
-        if not d.key then
-            ui.Print(L("Сначала задайте клавишу.", "Set a key first."))
-            return
-        end
-        if (d.action == "spell" or d.action == "macro" or d.action == "macrotext" or d.action == "item")
-            and (d.value or "") == "" then
-            ui.Print(L("Укажите заклинание, макрос или предмет.", "Enter a spell, macro or item."))
-            return
-        end
-        -- A binding chosen in the list keeps its spell and gets the new key: the old key is replaced, not doubled.
-        local chosen = state.index and cc.List(listKey())[state.index]
-        if chosen and cc.Replace and chosen.action == d.action and (chosen.value or "") == (d.value or "") then
-            state.index = cc.Replace(listKey(), state.index, d.key, d.mods, d.action, d.value)
-        else
-            state.index = cc.Add(listKey(), d.key, d.mods, d.action, d.value)
-        end
-        if InCombatLockdown() then
-            ui.Print(L("Привязки применятся после выхода из боя.", "Bindings apply after combat."))
-        end
-        refresh()
-    end, 24)
-    add:SetPoint("TOPLEFT", width - 180, y)
-    y = y - 36
 
-    local listHeader = W.Header(parent, L("Привязки набора", "Bindings of the set"), width)
-    listHeader:SetPoint("TOPLEFT", 0, y)
-    y = y - 30
-    local bindingList = su.List(parent, width - 130, 10, 24, function(index, binding)
-        state.index = index
-        state.draft = { key = binding.key, mods = binding.mods or "", action = binding.action, value = binding.value or "" }
-        refresh()
-    end)
-    bindingList:SetPoint("TOPLEFT", 0, y)
-    local remove = W.Button(parent, L("Удалить", "Remove"), 120, function()
-        if state.index then
-            cc.Remove(listKey(), state.index)
-            state.index = nil
-        end
-        refresh()
-    end, 24)
-    remove:SetPoint("TOPLEFT", width - 120, y)
-    remove.text:SetTextColor(W.rgba(S.danger))
-    local clear = W.Button(parent, L("Очистить набор", "Clear the set"), 120, function()
-        su.Confirm(L("Удалить все привязки этого набора?", "Remove every binding of this set?"), function()
-            local list = cc.List(listKey())
-            for i = #list, 1, -1 do list[i] = nil end
-            state.index = nil
-            changed()
+    local function cellButton(row, w, onClick)
+        local btn = CreateFrame("Button", nil, row)
+        btn:SetWidth(w)
+        btn:SetHeight(ROW_H - 4)
+        btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        local bg = btn:CreateTexture(nil, "BACKGROUND")
+        bg:SetAllPoints(btn)
+        bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+        bg:SetVertexColor(0.08, 0.06, 0.04, 0.55)
+        local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints(btn)
+        hl:SetTexture("Interface\\Buttons\\WHITE8X8")
+        hl:SetVertexColor(1, 0.85, 0.4, 0.14)
+        btn.text = W.Text(btn, W.fonts.label)
+        btn.text:SetPoint("LEFT", 5, 0)
+        btn.text:SetPoint("RIGHT", -5, 0)
+        btn.text:SetHeight(ROW_H - 4)
+        btn:SetScript("OnClick", function(self, mouse)
+            if not row.index then return end
+            if mouse == "RightButton" then
+                cc.Remove(listKey(), row.index)
+                refresh()
+            else
+                onClick(self, row.index)
+            end
         end)
+        return btn
+    end
+
+    local rows = {}
+    for i = 1, VISIBLE do
+        local row = CreateFrame("Frame", nil, tbl)
+        row:SetHeight(ROW_H)
+        row:SetPoint("TOPLEFT", 2, -2 - (i - 1) * ROW_H)
+        row:SetPoint("RIGHT", tbl, "RIGHT", -6, 0)
+
+        row.keyBtn = cellButton(row, keyW, function(_, idx)
+            su.CaptureKey(function(key, mods)
+                cc.Update(listKey(), idx, { key = key, mods = mods })
+                refresh()
+            end)
+        end)
+        row.keyBtn:SetPoint("LEFT", 2, 0)
+        row.keyBtn.text:SetTextColor(1, 0.82, 0.48)
+
+        row.typeBtn = cellButton(row, typeW, function(btn, idx)
+            local b = cc.List(listKey())[idx]
+            if not b then return end
+            W.OpenList(btn, TYPE_CHOICES, typeOfAction(b.action), function(kind)
+                if kind == "general" then
+                    cc.Update(listKey(), idx, { action = "target", value = "" })
+                elseif typeOfAction(b.action) ~= kind then
+                    cc.Update(listKey(), idx, { action = kind, value = "" })
+                end
+                refresh()
+            end, 160)
+        end)
+        row.typeBtn:SetPoint("LEFT", row.keyBtn, "RIGHT", 3, 0)
+
+        row.actionBtn = cellButton(row, actW, function(btn, idx)
+            local b = cc.List(listKey())[idx]
+            if b then openActionMenu(btn, idx, b) end
+        end)
+        row.actionBtn:SetPoint("LEFT", row.typeBtn, "RIGHT", 3, 0)
+        row.actionBtn.icon = row.actionBtn:CreateTexture(nil, "ARTWORK")
+        row.actionBtn.icon:SetSize(16, 16)
+        row.actionBtn.icon:SetPoint("LEFT", 4, 0)
+        row.actionBtn.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        row.actionBtn.text:ClearAllPoints()
+        row.actionBtn.text:SetPoint("LEFT", row.actionBtn.icon, "RIGHT", 5, 0)
+        row.actionBtn.text:SetPoint("RIGHT", -4, 0)
+        row.actionBtn:SetScript("OnReceiveDrag", function()
+            if not (row.index and GetCursorInfo) then return end
+            local kind, a, b = GetCursorInfo()
+            if kind == "spell" and GetSpellName then
+                local name = GetSpellName(a, b)
+                if name then cc.Update(listKey(), row.index, { action = "spell", value = name }) end
+            elseif kind == "macro" and GetMacroInfo then
+                local name = GetMacroInfo(a)
+                if name then cc.Update(listKey(), row.index, { action = "macro", value = name }) end
+            elseif kind == "item" and GetItemInfo then
+                local name = GetItemInfo(a)
+                if name then cc.Update(listKey(), row.index, { action = "item", value = name }) end
+            end
+            if ClearCursor then ClearCursor() end
+            refresh()
+        end)
+
+        row.upBtn = W.Button(row, "▲", 20, function()
+            if row.index then cc.Move(listKey(), row.index, -1); refresh() end
+        end, ROW_H - 6)
+        row.upBtn:SetPoint("LEFT", row.actionBtn, "RIGHT", 3, 0)
+        row.downBtn = W.Button(row, "▼", 20, function()
+            if row.index then cc.Move(listKey(), row.index, 1); refresh() end
+        end, ROW_H - 6)
+        row.downBtn:SetPoint("LEFT", row.upBtn, "RIGHT", 2, 0)
+        row.delBtn = W.Button(row, "X", 20, function()
+            if row.index then cc.Remove(listKey(), row.index); refresh() end
+        end, ROW_H - 6)
+        row.delBtn:SetPoint("LEFT", row.downBtn, "RIGHT", 2, 0)
+        row.delBtn.text:SetTextColor(W.rgba(S.danger))
+
+        rows[i] = row
+    end
+
+    local function scrollTable(delta)
+        local list = cc.List(listKey())
+        local maxOff = max(0, #list - VISIBLE)
+        state.offset = max(0, min(maxOff, state.offset - delta))
+        refresh()
+    end
+    tbl:SetScript("OnMouseWheel", function(_, delta) scrollTable(delta) end)
+
+    y = y - tableH - 8
+    local addBtn = W.Button(parent, L("+ Добавить", "+ Add"), 110, function()
+        local idx = cc.AddEmpty(listKey())
+        state.offset = max(0, idx - VISIBLE)
+        refresh()
     end, 24)
-    clear:SetPoint("TOPLEFT", width - 120, y - 30)
-    local copy = W.Button(parent, L("Копировать из…", "Copy from…"), 120, function(self)
+    addBtn:SetPoint("TOPLEFT", 0, y)
+    local basicsBtn = W.Button(parent, L("Базовые", "Basics"), 95, function()
+        cc.ApplyBasics(listKey())
+        refresh()
+    end, 24)
+    basicsBtn:SetPoint("LEFT", addBtn, "RIGHT", 6, 0)
+    local copyBtn = W.Button(parent, L("Копировать из…", "Copy from…"), 130, function(self)
         local items = {}
         for _, key in ipairs({ "common", 1, 2 }) do
             if key ~= listKey() then
@@ -148,24 +377,29 @@ local function build(parent, width)
             local target = cc.List(listKey())
             for i = #target, 1, -1 do target[i] = nil end
             for _, binding in ipairs(cc.List(source)) do target[#target + 1] = ui.CopyTable(binding) end
-            state.index = nil
+            state.offset = 0
             changed()
         end, 200)
     end, 24)
-    copy:SetPoint("TOPLEFT", width - 120, y - 60)
-    local note = W.Description(parent, L("Колесо и клавиши работают, пока курсор над фреймом. Без модификаторов колесо "
-        .. "над фреймом не двигает камеру. Изменения в бою применятся после боя.", "The wheel and keys work while the "
-        .. "cursor is over a frame. An unmodified wheel over a frame does not zoom the camera. Changes in combat apply "
-        .. "after combat."), 120)
-    note:SetPoint("TOPLEFT", width - 120, y - 96)
-    y = y - 10 * 24 - 10
+    copyBtn:SetPoint("LEFT", basicsBtn, "RIGHT", 6, 0)
+    local clearBtn = W.Button(parent, L("Очистить", "Clear"), 95, function()
+        su.Confirm(L("Удалить все привязки этого набора?", "Remove every binding of this set?"), function()
+            local list = cc.List(listKey())
+            for i = #list, 1, -1 do list[i] = nil end
+            state.offset = 0
+            changed()
+        end)
+    end, 24)
+    clearBtn:SetPoint("LEFT", copyBtn, "RIGHT", 6, 0)
+    clearBtn.text:SetTextColor(W.rgba(S.danger))
+    y = y - 34
 
-    -- Hint panel: translucent list of the active bindings (key — icon — name), moved in Edit Mode.
+    -- Hint panel settings
     local function hintsTable() return data().hints end
     local function hintsChanged() if cc.RefreshHints then cc.RefreshHints() end end
     local function h(key, default) return su.Access(hintsTable, key, default, hintsChanged) end
     local hintsGrid = su.Grid(parent, 0, y, width, 2)
-    hintsGrid:Header(L("Панель подсказок клавиш", "Key binding hint panel"))
+    hintsGrid:Header(L("Панель подсказок клавиш", "Key binding hint panel"), L("Панель подсказок", "Hint panel"))
     hintsGrid:Add({ "toggle", L("Подсказки назначения клавиш", "Key binding hints"),
         tooltip = L("Также: /fuikeys или клавиша в «Назначении клавиш» -> Forever UI.",
             "Also: /fuikeys or a key in Key Bindings -> Forever UI.") }, h("enabled", true))
@@ -179,42 +413,47 @@ local function build(parent, width)
     hintsGrid:Add({ "color", L("Рамка", "Border"), alpha = true }, h("border", { 0.85, 0.72, 0.45, 0.5 }))
     hintsGrid:Add({ "color", L("Цвет сочетаний", "Key colour") }, h("keyColor", { 1, 0.82, 0.48 }))
     hintsGrid:Add({ "toggle", L("Заголовок", "Title") }, h("title", true))
-    hintsGrid:Add({ "range", L("Масштаб", "Scale"), min = 0.5, max = 2, step = 0.05 }, h("scale", 1))
-    hintsGrid:Add({ "range", L("Размер шрифта", "Font size"), min = 8, max = 20, step = 1 }, h("fontSize", 11))
-    hintsGrid:Add({ "range", L("Размер иконок", "Icon size"), min = 10, max = 36, step = 1 }, h("iconSize", 16))
     hintsGrid:Add({ "range", L("Столбцов", "Columns"), min = 1, max = 3, step = 1 }, h("columns", 1))
     hintsGrid:Text(L("Панель перемещается в режиме редактирования; ПКМ по ней открывает эту страницу.",
         "Move the panel in Edit Mode; right click it there to open this page."))
     y = y - hintsGrid:Height()
 
-    local function render(row, binding)
-        row.icon:SetTexture(nil)
-        local icon = cc.BindingVisual and cc.BindingVisual(binding)
-        row.icon:SetTexture(icon)
-        row.text:SetText("|cffffd27a" .. cc.FormatKey(binding) .. "|r  " .. cc.Describe(binding))
-        row.sub:SetText(cc.actionNames[binding.action] or "")
-    end
     refresh = function()
         local list = cc.List(listKey())
-        if state.index and not list[state.index] then state.index = nil end
-        bindingList:SetItems(list, render)
-        bindingList:Select(state.index)
+        local maxOff = max(0, #list - VISIBLE)
+        if state.offset > maxOff then state.offset = maxOff end
+        for i, row in ipairs(rows) do
+            local idx = state.offset + i
+            local b = list[idx]
+            row.index = b and idx or nil
+            if b then
+                row.keyBtn.text:SetText(cc.FormatKey(b))
+                row.typeBtn.text:SetText(TYPE_LABELS[typeOfAction(b.action)] or "")
+                local icon, label = cc.BindingVisual(b)
+                row.actionBtn.icon:SetTexture(icon or "Interface\\Icons\\INV_Misc_QuestionMark")
+                row.actionBtn.text:SetText((label and label ~= "") and label or L("Выбрать…", "Choose…"))
+                row:Show()
+            else
+                row:Hide()
+            end
+        end
+        if #list > VISIBLE then
+            local hThumb = tableH - 4
+            local sz = max(16, hThumb * VISIBLE / #list)
+            thumb:ClearAllPoints()
+            thumb:SetHeight(sz)
+            thumb:SetPoint("TOPRIGHT", -2, -2 - (hThumb - sz) * state.offset / (#list - VISIBLE))
+            thumb:Show()
+        else
+            thumb:Hide()
+        end
         grid:Refresh()
         hintsGrid:Refresh()
-        actionRow:Refresh()
-        valueRow:Refresh()
-        local d = state.draft
-        keyLabel:SetText(d.key and cc.FormatKey(d) or L("Клавиша не задана", "No key yet"))
-        local needsValue = d.action == "spell" or d.action == "macro" or d.action == "macrotext" or d.action == "item"
-        valueRow:SetEnabled(needsValue)
-        if state.index then remove:Enable() else remove:Disable() end
     end
     parent.refreshClicks = refresh
+    parent.clickRows = rows
     parent:SetScript("OnShow", refresh)
-    ui.RegisterCallback("SuiteProfileChanged", function()
-        state.index = nil
-        refresh()
-    end, "ClickCastOptionsProfile")
+    ui.RegisterCallback("SuiteProfileChanged", function() state.offset = 0; refresh() end, "ClickCastOptionsProfile")
     ui.RegisterCallback("SuiteTalentsChanged", function() refresh() end, "ClickCastOptionsTalents")
     ui.RegisterCallback("ClickCastHintsToggled", function() refresh() end, "ClickCastOptionsHints")
     refresh()
@@ -223,6 +462,7 @@ end
 
 ui.RegisterOptions("clickcast", {
     title = L("Назначение клавиш (Click-Casting)", "Click-casting"),
+    hidden = true,
     description = L("Заклинания по наведению на фреймы группы и рейда: мышь, колесо, клавиши, модификаторы.",
         "Spells on hovered party and raid frames: mouse, wheel, keys, modifiers."),
     icon = "Interface\\Icons\\Spell_Holy_FlashHeal",
@@ -236,3 +476,27 @@ ui.RegisterOptions("clickcast", {
         } },
     },
 })
+
+local gfSpec = ui.GetModule and ui.GetModule("groupframes")
+if gfSpec and gfSpec.sections then
+    local clickOpt = {
+        "custom",
+        type = "custom",
+        build = build,
+        refresh = function(holder)
+            if holder.refreshClicks then holder.refreshClicks() end
+        end,
+    }
+    local clickSec = {
+        id = "clickcast",
+        title = L("Назначение клавиш", "Click-Casting"),
+        group = L("Управление", "Controls"),
+        options = { clickOpt },
+    }
+    clickOpt.section = clickSec
+    clickOpt.module = gfSpec
+    gfSpec.sections[#gfSpec.sections + 1] = clickSec
+    if gfSpec.options then
+        gfSpec.options[#gfSpec.options + 1] = clickOpt
+    end
+end

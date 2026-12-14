@@ -3,7 +3,11 @@
 local addonName, ui = ...
 
 ui.russian = GetLocale() == "ruRU"
-function ui.L(russian, english) return ui.russian and russian or english end
+function ui.L(russian, english)
+    if ui.russian then return russian end
+    local tbl = ui.activeLocale
+    return (tbl and tbl[english]) or english
+end
 local L = ui.L
 
 local floor, abs, max, min = math.floor, math.abs, math.max, math.min

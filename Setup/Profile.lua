@@ -75,6 +75,24 @@ end
 local function isTrackerFrame(name) return type(name) == "string" and name:find("^ForeverStockUICDM") ~= nil end
 Setup.IsTrackerFrame = isTrackerFrame
 
+-- The party and raid frames keep one party place and one raid place per character, not per talent set (user's
+-- choice 2026-12-09; RF.SwitchSpot): the live anchor entry is copied into every talent set of the character, and a
+-- talent switch does not load it.
+local RAID_ANCHOR = "ForeverStockUIRaidAnchor"
+Setup.RAID_ANCHOR = RAID_ANCHOR
+-- Frames a talent switch (and the login load of the other set) does not load from the set's layout: the group
+-- frames (one place per character) and the key binding hint panel (its own place per talent set,
+-- CC.SwitchHintSet; 2026-12-09).
+Setup.SELF_PLACED = { [RAID_ANCHOR] = true, ForeverStockUIClickHints = true }
+function Setup.ShareRaidAnchor(rec)
+    local layout = settings().editLayout
+    local live = type(layout) == "table" and layout[RAID_ANCHOR]
+    if type(live) ~= "table" or type(rec) ~= "table" or type(rec.specs) ~= "table" then return end
+    for _, state in pairs(rec.specs) do
+        if type(state) == "table" and type(state.layout) == "table" then state.layout[RAID_ANCHOR] = copy(live) end
+    end
+end
+
 ---------------------------------------------------------------------------------------------------
 -- Module switches
 ---------------------------------------------------------------------------------------------------
@@ -238,7 +256,14 @@ function Setup.ApplyState(state, options)
         if state.raw and state.raw[key] ~= nil then s[key] = copy(state.raw[key]) end
     end
     if EM and EM.LoadLayout then
-        EM.LoadLayout(state.layout, options.skipTrackers and isTrackerFrame or nil)
+        local skip
+        if options.skipTrackers or options.keepRaidAnchor then
+            skip = function(name)
+                return (options.skipTrackers and isTrackerFrame(name))
+                    or (options.keepRaidAnchor and Setup.SELF_PLACED[name]) or false
+            end
+        end
+        EM.LoadLayout(state.layout, skip)
     end
     Setup.RefreshPlaced()
     if not options.keepScale then Setup.ApplyScale(state) end
@@ -249,12 +274,12 @@ end
 function Setup.RefreshPlaced()
     local PRD = ui.PersonalResource
     if PRD and PRD.ApplyPosition then ui.SafeCall(PRD.ApplyPosition) end
-    local RF = ui.RaidFrames
-    if RF then
+    local GF = ui.GroupFrames
+    if GF then
         -- The saved middle of the group belongs to the old spot: taken again from the loaded one (talent switch).
-        if RF.ReapplyPosition then ui.SafeCall(RF.ReapplyPosition)
-        elseif RF.RestoreAnchor then ui.SafeCall(RF.RestoreAnchor) end
-        if RF.AttachContainer then ui.SafeCall(RF.AttachContainer) end
+        if GF.ReapplyPosition then ui.SafeCall(GF.ReapplyPosition)
+        elseif GF.RestoreAnchor then ui.SafeCall(GF.RestoreAnchor) end
+        if GF.PinRoot then ui.SafeCall(GF.PinRoot) end
     end
     local CDM = ui.CooldownManager
     if CDM and CDM.Refresh then ui.SafeCall(CDM.Refresh) end
@@ -340,7 +365,10 @@ local function placeRaid(spot)
     local w, h = EM.Size(name)
     w, h = (w and w > 20) and w or 220, (h and h > 20) and h or 160
     EM.Place(name, spot.point, spot.relativePoint, spot.x, spot.y, { w, h })
-    -- Raid frames keep their left edge from the saved width (RF.ResizeAnchor).
+    -- The role layout is the new place of both the party and the raid frames (a raid moved after this keeps its own).
+    local GF = ui.GroupFrames
+    if GF and GF.ForgetSpots then GF.ForgetSpots(entry.config) end
+    -- Raid frames keep their left edge from the saved width (GF.ResizeAnchor).
     entry.config.width, entry.config.height = w, h
 end
 
@@ -465,21 +493,27 @@ end
 ---------------------------------------------------------------------------------------------------
 local loaded -- { group, state } of the early load
 
+local function loadEarly()
+    if loaded or not nameKnown() then return false end
+    local rec = Setup.Char(false)
+    if not rec then return false end
+    local group = rec.group or 1
+    local state = rec.specs[group] or rec.specs[1] or rec.specs[2]
+    if state then
+        writeEarly(state)
+        loaded = { group = group, state = state }
+        return true
+    end
+    return false
+end
+
 ui.RegisterCallback("ConfigLoaded", function()
     local setup = Setup.DB()
     if setup.legacy == nil then
         -- Edit Mode creates editLayout at login: when it is already saved, ForeverUI ran here before.
         setup.legacy = type(settings().editLayout) == "table" and next(settings().editLayout) ~= nil
     end
-    if not nameKnown() then return end
-    local rec = Setup.Char(false)
-    if not rec then return end
-    local group = rec.group or 1
-    local state = rec.specs[group] or rec.specs[1] or rec.specs[2]
-    if state then
-        writeEarly(state)
-        loaded = { group = group, state = state }
-    end
+    loadEarly()
 end, "Setup")
 
 local driver = CreateFrame("Frame")
@@ -524,7 +558,7 @@ function Setup.CheckFirstRun()
     end
     -- The early load used the last saved set; the client may be on the other one.
     if loaded and loaded.group ~= group and rec.specs[group] then
-        Setup.ApplyState(rec.specs[group])
+        Setup.ApplyState(rec.specs[group], { keepRaidAnchor = true })
         ui.Print((L("загружены позиции набора талантов %d.", "positions of talent set %d loaded.")):format(group))
     end
     rec.group = group
@@ -547,11 +581,12 @@ function Setup.TalentGroupChanged()
     end
     if Setup.IsOpen and Setup.IsOpen() and Setup.Cancel then Setup.Cancel() end
     rec.specs[old] = Setup.Capture(rec.specs[old] or {}, true)
+    Setup.ShareRaidAnchor(rec)
     Setup.currentGroup = group
     rec.group = group
     local state = rec.specs[group]
     if state then
-        if Setup.ApplyState(state, { skipTrackers = true, keepScale = true }) then
+        if Setup.ApplyState(state, { skipTrackers = true, keepScale = true, keepRaidAnchor = true }) then
             ui.Print(L("у этого набора талантов включены другие модули: нужна перезагрузка интерфейса (/reload).",
                 "this talent set uses other modules: reload the interface (/reload)."))
         end
@@ -571,9 +606,14 @@ driver:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
 driver:RegisterEvent("UI_SCALE_CHANGED")
 driver:SetScript("OnEvent", function(_, event)
     if event == "PLAYER_LOGIN" then
+        local lateLoaded = not loaded and loadEarly()
         if loaded then
-            writeSuite(loaded.state)
-            Setup.ApplyScale(loaded.state)
+            if lateLoaded then
+                Setup.ApplyState(loaded.state)
+            else
+                writeSuite(loaded.state)
+                Setup.ApplyScale(loaded.state)
+            end
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
         if firstWorld then return end
@@ -595,6 +635,7 @@ driver:SetScript("OnEvent", function(_, event)
         if rec and rec.installed then
             local group = Setup.currentGroup or Setup.TalentGroup()
             rec.specs[group] = Setup.Capture(rec.specs[group] or {})
+            Setup.ShareRaidAnchor(rec)
             rec.group = group
         end
     end

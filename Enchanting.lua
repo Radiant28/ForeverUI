@@ -1080,6 +1080,8 @@ events:SetScript("OnEvent", function(self, event, a, b)
                 re.stepMode = true
                 if re.phase == "next" or re.phase == "casting" then re.phase = "wait_click" end
             end
+        elseif not re.active then
+            return
         end
         DEFAULT_CHAT_FRAME:AddMessage("|cffe8c27aForever UI|r enchanting: client blocked " .. E.blocked
             .. " - switched to key press per step")

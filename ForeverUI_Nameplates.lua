@@ -103,13 +103,13 @@ local pixelToUI = 1
 local cfg, pendingCVars
 local defaults = {
     barTexture = art .. "UnitBar-Fill", castTexture = ui.foreverCastFill or art .. "CastBar-Fill", showEliteDragon = true,
-    targetScale = 1.15, nonTargetScale = 0.80, targetAlpha = 1,
-    nonTargetAlpha = 0.65, outOfCombatAlpha = 0.5, fadeDistance = true,
+    targetScale = 1.05, nonTargetScale = 0.92, targetAlpha = 1,
+    nonTargetAlpha = 0.88, outOfCombatAlpha = 0.85, fadeDistance = true,
     nearDepth = 20, farDepth = 75,
-    headlineOutOfCombat = false, hideFullHealthOutOfCombat = false, combatOnlyEngaged = true, combatOtherAlpha = 0.25,
+    headlineOutOfCombat = false, hideFullHealthOutOfCombat = false, combatOnlyEngaged = true, combatOtherAlpha = 0.65,
     crowdSaver = true, crowdThreshold = 15,
     hideFriendlyInDungeons = true, hideTotems = false, hideMinions = true,
-    stacking = true, stackForever = false, stackNearestFirst = true, stackBehindAlpha = 0.7, verticalSpacing = 0.90, maxDistance = 41,
+    stacking = true, stackForever = false, stackNearestFirst = false, stackBehindAlpha = 0.90, verticalSpacing = 0.90, maxDistance = 41,
     edgeFade = true, edgeFadeInner = 150, edgeFadeOuter = 175,
     -- Over the top edge (ForeverUI_NameplateEdge.lua): the target's own plate and markers of the pack.
     edgeTarget = true, edgeMarkers = true,
@@ -166,6 +166,16 @@ local function LoadConfig()
         end
     end
     if cfg.barTexture == "" then cfg.barTexture = defaults.barTexture end
+    cfg.stackNearestFirst = false
+    if not cfg.visTuningV2 then
+        if cfg.nonTargetAlpha <= 0.66 then cfg.nonTargetAlpha = 0.88 end
+        if cfg.outOfCombatAlpha <= 0.51 then cfg.outOfCombatAlpha = 0.85 end
+        if cfg.stackBehindAlpha <= 0.71 then cfg.stackBehindAlpha = 0.90 end
+        if cfg.combatOtherAlpha <= 0.26 then cfg.combatOtherAlpha = 0.65 end
+        if cfg.targetScale >= 1.14 then cfg.targetScale = 1.05 end
+        if cfg.nonTargetScale <= 0.81 then cfg.nonTargetScale = 0.92 end
+        cfg.visTuningV2 = true
+    end
     if cfg.castTexture == "" then cfg.castTexture = defaults.castTexture end
     cfg.targetScale = Clamp(cfg.targetScale, 1, 1.5, defaults.targetScale)
     cfg.nonTargetScale = Clamp(cfg.nonTargetScale, 0.75, 1, defaults.nonTargetScale)
@@ -428,7 +438,7 @@ local function SnapChrome(view, friendly)
     local ratio = native:GetEffectiveScale() / scale
     local dx, dy = 0, 0
     if not clickbox then
-        dx, dy = cfg.plateOffsetX * ratio, cfg.plateOffsetY * ratio + (view.stackOffset or 0)
+        dx, dy = cfg.plateOffsetX * ratio, cfg.plateOffsetY * ratio + (view.stackOffset or 0) + (not cfg.stackForever and (view.drawCastLift or 0) or 0)
     else
         dx, dy = wfn.PlateShift(view), wfn.PlateExt(clickbox) * ratio
     end
@@ -2084,6 +2094,8 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         below = 2 + cfg.subtitleSize
     end
     view.castBelow = below
+    view.castShown = castShown and true or false
+    view.castLiftTarget = castShown and (below > 0 and below or (cfg.castY + (view.cast.height or cfg.castHeightEnemy))) or 0
     if headline then
         UpdateBorderGlow(view)
         view:Show()
@@ -2199,9 +2211,8 @@ local function StackPlates(blend)
             count = count + 1
             stackList[count] = view
             view.stackX = x * nativeScale
-            view.stackBase = (top + cfg.plateOffsetY) * nativeScale
-            local depth = cfg.stackNearestFirst and view.GetEffectiveDepth and view:GetEffectiveDepth()
-            view.stackDepth = depth and depth > 0 and depth or nil
+            view.stackBase = (top + cfg.plateOffsetY) * nativeScale + (view.castLiftTarget or 0) * geom
+            view.stackDepth = nil
             -- Measured at the list scale: the distance scale, for the target and the hovered plate their enlarged
             -- size (enlarged whether in the list or not, so measuring with it cannot flip a plate in and out).
             local geom = scale
@@ -2227,6 +2238,7 @@ local function StackPlates(blend)
             view.stackHeight = max(view.stackHeight, frame + 1)
         else
             view.stackOffset, view.stackY, view.stackRaise, view.stackBehind = nil, nil, nil, nil
+        view.drawCastLift, view.castLiftTarget, view.castShown = nil, nil, nil
         end
     end
     for i = #stackList, count + 1, -1 do stackList[i] = nil end
@@ -2593,6 +2605,14 @@ local function ScanWorldFrame(_, delta)
     -- target) refresh every CROWD_INTERVAL instead of every scan, spread over time so no frame spikes.
     local crowded = cfg.crowdSaver and shown > cfg.crowdThreshold
     for plate, view in pairs(visible) do
+        local targetLift = view.castLiftTarget or 0
+        local prevLift = view.drawCastLift or 0
+        if prevLift ~= targetLift then
+            local nextLift = prevLift + (targetLift - prevLift) * (blend or 1)
+            if abs(targetLift - nextLift) < 0.1 then nextLift = targetLift end
+            view.drawCastLift = nextLift
+            if not cfg.stackForever then PlacePlate(view, plate) end
+        end
         local unit = view == target and "target" or view == hover and "mouseover" or nil
         local guid = unit == "target" and targetGUID or unit == "mouseover" and hoverGUID or nil
         local quiet = crowded and not unit and view.infoActive and not view.infoUnit and now < (view.nextSync or 0)

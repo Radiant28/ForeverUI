@@ -298,7 +298,7 @@ local function createCurrencies(window, footer, name)
 
     local panel = CreateFrame("Frame", name .. "Currencies", window)
     panel:SetBackdrop(backpackInset)
-    panel:SetBackdropColor(0.07, 0.068, 0.066, 0.98)
+    panel:SetBackdropColor(0.08, 0.085, 0.095, 0.82)
     panel:SetBackdropBorderColor(0.55, 0.39, 0.21)
     panel:SetPoint("BOTTOMLEFT", footer, "TOPLEFT", 0, 2)
     panel:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", 0, 2)
@@ -737,7 +737,7 @@ local function createInventory(panel, isBank)
                 edgeFile = art .. "BagForever-Edge", edgeSize = 14,
                 insets = { left = 4, right = 4, top = 4, bottom = 4 },
             })
-            window:SetBackdropColor(0.108, 0.098, 0.088, 0.97)
+            window:SetBackdropColor(0.10, 0.105, 0.115, 0.82)
             header:SetTexture(art .. "BagForever-Header")
         elseif newBagSkin then
             window:SetBackdrop({
@@ -812,7 +812,7 @@ local function createInventory(panel, isBank)
         local footerInset = backpackEdgeSize + 2
         footer = CreateFrame("Frame", name .. "Footer", window)
         footer:SetBackdrop(backpackInset)
-        footer:SetBackdropColor(0.09, 0.087, 0.086, 0.98)
+        footer:SetBackdropColor(0.09, 0.095, 0.105, 0.84)
         footer:SetHeight(18)
         -- +3: the footer stays where it was when the bottom frame edge was moved 3 px lower (footerHeight 37).
         local footerLift = (newBagSkin and 2 or 0) + 3
@@ -1016,6 +1016,9 @@ events:SetScript("OnEvent", function(self, event)
     inventory = createInventory(nil, false)
     connectBank(nil)
     ui.Bags.active = true
+    if ui.ItemUsability and ui.ItemUsability.OnChange then
+        ui.ItemUsability.OnChange(refresh)
+    end
     raiseStackSplit()
     connectButtons()
     for _, name in ipairs({ "DISPLAY_SIZE_CHANGED", "BAG_UPDATE", "UNIT_INVENTORY_CHANGED", "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "PLAYER_MONEY",

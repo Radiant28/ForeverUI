@@ -89,11 +89,12 @@ local KINDS = {
     CHAT_MSG_RAID_WARNING = "warning",
     CHAT_MSG_BATTLEGROUND = "bg", CHAT_MSG_BATTLEGROUND_LEADER = "bg",
     CHAT_MSG_GUILD = "guild", CHAT_MSG_OFFICER = "officer",
-    CHAT_MSG_WHISPER = "whisper",
+    CHAT_MSG_WHISPER = "whisper", CHAT_MSG_WHISPER_INFORM = "whisper",
     -- Every numbered channel: general, trade, "Looking for group", local defence, own channels.
     CHAT_MSG_CHANNEL = "channel",
 }
 CB.KINDS = KINDS
+local DIRECT_SELF_KINDS = { whisper = true, channel = true, raid = true, warning = true, bg = true, guild = true, officer = true }
 
 -- The last channel message seen (zone channel ID, name, channel string), for /fuibubble.
 local lastChannel
@@ -151,6 +152,12 @@ local function prepare(text)
     end
     -- Smileys of the chat window (ChatExtras.lua, its own switch), at the bubble font height.
     if ui.ChatExtras and ui.ChatExtras.BubbleText then text = ui.ChatExtras.BubbleText(text) end
+    -- Item links: prepend item icon via GetItemIcon so it renders as an inline texture overlay.
+    text = text:gsub("|Hitem:(%d+)[^|]*|h(.-)|h", function(id, label)
+        local icon = GetItemIcon and GetItemIcon(tonumber(id))
+        if icon and icon ~= "" then return "|T" .. icon .. ":14:14:0:0|t " .. label end
+        return label
+    end)
     -- Links keep their colour code but lose the hyperlink wrapper (2026-12-02): nothing in a bubble is clickable,
     -- and a plain font string then never has to parse |H…|h.
     text = text:gsub("|H.-|h(.-)|h", "%1")
@@ -187,71 +194,91 @@ end
 CB.IsSelf = isSelf
 
 ---------------------------------------------------------------------------------------------------
--- Bronze chrome: 9-slice frame, glow, tail and gem, shared by own and client bubbles
+-- Blizzard-style bronze chrome: tooltip backdrop + tail + channel badge, shared by own and client bubbles
 ---------------------------------------------------------------------------------------------------
-local function makeSlices(owner, layer, sub, file)
-    local slices = {}
-    for i = 1, 9 do
-        slices[i] = owner:CreateTexture(nil, layer, nil, sub)
-        slices[i]:SetTexture(file)
-    end
-    return slices
-end
+local BLIZZ_BG = "Interface\\ChatFrame\\ChatFrameBackground"
+local BLIZZ_BORDER = "Interface\\Tooltips\\UI-Tooltip-Border"
+local BLIZZ_TAIL = "Interface\\Tooltips\\ChatBubble-Tail"
 
--- Corners keep `corner` px, edges and centre stretch. Anchored to `box`, pushed out by `outset`.
-local function placeSlices(s, box, corner, outset, u, v)
-    local cu, cv = { 0, u, 1 - u, 1 }, { 0, v, 1 - v, 1 }
-    for row = 1, 3 do
-        for col = 1, 3 do
-            s[(row - 1) * 3 + col]:SetTexCoord(cu[col], cu[col + 1], cv[row], cv[row + 1])
+local CHANNEL_LABELS = {
+    yell = { "Крик", "Yell" },
+    party = { "Группа", "Party" },
+    raid = { "Рейд", "Raid" },
+    warning = { "Объявление", "Warning" },
+    bg = { "БГ", "BG" },
+    guild = { "Гильдия", "Guild" },
+    officer = { "Офицеры", "Officer" },
+    whisper = { "Шёпот", "Whisper" },
+    channel = { "Поиск спутников", "LFG" },
+    npcYell = { "Крик", "Yell" },
+}
+
+local function makeChrome(owner, glowOwner, isNative)
+    local c = { owner = owner, isNative = isNative, own = {}, all = {} }
+    local boxSpec = {
+        bgFile = BLIZZ_BG,
+        edgeFile = BLIZZ_BORDER,
+        tile = true, tileSize = 16, edgeSize = 14,
+        insets = { left = 3, right = 3, top = 3, bottom = 3 },
+    }
+    if isNative then
+        c.boxSpec = boxSpec
+        if owner.SetBackdrop then
+            owner:SetBackdrop(boxSpec)
+            owner:SetBackdropColor(0.08, 0.07, 0.06, 0.88)
+            owner:SetBackdropBorderColor(0.90, 0.64, 0.36, 1)
         end
+        c.tail = owner:CreateTexture(nil, "BACKGROUND", nil, -7)
+        c.tail:SetTexture(BLIZZ_TAIL)
+        c.tail:SetWidth(16)
+        c.tail:SetHeight(16)
+        c.tail:SetPoint("TOP", owner, "BOTTOM", 0, 3)
+        c.all = { c.tail }
+        c.own[c.tail] = true
+        c.shown = true
+        return c
     end
-    local tl, tr, bl, br = s[1], s[3], s[7], s[9]
-    for _, t in ipairs({ tl, tr, bl, br }) do
-        t:SetWidth(corner)
-        t:SetHeight(corner)
-    end
-    tl:SetPoint("TOPLEFT", box, "TOPLEFT", -outset, outset)
-    tr:SetPoint("TOPRIGHT", box, "TOPRIGHT", outset, outset)
-    bl:SetPoint("BOTTOMLEFT", box, "BOTTOMLEFT", -outset, -outset)
-    br:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", outset, -outset)
-    s[2]:SetPoint("TOPLEFT", tl, "TOPRIGHT"); s[2]:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT")
-    s[4]:SetPoint("TOPLEFT", tl, "BOTTOMLEFT"); s[4]:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT")
-    s[5]:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT"); s[5]:SetPoint("BOTTOMRIGHT", br, "TOPLEFT")
-    s[6]:SetPoint("TOPLEFT", tr, "BOTTOMLEFT"); s[6]:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT")
-    s[8]:SetPoint("TOPLEFT", bl, "TOPRIGHT"); s[8]:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT")
-end
+    local box = CreateFrame("Frame", nil, owner)
+    box:SetAllPoints(owner)
+    box:SetFrameLevel(max(0, (owner.GetFrameLevel and owner:GetFrameLevel() or 1) - 1))
+    box:SetBackdrop(boxSpec)
+    box:SetBackdropColor(0.08, 0.07, 0.06, 0.88)
+    box:SetBackdropBorderColor(0.90, 0.64, 0.36, 1)
+    c.box = box
 
--- owner: the frame the bubble box is (textures live on it); glowOwner: a lower frame for the glow, or owner.
--- Layers on one frame: glow (BACKGROUND -8) under the tail (-7) under the frame (0); gem on ARTWORK above.
-local function makeChrome(owner, glowOwner)
-    local n = LOOK.index
-    local c = { owner = owner, own = {}, all = {} }
-    c.frame = makeSlices(owner, "BACKGROUND", 0, ART .. "Bubble-Frame" .. n)
-    placeSlices(c.frame, owner, CORNER, 0, LOOK.u, LOOK.v)
-    c.glow = makeSlices(glowOwner or owner, "BACKGROUND", -8, ART .. "Bubble-Glow" .. n)
-    placeSlices(c.glow, owner, GLOW_CORNER, LOOK.glow, GLOW_U, GLOW_V)
+    local glow = CreateFrame("Frame", nil, glowOwner or owner)
+    glow:SetPoint("TOPLEFT", owner, "TOPLEFT", -3, 3)
+    glow:SetPoint("BOTTOMRIGHT", owner, "BOTTOMRIGHT", 3, -3)
+    glow:SetFrameLevel(max(0, (glowOwner or owner).GetFrameLevel and (glowOwner or owner):GetFrameLevel() or 1))
+    glow:SetBackdrop({ edgeFile = BLIZZ_BORDER, edgeSize = 16 })
+    c.glow = glow
+
     c.tail = owner:CreateTexture(nil, "BACKGROUND", nil, -7)
-    c.tail:SetTexture(ART .. "Bubble-Tail" .. n)
-    c.tail:SetWidth(TAIL_SIZE)
-    c.tail:SetHeight(TAIL_SIZE)
-    -- The tail's open top hides under the bottom border.
-    c.tail:SetPoint("TOP", owner, "BOTTOM", 0, LOOK.inset)
-    c.crystal = owner:CreateTexture(nil, "ARTWORK", nil, 1)
-    c.crystal:SetTexture(ART .. "Bubble-Crystal" .. n)
-    c.bezel = owner:CreateTexture(nil, "ARTWORK", nil, 2)
-    c.bezel:SetTexture(ART .. "Bubble-Gem" .. n)
-    for _, t in ipairs({ c.crystal, c.bezel }) do
-        t:SetWidth(GEM_SIZE)
-        t:SetHeight(GEM_SIZE)
-        t:SetPoint("CENTER", owner, "TOP", 0, -LOOK.inset / 2)
-    end
-    for _, t in ipairs(c.frame) do c.all[#c.all + 1] = t end
-    for _, t in ipairs(c.glow) do c.all[#c.all + 1] = t end
-    c.all[#c.all + 1] = c.tail
-    c.all[#c.all + 1] = c.crystal
-    c.all[#c.all + 1] = c.bezel
-    for _, t in ipairs(c.all) do c.own[t] = true end
+    c.tail:SetTexture(BLIZZ_TAIL)
+    c.tail:SetWidth(16)
+    c.tail:SetHeight(16)
+    c.tail:SetPoint("TOP", owner, "BOTTOM", 0, 3)
+
+    local badge = CreateFrame("Frame", nil, owner)
+    badge:SetHeight(14)
+    badge:SetPoint("CENTER", owner, "TOP", 0, 1)
+    badge:SetFrameLevel((owner.GetFrameLevel and owner:GetFrameLevel() or 1) + 4)
+    badge:SetBackdrop({
+        bgFile = BLIZZ_BG,
+        edgeFile = BLIZZ_BORDER,
+        tile = true, tileSize = 8, edgeSize = 8,
+        insets = { left = 2, right = 2, top = 2, bottom = 2 },
+    })
+    badge:SetBackdropColor(0.08, 0.07, 0.06, 0.92)
+    badge:SetBackdropBorderColor(0.90, 0.64, 0.36, 0.95)
+    local badgeText = badge:CreateFontString(nil, "OVERLAY")
+    badgeText:SetFont(FONT, 9, "OUTLINE")
+    badgeText:SetPoint("CENTER", badge, "CENTER", 0, 0)
+    c.badge = badge
+    c.badgeText = badgeText
+
+    c.all = { box, glow, c.tail, badge }
+    c.own[c.tail] = true
     c.shown = true
     return c
 end
@@ -259,6 +286,15 @@ end
 local function showChrome(c, on)
     if c.shown == on then return end
     c.shown = on
+    if c.isNative and c.owner and c.owner.SetBackdrop then
+        if on then
+            c.owner:SetBackdrop(c.boxSpec)
+            c.owner:SetBackdropColor(0.08, 0.07, 0.06, 0.88)
+            c.owner:SetBackdropBorderColor(0.90, 0.64, 0.36, 1)
+        else
+            c.owner:SetBackdrop(nil)
+        end
+    end
     for _, t in ipairs(c.all) do
         if on then t:Show() else t:Hide() end
     end
@@ -266,16 +302,31 @@ end
 
 local function glowChrome(c, glow)
     local a = c.accent or STYLES.say.accent
-    for _, t in ipairs(c.glow) do t:SetVertexColor(a[1], a[2], a[3], glow) end
+    if c.glow and c.glow.SetBackdropBorderColor then
+        c.glow:SetBackdropBorderColor(a[1], a[2], a[3], glow)
+    end
 end
 
-local function paintChrome(c, accent, glow)
-    for _, t in ipairs(c.frame) do t:SetVertexColor(1, 1, 1, BACK_ALPHA) end
-    c.tail:SetVertexColor(1, 1, 1, BACK_ALPHA)
-    c.bezel:SetVertexColor(1, 1, 1, 1)
-    c.crystal:SetVertexColor(accent[1], accent[2], accent[3], 1)
+local function paintChrome(c, accent, glow, kind)
+    if c.box and c.box.SetBackdropColor then
+        c.box:SetBackdropColor(0.08, 0.07, 0.06, 0.88)
+        c.box:SetBackdropBorderColor(0.90, 0.64, 0.36, 1)
+    end
+    c.tail:SetVertexColor(0.90, 0.64, 0.36, 0.95)
     c.accent = accent
     glowChrome(c, glow)
+    if c.badge then
+        local lbl = kind and CHANNEL_LABELS[kind]
+        if lbl and c.shown then
+            local text = L(lbl[1], lbl[2])
+            c.badgeText:SetText(text)
+            c.badgeText:SetTextColor(accent[1], accent[2], accent[3])
+            c.badge:SetWidth(max(26, (c.badgeText:GetStringWidth() or 24) + 10))
+            c.badge:Show()
+        else
+            c.badge:Hide()
+        end
+    end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -342,7 +393,7 @@ end
 local function paint(b)
     local style = STYLES[b.kind] or STYLES.say
     b.haloAlpha = b.mention and GLOW_MENTION or GLOW_BASE
-    paintChrome(b.chrome, b.mention and MENTION or style.accent, b.haloAlpha)
+    paintChrome(b.chrome, b.mention and MENTION or style.accent, b.haloAlpha, b.kind)
     b.text:SetTextColor(style.text[1], style.text[2], style.text[3])
     b.glowNow = b.haloAlpha
 end
@@ -656,6 +707,26 @@ end
 -- hangs below it, as on a restyled client bubble), or on the pin where that bubble was last seen. Top layer, like
 -- the target's bubble: your own words sit close to the screen centre, among the plates.
 local function placeSelf(b, rise)
+    if b.directSelf then
+        if b.strata ~= "MEDIUM" then
+            b.strata = "MEDIUM"
+            b:SetFrameStrata("MEDIUM")
+            b.halo:SetFrameStrata("MEDIUM")
+            b.body:SetFrameStrata("MEDIUM")
+        end
+        if b.level ~= 25 then
+            b.level = 25
+            b:SetFrameLevel(25)
+            b.halo:SetFrameLevel(26)
+            b.body:SetFrameLevel(27)
+        end
+        if b.anchor ~= UIParent or b.rise ~= rise then
+            b.anchor, b.rise = UIParent, rise
+            b:ClearAllPoints()
+            b:SetPoint("BOTTOM", UIParent, "CENTER", 0, 125 - rise)
+        end
+        return
+    end
     local host = b.native or b.host
     if not host then return end
     if b.strata ~= "MEDIUM" then
@@ -719,7 +790,7 @@ local function release(key)
     b:SetParent(UIParent)
     if b.pin then b.pin:Hide() end
     b.view, b.anchor, b.strata, b.level, b.rise, b.scaleNow = nil, nil, nil, nil, nil, nil
-    b.self, b.native, b.host, b.nativeText, b.attachedAt, b.nativeLife, b.pinScale = nil, nil, nil, nil, nil, nil, nil
+    b.self, b.directSelf, b.native, b.host, b.nativeText, b.attachedAt, b.nativeLife, b.pinScale = nil, nil, nil, nil, nil, nil, nil, nil
     pool[#pool + 1] = b
 end
 
@@ -894,6 +965,21 @@ local function attachSelf(p, frame, n, now)
     placeSelf(b, RISE)
     if p.entry then p.entry.path, p.entry.bubble = "client", true end
     pending = nil
+    return finish(b, now)
+end
+
+-- Own message in Whisper or LFG/numbered channels: WoW 3.3.5a never creates client bubbles for these,
+-- so display our bubble directly above the player's head.
+local function showDirectSelf(name, guid, text, kind, now, entry)
+    if type(text) ~= "string" or text == "" then return nil end
+    name = shortName(name)
+    local b = fill(guid or name, name, guid, text, kind, now, true)
+    b.directSelf = true
+    b.native, b.host = nil, UIParent
+    b:SetParent(UIParent)
+    b.view = nil
+    placeSelf(b, RISE)
+    if entry then entry.path, entry.bubble = "direct", true end
     return finish(b, now)
 end
 
@@ -1084,7 +1170,7 @@ local function skin(frame, n)
     if n.chrome then
         showChrome(n.chrome, true)
     else
-        n.chrome = makeChrome(frame)
+        n.chrome = makeChrome(frame, nil, true)
         for t in pairs(n.chrome.own) do n.own[t] = true end
     end
     n.skinned, n.paintedText = true, nil
@@ -1163,11 +1249,17 @@ local function onChat(event, text, sender, ...)
     local guid = select(10, ...)
     local entry = { event = event:gsub("^CHAT_MSG_", ""), name = shortName(sender), guid = guid ~= "" and guid or nil,
         plates = platesActive() }
-    if isSelf(sender, entry.guid) then
-        -- Your own character has no plate: the bubble waits for the client's bubble of this message.
+    if event == "CHAT_MSG_WHISPER_INFORM" or isSelf(sender, entry.guid) then
+        local selfName = (event == "CHAT_MSG_WHISPER_INFORM") and (UnitName and UnitName("player") or sender) or sender
+        local selfGuid = (event == "CHAT_MSG_WHISPER_INFORM") and (UnitGUID and UnitGUID("player")) or entry.guid
         entry.self = true
-        entry.bubble = platesActive() and queueSelf(sender, entry.guid, text, kind, now, entry) ~= nil
-        if not platesActive() then entry.path = "noplates" end
+        if DIRECT_SELF_KINDS[kind] then
+            entry.bubble = showDirectSelf(selfName, selfGuid, text, kind, now, entry) ~= nil
+        else
+            -- Your own character has no plate: the bubble waits for the client's bubble of this message.
+            entry.bubble = platesActive() and queueSelf(selfName, selfGuid, text, kind, now, entry) ~= nil
+            if not platesActive() then entry.path = "noplates" end
+        end
     else
         entry.bubble = CB.Show(sender, guid, text, kind, now) ~= nil
     end

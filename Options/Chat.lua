@@ -39,6 +39,7 @@ ui.RegisterOptions("chat", {
 
 ui.RegisterOptions("loot", {
     title = L("Окно добычи", "Loot window"),
+    hidden = true,
     description = L("Вид окна добычи и анимация появления и исчезновения.", "Loot window look and reveal and fade animation."),
     icon = "Interface\\Icons\\INV_Misc_Bag_10_Green",
     group = "items", order = 40,
@@ -73,6 +74,7 @@ ui.RegisterOptions("loot", {
 
 ui.RegisterOptions("chaticons", {
     title = L("Иконки в чате", "Chat icons"),
+    hidden = true,
     description = L("Иконка предмета перед ссылкой в чате и в сообщениях о добыче.",
         "Item icon in front of item links in chat and loot messages."),
     icon = "Interface\\Icons\\INV_Misc_Gem_01",

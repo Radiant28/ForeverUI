@@ -2,18 +2,21 @@
 ## Title: Forever UI
 ## Notes: WoW: Forever styling and equipment labels for the stock interface.
 ## Notes-ruRU: Оформление штатного интерфейса в стиле WoW: Forever и подписи экипировки.
-## Version: 1.5.0
+## Version: 1.5.1
 ## SavedVariables: ForeverStockUIDB, ForeverUI_NameplatesDB
 
 Libs\LibStub\LibStub.lua
 Libs\CallbackHandler-1.0\CallbackHandler-1.0.lua
 Libs\LibSharedMedia-3.0\LibSharedMedia-3.0.lua
+Libs\LibGroupTalents-1.0\LibTalentQuery-1.0.lua
+Libs\LibGroupTalents-1.0\LibGroupTalents-1.0.lua
 
 # Lua error log with call stacks (/fuierrors): first, so it sees errors of every later file
 ErrorLog.lua
 
 # Core: configuration, widget factory, options window, legacy control API
 Core\Config.lua
+Core\Locales.lua
 Core\Widgets.lua
 Core\OptionsFrame.lua
 Core\Compat.lua
@@ -36,6 +39,8 @@ ActionBarPaging.lua
 BarLayer.lua
 EditLayouts.lua
 EditMode.lua
+EditModeUI.lua
+EditModePopups.lua
 Performance.lua
 Chat.lua
 ChatExtras.lua
@@ -68,11 +73,19 @@ Cursor.lua
 CursorOptions.lua
 Tooltip.lua
 SpellID.lua
-RaidFrames.lua
+GroupFrames.xml
+GroupFrames.lua
+GroupFramesAnchor.lua
+GroupFramesParts.lua
+GroupFramesPresets.lua
+GroupFramesAuras.lua
+GroupFramesStacks.lua
 ClickCast.lua
 CooldownManager.lua
+CooldownSettingsUI.lua
 HealerMana.lua
 PersonalResource.lua
+SwingTimer.lua
 KeyBinder.lua
 
 # Declarative option schemas, one file per module
@@ -98,7 +111,7 @@ Options\Chat.lua
 Options\Tooltip.lua
 Options\SuiteWidgets.lua
 Options\CooldownManager.lua
-Options\RaidFrames.lua
+Options\GroupFrames.lua
 Options\HealerMana.lua
 Options\PersonalResource.lua
 Options\ClickCast.lua

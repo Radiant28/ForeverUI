@@ -483,16 +483,20 @@ local function ensureChrome()
     if chrome or not art then return end
     ground = art:CreateTexture(nil, "BACKGROUND")
     if ground.SetDrawLayer then ground:SetDrawLayer("BACKGROUND", -8) end
-    ground:SetTexture(GROUND_TEX)
+    ground:SetTexture("Interface\\Buttons\\WHITE8X8")
+    ground:SetVertexColor(0.085, 0.09, 0.10, 0.86)
     ground:Hide()
 
-    chrome = CreateFrame("Frame", nil, art)
+    chrome = CreateFrame("Frame", "ForeverStockUILootChrome", art)
     chrome:EnableMouse(false)
     chrome:SetPoint("TOPLEFT", art, "TOPLEFT", -OUTSET_X, OUTSET_TOP)
     chrome:SetPoint("BOTTOMRIGHT", art, "BOTTOMRIGHT", OUTSET_X, -OUTSET_BOTTOM)
     chrome:SetFrameLevel(art:GetFrameLevel())
     chrome:SetScript("OnSizeChanged", function(_, w, h)
         if frameActive then updateChrome(w, h) end
+        if ui.EditMode and ui.EditMode.IsOpen and ui.EditMode.IsOpen() and ui.EditMode.RefreshEntry then
+            ui.EditMode.RefreshEntry("LootFrame")
+        end
     end)
     chrome:Hide()
 end
@@ -550,6 +554,9 @@ local function apply()
         skinCard(button)
     end
     if keepRowsOnTop then keepRowsOnTop() end
+    if ui.EditMode and ui.EditMode.IsOpen and ui.EditMode.IsOpen() and ui.EditMode.RefreshEntry then
+        ui.EditMode.RefreshEntry("LootFrame")
+    end
 end
 ui.Loot = {
     Apply = apply, cells = cells, atlas = ATLAS,
@@ -563,6 +570,9 @@ if art then
         local card = button and button.RetailCard
         if not (card and button:IsShown() and button.slot) then return end
         if keepRowsOnTop then keepRowsOnTop() end
+    if ui.EditMode and ui.EditMode.IsOpen and ui.EditMode.IsOpen() and ui.EditMode.RefreshEntry then
+        ui.EditMode.RefreshEntry("LootFrame")
+    end
         if setting("lootForeverCards") then
             skinCard(button)    -- the client may reset textures and colours on every update
             return
@@ -820,6 +830,9 @@ LootFrame:HookScript("OnShow", function()
         skinCloseButton(findCloseButton())
     end
     if keepRowsOnTop then keepRowsOnTop() end
+    if ui.EditMode and ui.EditMode.IsOpen and ui.EditMode.IsOpen() and ui.EditMode.RefreshEntry then
+        ui.EditMode.RefreshEntry("LootFrame")
+    end
 end)
 LootFrame:HookScript("OnUpdate", function(frame, elapsed)
     if not openAlpha then return end

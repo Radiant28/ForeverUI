@@ -1092,7 +1092,11 @@ local function applyStock()
         local skin = skins[frame]
         if skin and skin.updateTarget then skin.updateTarget() end
         if skin and skin.bossPortrait and UnitExists(frame.unit) then
-            SetPortraitTexture(skin.bossPortrait, frame.unit)
+            local guid = UnitGUID and UnitGUID(frame.unit)
+            if guid ~= skin.bossGUID then
+                skin.bossGUID = guid
+                SetPortraitTexture(skin.bossPortrait, frame.unit)
+            end
         end
     end)
     hooksecurefunc("FocusFrame_SetSmallSize", function()

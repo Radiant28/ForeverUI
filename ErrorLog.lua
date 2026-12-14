@@ -10,9 +10,9 @@ local MAX_STACK = 3000
 
 local pending = {}          -- errors raised before the saved variables are loaded
 local log                   -- ForeverStockUIDB.errorLog once loaded
-local previous              -- the handler we chain to
 local handler               -- our handler
 local announced = false
+local inHandler = false
 
 -- ui.L comes from Core/Config.lua, which loads after this file; texts are only built when printed.
 local function L(russian, english)
@@ -53,11 +53,22 @@ local function install()
     if not (geterrorhandler and seterrorhandler) then return end
     local current = geterrorhandler()
     if current == handler then return end
-    previous = current
-    handler = function(message, ...)
+    local prev = current
+    local fn
+    fn = function(message, ...)
+        if inHandler then
+            if prev then return prev(message, ...) end
+            return
+        end
+        inHandler = true
         pcall(record, message)
-        if previous then return previous(message, ...) end
+        local ok, r1, r2, r3 = pcall(function(...)
+            if prev then return prev(message, ...) end
+        end, message, ...)
+        inHandler = false
+        if ok then return r1, r2, r3 end
     end
+    handler = fn
     seterrorhandler(handler)
 end
 
