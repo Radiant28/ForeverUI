@@ -1493,6 +1493,7 @@ local function setBarArt(classic)
     if ui.UnitFrames and ui.UnitFrames.ApplyLayout then ui.UnitFrames.ApplyLayout() end
     if ui.Minimap and ui.Minimap.ApplyLayout then ui.Minimap.ApplyLayout() end
     if ui.Chat and ui.Chat.ApplyLayout then ui.Chat.ApplyLayout() end
+    if ui.Performance and ui.Performance.Apply then ui.Performance.Apply() end
 end
 
 local function resetLayoutFrames()
@@ -1508,6 +1509,11 @@ local function resetLayoutFrames()
 end
 
 local function applyRetailLayout()
+    settings.fpsPosition = nil
+    settings.pingPosition = nil
+    for _, pName in ipairs({ "ForeverStockUI_fps", "ForeverStockUI_ping" }) do
+        if byName[pName] then resetPosition(byName[pName]) end
+    end
     local result = ui.ComputeRetailLayout(measureLayout(), UIParent:GetWidth())
     local right, top = UIParent:GetRight(), UIParent:GetTop()
     for key, place in pairs(result) do

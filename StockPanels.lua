@@ -296,7 +296,7 @@ local function applyBags()
         icon:SetTexture(bagSheet)
         icon:SetTexCoord(1 / 512, 97 / 512, 1 / 128, 97 / 128)
         CharacterBag0Slot:ClearAllPoints()
-        CharacterBag0Slot:SetPoint("RIGHT", backpack, "LEFT", -14, -2)
+        CharacterBag0Slot:SetPoint("RIGHT", backpack, "LEFT", -5, -2)
     else
         backpack:SetSize(stockBags.size, stockBags.size)
         restoreRegion(icon, stockBags.icon)
