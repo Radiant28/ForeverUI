@@ -15,7 +15,7 @@ local HEADER_BAR, FOOTER = 34, 34
 local function pageWidth(windowWidth)
     return max(120, floor((windowWidth or WIDTH) + 0.5) - SIDEBAR - 80)
 end
-local PAGE_HEADER = 60
+local PAGE_HEADER = 52
 
 local window, sidebar, pages, tabs, current, searchText = nil, nil, {}, {}, nil, ""
 
@@ -32,8 +32,35 @@ local function optionAccess(spec, opt)
     }
 end
 
+local EDIT_MODE_MANAGED_KEYS = {
+    healthClassColor = true,
+    castWidth = true, castHeight = true, castScale = true, castIconSize = true, castTimer = true, castIcon = true,
+    gfEnabled = true, gfWidth = true, gfHeight = true, gfSpacing = true, gfGroupSpacing = true,
+    gfOrientation = true, gfSortByRole = true, gfTargetBorder = true, gfPwsSize = true, gfIndSize = true, gfDispelIconSize = true,
+    mapScale = true, mapButtonsScale = true, mapButtonsSize = true,
+    editGridSpacing = true, optionsScale = true,
+}
+
+local function isHiddenInMainOptions(opt)
+    if not opt then return false end
+    if opt.editModeOnly or (opt.key and EDIT_MODE_MANAGED_KEYS[opt.key]) then return true end
+    if opt.type == "range" then
+        local k = (opt.key or ""):lower()
+        if k:find("size", 1, true) or k:find("scale", 1, true) or k:find("width", 1, true) or k:find("height", 1, true) then
+            return true
+        end
+        local lbl = W.Fold(opt.label or "")
+        if lbl:find("размер", 1, true) or lbl:find("масштаб", 1, true) or lbl:find("ширина", 1, true) or lbl:find("высота", 1, true)
+            or lbl:find("size", 1, true) or lbl:find("scale", 1, true) or lbl:find("width", 1, true) or lbl:find("height", 1, true) then
+            return true
+        end
+    end
+    return false
+end
+
 local function matches(opt, needle)
     if needle == "" then return false end
+    if isHiddenInMainOptions(opt) then return false end
     local text = W.Fold((opt.label or "") .. " " .. (opt.tooltip or ""))
     return text:find(needle, 1, true) ~= nil
 end
@@ -47,7 +74,15 @@ local function moduleMatches(spec, needle)
     return false
 end
 
-local function layoutSection(page, child, section, spec, y, width)
+local function layoutSection(page, child, section, spec, y, width, columnsOverride)
+    local anyVisible = false
+    for _, opt in ipairs(section.options or {}) do
+        if not (opt.hidden and opt.hidden()) and not isHiddenInMainOptions(opt) then
+            anyVisible = true
+            break
+        end
+    end
+    if not anyVisible then return y end
     if section.title then
         local header = W.Header(child, section.title, width)
         header:SetPoint("TOPLEFT", 0, y)
@@ -58,7 +93,7 @@ local function layoutSection(page, child, section, spec, y, width)
         text:SetPoint("TOPLEFT", 0, y)
         y = y - text:GetHeight() - 8
     end
-    local columns = section.columns or 2
+    local columns = columnsOverride or section.columns or 1
     local columnWidth = floor((width - S.columnGap * (columns - 1)) / columns)
     local column, lineHeight = 0, 0
     local function newLine()
@@ -68,25 +103,26 @@ local function layoutSection(page, child, section, spec, y, width)
         end
     end
     for _, opt in ipairs(section.options or {}) do
-        local hidden = opt.hidden and opt.hidden()
+        local hidden = (opt.hidden and opt.hidden()) or isHiddenInMainOptions(opt)
         if not hidden then
             if opt.type == "custom" then
                 newLine()
                 local holder = CreateFrame("Frame", nil, child)
                 holder:SetPoint("TOPLEFT", 0, y)
                 holder:SetWidth(width)
-                local height = opt.build(holder, width, spec) or 0
+                local height = opt.build(holder, width, spec, page) or 0
                 holder:SetHeight(max(1, height))
                 for _, anchor in ipairs(holder.anchors or {}) do
                     page.customTabs[#page.customTabs + 1] = { title = anchor.title, top = -y + (anchor.top or 0),
                         section = page.layingSection }
                 end
                 y = y - height - S.rowGap
-                page.customs[#page.customs + 1] = { frame = holder, opt = opt }
+                page.customs[#page.customs + 1] = { frame = holder, opt = opt, section = page.layingSection }
             else
                 local full = opt.width == "full" or opt.type == "header" or opt.type == "description"
                 if full then newLine() end
                 local controlWidth = full and width or columnWidth
+                opt.blizzardRow = true
                 local row = W.Create(child, opt, optionAccess(spec, opt), controlWidth)
                 if row then
                     if opt.type == "header" then
@@ -95,7 +131,7 @@ local function layoutSection(page, child, section, spec, y, width)
                     end
                     row:SetPoint("TOPLEFT", column * (columnWidth + S.columnGap), y)
                     lineHeight = max(lineHeight, row:GetHeight())
-                    page.rows[#page.rows + 1] = { row = row, opt = opt }
+                    page.rows[#page.rows + 1] = { row = row, opt = opt, section = page.layingSection }
                     if full then
                         column = columns
                     else
@@ -109,6 +145,29 @@ local function layoutSection(page, child, section, spec, y, width)
     newLine()
     return y - S.sectionGap + S.rowGap
 end
+
+-- A setting that differs from its default (the reset arrow shows on it).
+local function optionChanged(spec, opt)
+    return opt.key and opt.default ~= nil and not opt.noReset and not ui.IsDefault(spec.id, opt.key) or false
+end
+
+local function sectionChanged(spec, section)
+    for _, opt in ipairs(section.options or {}) do
+        if optionChanged(spec, opt) then return true end
+    end
+    return section.changed and section.changed() and true or false
+end
+
+local function sectionMatches(section, needle)
+    if needle == "" then return false end
+    if W.Fold((section.title or "") .. " " .. (section.description or "")):find(needle, 1, true) then return true end
+    for _, opt in ipairs(section.options or {}) do
+        if matches(opt, needle) then return true end
+    end
+    return false
+end
+
+local paintItem, updateListReset
 
 local function refreshPage(page)
     local spec = page.spec
@@ -129,13 +188,32 @@ local function refreshPage(page)
         if entry.opt.refresh then entry.opt.refresh(entry.frame, enabled) end
     end
     W.Redraw(page.scroll)
-    if page.resetButton then
+    if page.LayoutNav then page:LayoutNav() end
+    if page.listItems then
+        -- A new search jumps to the first item with a match unless the open one has one.
+        if page.lastSearch ~= searchText then
+            page.lastSearch = searchText
+            local active = page.listItems[page.activeItem]
+            if searchText ~= "" and not (active and sectionMatches(active.section, searchText)) then
+                for i, item in ipairs(page.listItems) do
+                    if sectionMatches(item.section, searchText) then
+                        page:SelectItem(i)
+                        break
+                    end
+                end
+            end
+        end
+        for _, item in ipairs(page.listItems) do paintItem(page, item) end
+        updateListReset(page)
+        W.Redraw(page.nav)
+    elseif page.resetButton then
         local any = false
         for _, opt in ipairs(spec.options) do
             if opt.key and opt.default ~= nil and not ui.IsDefault(spec.id, opt.key) then any = true break end
         end
         if any then page.resetButton:Enable() else page.resetButton:Disable() end
     end
+    if page.previewObj and spec.preview.refresh then spec.preview.refresh(page.previewObj) end
 end
 
 local function confirmReset(spec)
@@ -147,6 +225,22 @@ local function confirmReset(spec)
         "Reset every setting of “%s”?")
     local dialog = StaticPopup_Show("FOREVERUI_RESET_MODULE", spec.title)
     if dialog then dialog.data = spec.id end
+end
+
+local function resetSection(spec, section)
+    for _, opt in ipairs(section.options or {}) do
+        if opt.key and opt.default ~= nil and not opt.noReset then ui.ResetOption(spec.id, opt.key) end
+    end
+end
+
+local function confirmResetSection(spec, section)
+    StaticPopupDialogs.FOREVERUI_RESET_SECTION = StaticPopupDialogs.FOREVERUI_RESET_SECTION or {
+        button1 = YES, button2 = NO, timeout = 0, whileDead = 1, hideOnEscape = 1,
+        OnAccept = function(self) if self.data then resetSection(self.data[1], self.data[2]) end end,
+    }
+    StaticPopupDialogs.FOREVERUI_RESET_SECTION.text = L("Сбросить настройки пункта «%s»?", "Reset the “%s” settings?")
+    local dialog = StaticPopup_Show("FOREVERUI_RESET_SECTION", section.title or spec.title)
+    if dialog then dialog.data = { spec, section } end
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -248,12 +342,221 @@ local function setActiveTab(page, index)
     end
 end
 
+---------------------------------------------------------------------------------------------------
+-- List layout (spec.layout = "list"): sub-items on the left, the settings of the chosen
+-- one on the right. Every section is an item; section.group starts a group label, section.icon is
+-- optional, section.overview marks the item that stands for the whole page (no single part chosen).
+-- spec.preview = { build(page, spec) -> obj, select(obj, section), hover(obj, opt|nil, section),
+-- refresh(obj) } drives a preview that shows only what the chosen item changes.
+---------------------------------------------------------------------------------------------------
+local NAV_WIDTH, NAV_GAP, NAV_ROW, NAV_GROUP = 184, 14, 24, 24
+
+function paintItem(page, item)
+    local button = item.button
+    local selected = item.index == page.activeItem
+    W.SetVisible(button.activeBg, selected)
+    local hit = sectionMatches(item.section, searchText)
+    button.text:SetTextColor(rgba(selected and { 1, 1, 1 } or hit and S.accentText or S.text))
+    -- A dot marks the items where something differs from the defaults.
+    W.SetVisible(button.dot, not item.section.overview and sectionChanged(page.spec, item.section))
+end
+
+function updateListReset(page)
+    local button = page.resetButton
+    if not button then return end
+    local item = page.listItems[page.activeItem]
+    local single = item and not item.section.overview
+    button:SetText(single and L("Сбросить пункт", "Reset item") or L("Сбросить раздел", "Reset section"))
+    local any
+    if single then
+        any = sectionChanged(page.spec, item.section)
+    else
+        for _, opt in ipairs(page.spec.options) do
+            if optionChanged(page.spec, opt) then any = true break end
+        end
+    end
+    if any then button:Enable() else button:Disable() end
+end
+
+local function navButton(page, item, child)
+    local button = CreateFrame("Button", nil, child)
+    button:SetHeight(NAV_ROW)
+    button.activeBg = button:CreateTexture(nil, "BACKGROUND")
+    W.ApplyUV(button.activeBg, W.UV.listActive)
+    button.activeBg:SetAllPoints(button)
+    button.activeBg:Hide()
+    local hover = button:CreateTexture(nil, "HIGHLIGHT")
+    W.ApplyUV(hover, W.UV.listHover)
+    hover:SetAllPoints(button)
+    local left = 10
+    if item.section.icon then
+        local icon = button:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(14, 14)
+        icon:SetPoint("LEFT", 8, 0)
+        icon:SetTexture(item.section.icon)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        button.icon = icon
+        left = 28
+    end
+    button.text = W.Text(button, W.fonts.label)
+    button.text:SetPoint("LEFT", left, 0)
+    button.text:SetPoint("RIGHT", -14, 0)
+    button.text:SetHeight(NAV_ROW)
+    button.text:SetText(item.title)
+    button.dot = button:CreateTexture(nil, "OVERLAY")
+    button.dot:SetTexture("Interface\\Buttons\\WHITE8X8")
+    button.dot:SetVertexColor(rgba(S.accent, 0.95))
+    button.dot:SetSize(5, 5)
+    button.dot:SetPoint("RIGHT", -6, 0)
+    button.dot:Hide()
+    button:SetScript("OnClick", function()
+        PlaySound("igMainMenuOptionCheckBoxOn")
+        page:SelectItem(item.index)
+    end)
+    if item.section.hint then
+        button:SetScript("OnEnter", function(self) W.ShowTooltip(self, item.title, item.section.hint) end)
+        button:SetScript("OnLeave", GameTooltip_Hide)
+    end
+    return button
+end
+
+local function buildListPage(page, spec, width)
+    local navWidth = min(NAV_WIDTH, max(120, floor(width * 0.4)))
+    local contentWidth = max(120, width - navWidth - NAV_GAP)
+    -- One column when the content is narrow: two columns of sliders would cut their labels.
+    local columns = contentWidth < 470 and 1 or nil
+
+    local navHost = CreateFrame("Frame", nil, page)
+    navHost:SetPoint("TOPLEFT", 20, -PAGE_HEADER - 8)
+    navHost:SetPoint("BOTTOMLEFT", 20, 16)
+    navHost:SetWidth(navWidth)
+    W.Skin(navHost, { 0.045, 0.032, 0.022, 0.68 }, S.border)
+    local nav = W.Scroll(navHost, 6, 2)
+    nav:SetPoint("TOPLEFT", 3, -4)
+    nav:SetPoint("BOTTOMRIGHT", -12, 4)
+    nav.child:SetWidth(navWidth - 16)
+    page.nav, page.navHost = nav, navHost
+
+    local scroll = W.Scroll(page)
+    scroll:SetPoint("TOPLEFT", 20 + navWidth + NAV_GAP, -PAGE_HEADER - 8)
+    scroll:SetPoint("BOTTOMRIGHT", -28, 16)
+    scroll.child:SetWidth(contentWidth)
+    page.scroll, page.builtWidth = scroll, width
+
+    page.listItems, page.customTabs, page.navGroups = {}, {}, {}
+    for index, section in ipairs(spec.sections) do
+        local container = CreateFrame("Frame", nil, scroll.child)
+        container:SetPoint("TOPLEFT", 0, 0)
+        container:SetWidth(contentWidth)
+        page.layingSection = index
+        local height = -layoutSection(page, container, section, spec, 0, contentWidth, columns)
+        container:SetHeight(max(1, height))
+        container:Hide()
+        local item = { index = index, section = section, container = container, height = height,
+            title = section.title or (index == 1 and L("Общий вид", "Overview")) or "?" }
+        page.listItems[index] = item
+        if section.group and not page.navGroups[section.group] then
+            local label = W.Text(nav.child, W.fonts.group)
+            label:SetText(section.group:upper())
+            local line = W.Divider(nav.child)
+            page.navGroups[section.group] = { label = label, line = line }
+        end
+        item.button = navButton(page, item, nav.child)
+    end
+    page.layingSection = nil
+
+    -- section.hidden (a function): the item leaves the list while it returns true (an error keeps it). Laid out again
+    -- on every refresh of the page; a hidden open item hands over to the first shown one.
+    function page:LayoutNav()
+        local y, group = -4, nil
+        for _, entry in pairs(self.navGroups) do
+            entry.label:Hide()
+            entry.line:Hide()
+        end
+        local firstShown
+        for i, item in ipairs(self.listItems) do
+            local hidden = item.section.hidden
+            if type(hidden) == "function" then
+                local ok, value = pcall(hidden)
+                hidden = ok and value
+            end
+            item.hidden = hidden and true or false
+            if item.hidden then
+                item.button:Hide()
+            else
+                firstShown = firstShown or i
+                local sg = item.section.group
+                if sg and sg ~= group then
+                    group = sg
+                    local entry = self.navGroups[sg]
+                    entry.label:ClearAllPoints()
+                    entry.label:SetPoint("TOPLEFT", 10, y - 6)
+                    entry.label:Show()
+                    entry.line:ClearAllPoints()
+                    entry.line:SetPoint("TOPLEFT", 8, y - 20)
+                    entry.line:SetPoint("RIGHT", nav.child, "RIGHT", -4, 0)
+                    entry.line:Show()
+                    y = y - NAV_GROUP
+                end
+                item.button:ClearAllPoints()
+                item.button:SetPoint("TOPLEFT", 0, y)
+                item.button:SetPoint("RIGHT", nav.child, "RIGHT", 0, 0)
+                item.button:Show()
+                y = y - NAV_ROW
+            end
+        end
+        nav:SetContentHeight(-y + 6)
+        local active = self.listItems[self.activeItem]
+        if active and active.hidden and firstShown and self.SelectItem then self:SelectItem(firstShown) end
+        return firstShown
+    end
+    page:LayoutNav()
+
+    function page:SelectItem(i)
+        local item = self.listItems[i]
+        if not item then return end
+        if item.hidden then
+            for j, other in ipairs(self.listItems) do
+                if not other.hidden then
+                    i, item = j, other
+                    break
+                end
+            end
+        end
+        W.CloseList()
+        local old = self.listItems[self.activeItem]
+        if old and old ~= item then old.container:Hide() end
+        self.activeItem = i
+        item.container:Show()
+        scroll:SetContentHeight(item.height)
+        scroll:ScrollTo(0)
+        for _, other in ipairs(self.listItems) do paintItem(self, other) end
+        updateListReset(self)
+        if self.previewObj and spec.preview.select then spec.preview.select(self.previewObj, item.section, item) end
+        W.Redraw(scroll)
+        W.Redraw(nav)
+    end
+    page.ShowSection = page.SelectItem
+    function page:SelectItemById(id)
+        for i, item in ipairs(self.listItems) do
+            if item.section.id == id then
+                self:SelectItem(i)
+                return true
+            end
+        end
+    end
+    function page:ActiveSection()
+        local item = self.listItems[self.activeItem]
+        return item and item.section
+    end
+end
+
 local function buildPage(spec)
     local page = CreateFrame("Frame", nil, window.content)
     page:SetAllPoints(window.content)
     page.spec, page.rows, page.customs = spec, {}, {}
 
-    local title = W.Text(page, W.fonts.title)
+    local title = W.Text(page, W.fonts.dialogTitle)
     title:SetPoint("TOPLEFT", 20, -14)
     title:SetText(spec.title or spec.id)
     local description = W.Text(page, W.fonts.small)
@@ -271,7 +574,10 @@ local function buildPage(spec)
         if opt.key and opt.default ~= nil and not opt.noReset then hasDefaults = true break end
     end
     if hasDefaults then
-        local reset = W.Button(page, L("Сбросить раздел", "Reset section"), 140, function() confirmReset(spec) end, 24)
+        local reset = W.Button(page, L("По умолчанию", "Defaults"), 124, function()
+            local section = page.ActiveSection and page:ActiveSection()
+            if section and not section.overview then confirmResetSection(spec, section) else confirmReset(spec) end
+        end, 24)
         reset:SetPoint("TOPRIGHT", -20, -14)
         page.resetButton = reset
     end
@@ -289,6 +595,15 @@ local function buildPage(spec)
 
     ui.NormalizeModule(spec.id)
     local width = pageWidth(window:GetWidth())
+    if spec.layout == "list" then
+        buildListPage(page, spec, width)
+        if spec.preview and spec.preview.build then page.previewObj = spec.preview.build(page, spec) end
+        page.Refresh = refreshPage
+        page:SelectItem(1)
+        page.lastSearch = nil
+        page:Refresh()
+        return page
+    end
     local scroll = W.Scroll(page)
     page.builtWidth = width
     scroll.child:SetWidth(width)
@@ -341,6 +656,7 @@ local function buildPage(spec)
         end
         page.activeTab = 1
     end
+    if spec.preview and spec.preview.build then page.previewObj = spec.preview.build(page, spec) end
     page.Refresh = refreshPage
     page:Refresh()
     return page
@@ -363,9 +679,6 @@ local function selectModule(id)
     W.CloseList()
     if current and pages[current] then pages[current]:Hide() end
     current = id
-    if window and window.chromeArt then
-        window.chromeArt:SetPortrait(spec.icon or "Interface\\Icons\\INV_Misc_Gear_01")
-    end
     if not pages[id] then pages[id] = buildPage(spec) end
     pages[id]:Show()
     pages[id]:Refresh()
@@ -413,13 +726,24 @@ local function createTab(spec)
     return tab
 end
 
+-- spec.hidden: true, or a function (the page shows only while it returns false). An error in the function keeps the
+-- page visible.
+local function specHidden(spec)
+    local hidden = spec and spec.hidden
+    if type(hidden) == "function" then
+        local ok, value = pcall(hidden)
+        hidden = ok and value
+    end
+    return hidden and true or false
+end
+
+local hiddenSig
 local function layoutSidebar()
     local y = -4
     local needle = searchText
-    local groupLabels = sidebar.groupLabels
-    local groupLines = sidebar.groupLines
-    for _, label in pairs(groupLabels) do label:Hide() end
-    for _, line in pairs(groupLines) do line:Hide() end
+    local groupHeaders = sidebar.groupHeaders or {}
+    sidebar.groupHeaders = groupHeaders
+    for _, hdr in pairs(groupHeaders) do hdr:Hide() end
     for _, tab in pairs(tabs) do tab:Hide() end
     local known = {}
     for _, group in ipairs(ui.Groups) do known[group.id] = true end
@@ -431,27 +755,44 @@ local function layoutSidebar()
         local shown = false
         for _, spec in ipairs(ui.optionOrder) do
             local inGroup = (spec.group or "other") == group.id or (group.id == "other" and not known[spec.group or ""])
-            if inGroup and not spec.hidden and moduleMatches(spec, needle) then
+            if inGroup and not specHidden(spec) and moduleMatches(spec, needle) then
                 if not shown then
                     shown = true
-                    local label = groupLabels[group.id]
-                    if not label then
-                        label = W.Text(sidebar.child, W.fonts.group)
-                        groupLabels[group.id] = label
+                    if y < -6 then y = y - 8 end
+                    local hdr = groupHeaders[group.id]
+                    if not hdr then
+                        hdr = CreateFrame("Frame", nil, sidebar.child)
+                        hdr:SetHeight(24)
+                        hdr.bg = hdr:CreateTexture(nil, "BACKGROUND")
+                        hdr.bg:SetTexture("Interface\\Buttons\\WHITE8X8")
+                        hdr.bg:SetAllPoints(hdr)
+                        if hdr.bg.SetGradientAlpha then
+                            hdr.bg:SetGradientAlpha("HORIZONTAL", 0.16, 0.12, 0.09, 0.82, 0.06, 0.05, 0.04, 0.30)
+                        else
+                            hdr.bg:SetVertexColor(0.12, 0.10, 0.08, 0.65)
+                        end
+                        hdr.tex = hdr:CreateTexture(nil, "BORDER")
+                        W.ApplyUV(hdr.tex, W.UV.listHover)
+                        hdr.tex:SetAllPoints(hdr)
+                        hdr.tex:SetAlpha(0.35)
+                        hdr.topLine = W.Divider(hdr)
+                        hdr.topLine:SetPoint("TOPLEFT", 0, 0)
+                        hdr.topLine:SetPoint("TOPRIGHT", 0, 0)
+                        hdr.topLine:SetVertexColor(0.85, 0.72, 0.48, 0.85)
+                        hdr.botLine = W.Divider(hdr)
+                        hdr.botLine:SetPoint("BOTTOMLEFT", 0, 0)
+                        hdr.botLine:SetPoint("BOTTOMRIGHT", 0, 0)
+                        hdr.botLine:SetVertexColor(0.85, 0.72, 0.48, 0.85)
+                        hdr.label = W.Text(hdr, W.fonts.heading)
+                        hdr.label:SetPoint("LEFT", 12, 0)
+                        hdr.label:SetTextColor(1, 1, 1)
+                        groupHeaders[group.id] = hdr
                     end
-                    label:SetText((group.title or ""):upper())
-                    label:ClearAllPoints()
-                    label:SetPoint("TOPLEFT", 12, y - 8)
-                    label:Show()
-                    local line = groupLines[group.id]
-                    if not line then
-                        line = W.Divider(sidebar.child)
-                        groupLines[group.id] = line
-                    end
-                    line:ClearAllPoints()
-                    line:SetPoint("TOPLEFT", 10, y - 22)
-                    line:SetPoint("RIGHT", sidebar.child, "RIGHT", -6, 0)
-                    line:Show()
+                    hdr.label:SetText(group.title or "")
+                    hdr:ClearAllPoints()
+                    hdr:SetPoint("TOPLEFT", 2, y)
+                    hdr:SetPoint("RIGHT", sidebar.child, "RIGHT", -2, 0)
+                    hdr:Show()
                     y = y - 28
                 end
                 local tab = tabs[spec.id] or createTab(spec)
@@ -623,9 +964,15 @@ local function createWindow()
     tinsert(UISpecialFrames, window:GetName())
 
     local baseLevel = window:GetFrameLevel()
-    window.chromeArt = W.BuildBronzeChrome(window, CHROME_SCALE, true)
+    window.chromeArt = W.BuildBronzeChrome(window, CHROME_SCALE, false, true)
     window.chrome = window.chromeArt.chrome
-    window.chromeArt:SetPortrait("Interface\\Icons\\INV_Misc_Gear_01")
+    local darkBg = window:CreateTexture(nil, "BACKGROUND")
+    if darkBg.SetDrawLayer then darkBg:SetDrawLayer("BACKGROUND", -8) end
+    darkBg:SetTexture("Interface\\Buttons\\WHITE8X8")
+    darkBg:SetVertexColor(0.11, 0.115, 0.125, 0.72)
+    darkBg:SetPoint("TOPLEFT", 4, -4)
+    darkBg:SetPoint("BOTTOMRIGHT", -4, 4)
+    window.darkBg = darkBg
 
     local inner = W.InnerFrame(window, SIDEBAR)
     inner:SetPoint("TOPLEFT", window, "TOPLEFT", INNER_LEFT, -INNER_TOP)
@@ -668,11 +1015,11 @@ local function createWindow()
     window.closeButton = close
 
     local subtitle = W.Text(header, W.fonts.small)
-    subtitle:SetPoint("TOPLEFT", window, "TOPLEFT", 66, -42)
+    subtitle:SetPoint("TOPLEFT", window, "TOPLEFT", 18, -42)
     subtitle:SetText("WoW Forever — v" .. (GetAddOnMetadata(addonName, "Version") or "?"))
 
     local search = CreateFrame("EditBox", nil, header)
-    search:SetSize(220, 24)
+    search:SetSize(240, 24)
     search:SetPoint("TOPRIGHT", window, "TOPRIGHT", -16, -37)
     search:SetFontObject(W.fonts.label)
     search:SetAutoFocus(false)
@@ -709,7 +1056,7 @@ local function createWindow()
     sidebar:SetPoint("TOPLEFT", 2, -14)
     sidebar:SetPoint("BOTTOMRIGHT", -18, 14)
     sidebar.child:SetWidth(SIDEBAR - 22)
-    sidebar.groupLabels, sidebar.groupLines = {}, {}
+    sidebar.groupLabels, sidebar.groupLines, sidebar.groupHeaders = {}, {}, {}
 
     -- Content inside inner frame
     local content = CreateFrame("Frame", nil, window)
@@ -726,12 +1073,14 @@ local function createWindow()
     footer:SetHeight(FOOTER)
     footer.status = W.Text(footer, W.fonts.small)
     footer.status:SetPoint("LEFT", 4, 0)
-    footer.status:SetPoint("RIGHT", footer, "RIGHT", -334, 0)
+    footer.status:SetPoint("RIGHT", footer, "RIGHT", -440, 0)
     footer.status:SetHeight(16)
-    footer.reload = W.Button(footer, L("Перезагрузить UI", "Reload UI"), 140, ReloadUI, 24)
-    footer.reload:SetPoint("RIGHT", -18, 0)
+    footer.close = W.Button(footer, L("Закрыть", "Close"), 104, function() window:Hide() end, 24)
+    footer.close:SetPoint("RIGHT", -18, 0)
+    footer.reload = W.Button(footer, L("Перезагрузить UI", "Reload UI"), 136, ReloadUI, 24)
+    footer.reload:SetPoint("RIGHT", footer.close, "LEFT", -8, 0)
     footer.reload.text:SetTextColor(1, 0.75, 0.45)
-    footer.edit = W.Button(footer, L("Режим редактирования", "Edit Mode"), 170, function()
+    footer.edit = W.Button(footer, L("Режим редактирования", "Edit Mode"), 166, function()
         if ui.EditMode and ui.EditMode.Open then
             window:Hide()
             ui.EditMode.Open()
@@ -771,7 +1120,8 @@ local function createWindow()
     restorePosition()
 end
 
-function ui.OpenOptions(target)
+-- target: module id; item (optional): the id of a list item to open on a list page.
+function ui.OpenOptions(target, item)
     if type(target) == "table" and target.foreverModule then target = target.foreverModule end
     if type(target) == "table" then
         InterfaceOptionsFrame_OpenToCategory(target)
@@ -782,9 +1132,21 @@ function ui.OpenOptions(target)
     if InterfaceOptionsFrame and InterfaceOptionsFrame:IsShown() then HideUIPanel(InterfaceOptionsFrame) end
     local first = layoutSidebar()
     local id = (type(target) == "string" and ui.GetModule(target) and target) or current or first
+    -- a hidden page (its function says so now) is not opened: the first visible one instead
+    if id and specHidden(ui.GetModule(id)) then id = first end
     window:Show()
     PlaySound("igMainMenuOpen")
     if id then selectModule(id) end
+    local page = id and pages[id]
+    if item and page and page.SelectItemById then page:SelectItemById(item) end
+end
+
+-- Hovering a setting tells the page preview which part to flash.
+W.onRowHover = function(row, on)
+    local page = current and pages[current]
+    local preview = page and page.spec.preview
+    if not (page and page.previewObj and preview and preview.hover) then return end
+    preview.hover(page.previewObj, on and row.opt or nil, page.ActiveSection and page:ActiveSection() or nil)
 end
 
 function ui.ToggleOptions(target)
@@ -802,6 +1164,16 @@ end
 ui.RegisterCallback("SettingChanged", function(id)
     if not window or not window:IsShown() then return end
     if current == id and pages[id] then pages[id]:Refresh() end
+    -- a setting may hide or show a page (spec.hidden as a function): the sidebar is rebuilt only when that changed,
+    -- not on every slider step
+    local sig = ""
+    for _, spec in ipairs(ui.optionOrder) do
+        if type(spec.hidden) == "function" then sig = sig .. (specHidden(spec) and "1" or "0") end
+    end
+    if sig ~= hiddenSig then
+        hiddenSig = sig
+        layoutSidebar()
+    end
     if tabs[id] then paintTab(tabs[id]) end
     W.Redraw(sidebar)
 end, "OptionsFrame")
@@ -847,10 +1219,34 @@ end
 InterfaceOptions_AddCategory(blizzard)
 ui.blizzardOptions = blizzard
 
+-- /fui cleanup: removes the diagnostic dumps from SavedVariables (window trees of WindowSkin, raid profile
+-- dumps of /fuiraid profile) and trims the raid layout snapshots to RF.SEEN_MAX. They live in memory all
+-- session and make the file (and /reload, logout) heavy. A window tree is saved again the first time the
+-- window opens in a later session. ASCII output: this client shows Cyrillic from addon prints as "?".
+function ui.CleanupDiagnostics()
+    local db = ui.Settings()
+    local function count(list)
+        local n = 0
+        if type(list) == "table" then for _ in pairs(list) do n = n + 1 end end
+        return n
+    end
+    local windows, raids = count(db.frameDumps) + (db.frameDump and 1 or 0), count(db.raidDumps)
+    db.frameDumps, db.frameDump, db.raidDumps = nil, nil, nil
+    local layouts = count(db.rfSeenLayouts)
+    db.rfSeenLayouts = nil
+    ui.Print(("cleanup: removed %d window dumps, %d raid dumps, %d old raid layouts. /reload writes the file.")
+        :format(windows, raids, layouts))
+    return windows, raids, layouts
+end
+
 SLASH_FOREVERUI1 = "/fui"
 SLASH_FOREVERUI2 = "/foreverui"
 SlashCmdList.FOREVERUI = function(input)
     local command = (input or ""):match("^%s*(%S*)")
+    if command == "cleanup" or command == "clean" then
+        ui.CleanupDiagnostics()
+        return
+    end
     if command == "reset" then
         StaticPopup_Show("FOREVERUI_RESET_ALL")
         return

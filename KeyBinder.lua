@@ -1,6 +1,6 @@
 -- ForeverUI quick key binding for the action bars (LibKeyBound style): hover a slot and press a key,
--- a mouse button (middle, 4, 5) or turn the wheel, with Shift/Ctrl/Alt. Backspace or Delete clears
--- the slot, Esc leaves. Every change goes through SetBinding and is saved with SaveBindings to the
+-- a mouse button (middle, 4, 5) or turn the wheel, with Shift/Ctrl/Alt. Esc clears the hovered
+-- slot (or leaves when not hovering). Every change goes through SetBinding and is saved with SaveBindings to the
 -- character or account set. Key bindings are protected: the mode is closed when combat starts.
 -- Opened from the game menu (button under "ForeverUI"), /fuibind, or KeyBinder.Toggle().
 local _, ui = ...
@@ -33,9 +33,16 @@ local function modifiers()
     return (IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "") .. (IsShiftKeyDown() and "SHIFT-" or "")
 end
 
+-- Keys of a command by their English name; the Russian twin of a key (KeyLayout.lua) is not listed twice.
 local function keysText(command)
-    local keys = { GetBindingKey(command) }
-    for i, key in ipairs(keys) do keys[i] = GetBindingText and GetBindingText(key, "KEY_") or key end
+    local keys, seen = {}, {}
+    for _, key in ipairs({ GetBindingKey(command) }) do
+        local full = ui.KeyLayout and ui.KeyLayout.NormalizeFull(key) or key
+        if not seen[full] then
+            seen[full] = true
+            keys[#keys + 1] = GetBindingText and GetBindingText(full, "KEY_") or full
+        end
+    end
     return #keys > 0 and table.concat(keys, ", ") or L("не назначено", "not bound")
 end
 
@@ -75,8 +82,8 @@ panel.text = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 panel.text:SetPoint("TOP", panel.title, "BOTTOM", 0, -6)
 panel.text:SetWidth(440)
 panel.text:SetText(L("Наведите курсор на ячейку и нажмите клавишу, кнопку мыши или колесо (можно с Shift/Ctrl/Alt).\n"
-    .. "Backspace или Delete — снять назначение, Esc — выход", "Hover a slot and press a key, a mouse button or the "
-    .. "wheel (Shift/Ctrl/Alt allowed).\nBackspace or Delete clears the slot, Esc leaves"))
+    .. "Esc — снять назначение с ячейки", "Hover a slot and press a key, a mouse button or the "
+    .. "wheel (Shift/Ctrl/Alt allowed).\nEsc clears the hovered slot"))
 panel.character = CreateFrame("CheckButton", "ForeverStockUIKeyBinderCharacter", panel, "UICheckButtonTemplate")
 panel.character:SetWidth(22)
 panel.character:SetHeight(22)
@@ -119,6 +126,9 @@ function KB.Bind(button, key)
         for _, old in ipairs({ GetBindingKey(command) }) do SetBinding(old) end
         ui.Print((L("Снято: %s", "Cleared: %s")):format(_G["BINDING_NAME_" .. command] or command))
     else
+        -- Stored by the English name (a key pressed in the Russian layout reports "Й" for Q);
+        -- KeyLayout.Sync then puts the Russian twin on the same command.
+        if ui.KeyLayout then key = ui.KeyLayout.Normalize(key) end
         local full = modifiers() .. key
         -- The key leaves whatever it did before.
         SetBinding(full)
@@ -126,6 +136,7 @@ function KB.Bind(button, key)
         ui.Print((L("%s -> %s", "%s -> %s")):format(GetBindingText and GetBindingText(full, "KEY_") or full,
             _G["BINDING_NAME_" .. command] or command))
     end
+    if ui.KeyLayout then ui.KeyLayout.Sync() end
     changed = true
     save()
     tooltip(button)
@@ -134,15 +145,15 @@ end
 
 binder:SetScript("OnKeyDown", function(self, key)
     if key == "ESCAPE" then
-        KB.Stop()
+        if hovered then
+            KB.Bind(hovered, nil)
+        else
+            KB.Stop()
+        end
         return
     end
     if ignoredKeys[key] or not hovered then return end
-    if key == "BACKSPACE" or key == "DELETE" then
-        KB.Bind(hovered, nil)
-    else
-        KB.Bind(hovered, key)
-    end
+    KB.Bind(hovered, key)
 end)
 binder:SetScript("OnMouseWheel", function(_, delta)
     if hovered then KB.Bind(hovered, delta > 0 and "MOUSEWHEELUP" or "MOUSEWHEELDOWN") end

@@ -37,7 +37,7 @@ local function place(frame, key, defaultY)
             return
         end
     end
-    frame:SetPoint("TOPRIGHT", MinimapCluster, "BOTTOMRIGHT", -8 / scale, defaultY / scale)
+    frame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -10 / scale, defaultY / scale)
 end
 
 local function refresh()
@@ -74,8 +74,8 @@ local function apply()
         frame.label:SetFont(STANDARD_TEXT_FONT, settings.perfFontSize, settings.perfFontOutline)
         frame.label:SetFont(font, settings.perfFontSize, settings.perfFontOutline)
     end
-    place(fps, "fps", -4)
-    place(ping, "ping", -7 - fps:GetHeight() * fps:GetScale())
+    place(ping, "ping", 8)
+    place(fps, "fps", 10 + ping:GetHeight() * ping:GetScale())
     local enabled = settings.perfEnabled ~= false
     if enabled and settings.perfShowFPS then fps:Show() else fps:Hide() end
     if enabled and settings.perfShowPing then ping:Show() else ping:Hide() end

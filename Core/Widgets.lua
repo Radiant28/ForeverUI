@@ -72,13 +72,13 @@ W.UV = UV
 
 local S = {
     font = STANDARD_TEXT_FONT,
-    window = { 0.082, 0.063, 0.047, 0.96 },
-    sidebar = { 0.055, 0.040, 0.028, 0.55 },
-    surface = { 0.16, 0.12, 0.085, 0.78 },
-    surfaceHover = { 0.24, 0.18, 0.12, 0.86 },
-    surfaceActive = { 0.30, 0.22, 0.13, 0.92 },
-    border = { 0.48, 0.37, 0.23, 0.72 },
-    borderHover = { 0.78, 0.62, 0.36, 0.92 },
+    window = { 0.052, 0.039, 0.029, 0.96 },
+    sidebar = { 0.045, 0.033, 0.023, 0.58 },
+    surface = { 0.13, 0.098, 0.070, 0.82 },
+    surfaceHover = { 0.22, 0.165, 0.110, 0.88 },
+    surfaceActive = { 0.28, 0.205, 0.125, 0.94 },
+    border = { 0.50, 0.39, 0.24, 0.78 },
+    borderHover = { 0.82, 0.66, 0.38, 0.95 },
     accent = { 0.96, 0.78, 0.34 },
     accentText = { 1.0, 0.85, 0.40 },
     gold = { 1.0, 0.82, 0.0 },
@@ -89,8 +89,8 @@ local S = {
     disabledAlpha = 0.35,
     padding = 16,
     columnGap = 24,
-    rowGap = 10,
-    sectionGap = 22,
+    rowGap = 8,
+    sectionGap = 18,
 }
 ui.Style = S
 
@@ -118,6 +118,7 @@ local function font(name, size, flags, color)
 end
 W.fonts = {
     title = font("Title", 17, nil, S.gold),
+    dialogTitle = font("DialogTitle", 15, nil, { 1, 1, 1 }),
     heading = font("Heading", 13, nil, S.accentText),
     label = font("Label", 12, nil, S.text),
     small = font("Small", 11, nil, S.muted),
@@ -293,17 +294,21 @@ local function chromeEdge(pieces, side, from, to, s, w, h)
     end
 end
 
-function W.BuildBronzeChrome(window, scale, ring)
+function W.BuildBronzeChrome(window, scale, ring, noGround)
     local s = scale or 0.5
     local ground = window:CreateTexture(nil, "BACKGROUND")
     if ground.SetDrawLayer then ground:SetDrawLayer("BACKGROUND", -8) end
-    ground:SetTexture(ART.ground)
+    ground:SetTexture(white)
+    ground:SetVertexColor(0.09, 0.095, 0.105, 0.84)
+    if noGround then ground:Hide() end
     local chrome = CreateFrame("Frame", nil, window)
     chrome:SetAllPoints(window)
     chrome:SetFrameLevel(window:GetFrameLevel() + 6)
-    local portrait = chrome:CreateTexture(nil, "BACKGROUND")
+    local portraitBg = chrome:CreateTexture(nil, "BACKGROUND", nil, -2)
+    portraitBg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    local portrait = chrome:CreateTexture(nil, "BACKGROUND", nil, 0)
     local obj = {
-        chrome = chrome, ground = ground, portrait = portrait, tex = {},
+        chrome = chrome, ground = ground, portraitBg = portraitBg, portrait = portrait, tex = {},
         headerY = -(CHROME.headerCenter * s + CHROME.titleNudge),
     }
     local tlKey = ring and "TopLeftRing" or "TopLeft"
@@ -340,20 +345,28 @@ function W.BuildBronzeChrome(window, scale, ring)
         end
         for i = #pieces + 1, #self.tex do self.tex[i]:Hide() end
         if ring then
-            local pSize = CHROME.ringSize * s
-            local px = (CHROME.ringX - cTL[5]) * s - pSize / 2
-            local py = (CHROME.ringY - cTL[6]) * s - pSize / 2
+            local pSize = 80 * s
+            local bgSize = 92 * s
+            local cx = (CHROME.ringX - cTL[5]) * s
+            local cy = (CHROME.ringY - cTL[6]) * s
+            portraitBg:ClearAllPoints()
+            portraitBg:SetPoint("TOPLEFT", chrome, "TOPLEFT", cx - bgSize / 2, -(cy - bgSize / 2))
+            portraitBg:SetSize(bgSize, bgSize)
+            portraitBg:Show()
             portrait:ClearAllPoints()
-            portrait:SetPoint("TOPLEFT", chrome, "TOPLEFT", px, -py)
+            portrait:SetPoint("TOPLEFT", chrome, "TOPLEFT", cx - pSize / 2, -(cy - pSize / 2))
             portrait:SetSize(pSize, pSize)
             portrait:Show()
         else
+            portraitBg:Hide()
             portrait:Hide()
         end
-        local gx, gy = CHROME.groundSide * s, CHROME.groundTop * s
-        ground:ClearAllPoints()
-        ground:SetPoint("TOPLEFT", chrome, "TOPLEFT", gx, -gy)
-        ground:SetSize(max(w - 2 * gx, 1), max(h - gy - CHROME.groundBottom * s, 1))
+        if not noGround then
+            local gx, gy = CHROME.groundSide * s, CHROME.groundTop * s
+            ground:ClearAllPoints()
+            ground:SetPoint("TOPLEFT", chrome, "TOPLEFT", gx, -gy)
+            ground:SetSize(max(w - 2 * gx, 1), max(h - gy - CHROME.groundBottom * s, 1))
+        end
     end
     function obj:SetPortrait(icon)
         if not ring then return end
@@ -379,7 +392,7 @@ function W.InnerFrame(parent, sidebarWidth)
     frame:SetFrameLevel(parent:GetFrameLevel() + 1)
     local fill = frame:CreateTexture(nil, "BACKGROUND")
     fill:SetTexture(white)
-    fill:SetVertexColor(0.035, 0.024, 0.016, 0.52)
+    fill:SetVertexColor(0.07, 0.075, 0.085, 0.42)
     fill:SetPoint("TOPLEFT", frame, "TOPLEFT", 2, -2)
     fill:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -2, 2)
     frame.pieces = {}
@@ -545,11 +558,13 @@ local function bindTooltip(frame, row)
             W.ShowTooltip(frame, row.opt.label, row.opt.tooltip, row.opt.module and row.opt)
         end
         if row.OnHover then row:OnHover(true) end
+        if W.onRowHover then W.onRowHover(row, true) end
         W.Redraw(frame)
     end)
     frame:HookScript("OnLeave", function()
         GameTooltip:Hide()
         if row.OnHover then row:OnHover(false) end
+        if W.onRowHover then W.onRowHover(row, false) end
         W.Redraw(frame)
     end)
 end
@@ -985,7 +1000,6 @@ function W.Toggle(parent, opt, access, width)
     hit:SetAllPoints(row)
     local box = CreateFrame("Frame", nil, hit)
     box:SetSize(20, 20)
-    box:SetPoint("LEFT", 0, 0)
     local boxTex = box:CreateTexture(nil, "ARTWORK")
     applyUV(boxTex, UV.checkBox)
     boxTex:SetAllPoints(box)
@@ -995,8 +1009,16 @@ function W.Toggle(parent, opt, access, width)
     check:SetSize(20, 20)
     check:SetPoint("CENTER", box, "CENTER", 0, 0)
     local label = W.Text(hit, W.fonts.label)
-    label:SetPoint("LEFT", box, "RIGHT", 8, 0)
-    label:SetPoint("RIGHT", row, "RIGHT", -20, 0)
+    if opt.blizzardRow then
+        box:SetPoint("RIGHT", row, "RIGHT", -24, 0)
+        label:SetPoint("LEFT", row, "LEFT", 4, 0)
+        label:SetPoint("RIGHT", box, "LEFT", -12, 0)
+        label:SetTextColor(1, 0.82, 0)
+    else
+        box:SetPoint("LEFT", 0, 0)
+        label:SetPoint("LEFT", box, "RIGHT", 8, 0)
+        label:SetPoint("RIGHT", row, "RIGHT", -20, 0)
+    end
     label:SetHeight(20)
     label:SetText(opt.label or "")
     row.label, row.checkBox, row.checkMark = label, boxTex, check
@@ -1051,18 +1073,18 @@ local function limit(value)
     return value
 end
 
--- Slider with an exact value input (minimalsliderbarc60-hd).
+-- Slider with an exact value input and stepper arrows (minimalsliderbarc60-hd).
 function W.Range(parent, opt, access, width)
-    local row = newRow(parent, opt, access, width, 42, "range")
+    local row = newRow(parent, opt, access, width, 38, "range")
     local label = W.Text(row, W.fonts.label)
-    label:SetPoint("TOPLEFT", 0, -2)
+    label:SetPoint("TOPLEFT", 0, -1)
     label:SetPoint("RIGHT", row, "RIGHT", -82, 0)
     label:SetHeight(16)
     label:SetText(opt.label or "")
     row.label = label
 
     local input = CreateFrame("EditBox", nil, row)
-    input:SetSize(56, 20)
+    input:SetSize(56, 18)
     input:SetPoint("TOPRIGHT", 0, 0)
     input:SetFontObject(W.fonts.value)
     input:SetJustifyH("CENTER")
@@ -1073,11 +1095,33 @@ function W.Range(parent, opt, access, width)
     local reset = resetButton(row)
     reset:SetPoint("RIGHT", input, "LEFT", -6, 0)
 
+    local function createStepArrow(p, isRight)
+        local btn = CreateFrame("Button", nil, p)
+        btn:SetSize(16, 16)
+        local tex = btn:CreateTexture(nil, "ARTWORK")
+        tex:SetSize(14, 14)
+        tex:SetPoint("CENTER", 0, 0)
+        tex:SetTexture(isRight and "Interface\\MoneyFrame\\Arrow-Right-Up" or "Interface\\MoneyFrame\\Arrow-Left-Up")
+        tex:SetVertexColor(0.90, 0.82, 0.68, 0.92)
+        btn.tex = tex
+        btn:SetScript("OnEnter", function() if row.enabled then tex:SetVertexColor(1, 0.95, 0.65, 1) end end)
+        btn:SetScript("OnLeave", function()
+            if row.enabled then tex:SetVertexColor(0.90, 0.82, 0.68, 0.92) else tex:SetVertexColor(0.45, 0.42, 0.38, 0.55) end
+        end)
+        return btn
+    end
+
+    local decBtn = createStepArrow(row, false)
+    decBtn:SetPoint("BOTTOMLEFT", 0, 1)
+
+    local incBtn = createStepArrow(row, true)
+    incBtn:SetPoint("BOTTOMRIGHT", 0, 1)
+
     local slider = CreateFrame("Slider", nil, row)
     slider:SetOrientation("HORIZONTAL")
     slider:SetHeight(17)
-    slider:SetPoint("BOTTOMLEFT", 0, 0)
-    slider:SetPoint("BOTTOMRIGHT", 0, 0)
+    slider:SetPoint("LEFT", decBtn, "RIGHT", 3, 0)
+    slider:SetPoint("RIGHT", incBtn, "LEFT", -3, 0)
     slider:SetHitRectInsets(0, 0, -4, -4)
 
     local trackLeft = slider:CreateTexture(nil, "BACKGROUND")
@@ -1152,6 +1196,18 @@ function W.Range(parent, opt, access, width)
         self:ClearFocus()
     end)
     input:SetScript("OnEscapePressed", input.ClearFocus)
+    decBtn:SetScript("OnClick", function()
+        if not row.enabled then return end
+        local _, _, step = bounds()
+        PlaySound("igMainMenuOptionCheckBoxOn")
+        commit((access.get() or 0) - step)
+    end)
+    incBtn:SetScript("OnClick", function()
+        if not row.enabled then return end
+        local _, _, step = bounds()
+        PlaySound("igMainMenuOptionCheckBoxOn")
+        commit((access.get() or 0) + step)
+    end)
     bindTooltip(slider, row)
     bindTooltip(input, row)
 
@@ -1162,6 +1218,10 @@ function W.Range(parent, opt, access, width)
     function row:OnEnabledChanged(enabled)
         slider:EnableMouse(enabled)
         input:EnableMouse(enabled)
+        decBtn:EnableMouse(enabled)
+        incBtn:EnableMouse(enabled)
+        decBtn.tex:SetVertexColor(enabled and 0.90 or 0.45, enabled and 0.82 or 0.42, enabled and 0.68 or 0.38, enabled and 0.92 or 0.55)
+        incBtn.tex:SetVertexColor(enabled and 0.90 or 0.45, enabled and 0.82 or 0.42, enabled and 0.68 or 0.38, enabled and 0.92 or 0.55)
         thumb:SetAlpha(enabled and 1 or 0.7)
         if not enabled then input:ClearFocus() end
     end
@@ -1395,25 +1455,63 @@ end
 
 -- Select box (commondropdownc60)
 function W.Select(parent, opt, access, width)
-    local row = newRow(parent, opt, access, width, 46, "select")
+    local blizz = opt.blizzardRow and true or false
+    local row = newRow(parent, opt, access, width, blizz and 28 or 46, "select")
     local label = W.Text(row, W.fonts.label)
-    label:SetPoint("TOPLEFT", 0, -2)
-    label:SetPoint("RIGHT", row, "RIGHT", -20, 0)
-    label:SetHeight(16)
+    local reset = resetButton(row)
+    local box = CreateFrame("Button", nil, row)
+    local prevBtn, nextBtn
+
+    if blizz then
+        label:SetPoint("LEFT", row, "LEFT", 4, 0)
+        label:SetTextColor(1, 0.82, 0)
+        label:SetHeight(20)
+        reset:SetPoint("RIGHT", 0, 0)
+
+        local ctrlW = math.min(230, math.max(150, floor(width * 0.46)))
+        prevBtn = CreateFrame("Button", nil, row)
+        prevBtn:SetSize(22, 22)
+        prevBtn:SetPoint("RIGHT", row, "RIGHT", -24 - ctrlW + 22, 0)
+        local pTex = prevBtn:CreateTexture(nil, "ARTWORK")
+        pTex:SetAllPoints()
+        pTex:SetTexture("Interface\\MoneyFrame\\Arrow-Left-Up")
+        pTex:SetVertexColor(0.85, 0.72, 0.45)
+        prevBtn:SetScript("OnEnter", function() pTex:SetVertexColor(1, 0.88, 0.45) end)
+        prevBtn:SetScript("OnLeave", function() pTex:SetVertexColor(0.85, 0.72, 0.45) end)
+
+        nextBtn = CreateFrame("Button", nil, row)
+        nextBtn:SetSize(22, 22)
+        nextBtn:SetPoint("RIGHT", row, "RIGHT", -24, 0)
+        local nTex = nextBtn:CreateTexture(nil, "ARTWORK")
+        nTex:SetAllPoints()
+        nTex:SetTexture("Interface\\MoneyFrame\\Arrow-Right-Up")
+        nTex:SetVertexColor(0.85, 0.72, 0.45)
+        nextBtn:SetScript("OnEnter", function() nTex:SetVertexColor(1, 0.88, 0.45) end)
+        nextBtn:SetScript("OnLeave", function() nTex:SetVertexColor(0.85, 0.72, 0.45) end)
+
+        box:SetHeight(22)
+        box:SetPoint("LEFT", prevBtn, "RIGHT", 2, 0)
+        box:SetPoint("RIGHT", nextBtn, "LEFT", -2, 0)
+        label:SetPoint("RIGHT", prevBtn, "LEFT", -10, 0)
+        row.prevBtn, row.nextBtn = prevBtn, nextBtn
+    else
+        label:SetPoint("TOPLEFT", 0, -2)
+        label:SetPoint("RIGHT", row, "RIGHT", -20, 0)
+        label:SetHeight(16)
+        reset:SetPoint("TOPRIGHT", 0, -1)
+        box:SetHeight(24)
+        box:SetPoint("BOTTOMLEFT", 0, 0)
+        box:SetPoint("BOTTOMRIGHT", 0, 0)
+    end
     label:SetText(opt.label or "")
     row.label = label
-    local reset = resetButton(row)
-    reset:SetPoint("TOPRIGHT", 0, -1)
 
-    local box = CreateFrame("Button", nil, row)
-    box:SetHeight(24)
-    box:SetPoint("BOTTOMLEFT", 0, 0)
-    box:SetPoint("BOTTOMRIGHT", 0, 0)
     local art = W.ThreeSlice(box, UV.ddNormal, "BACKGROUND", 6, 6)
     box.art = art
     local text = W.Text(box, W.fonts.label)
-    text:SetPoint("LEFT", 10, 0)
-    text:SetPoint("RIGHT", -24, 0)
+    text:SetPoint("LEFT", blizz and 6 or 10, 0)
+    text:SetPoint("RIGHT", blizz and -6 or -24, 0)
+    if blizz and text.SetJustifyH then text:SetJustifyH("CENTER") end
     text:SetHeight(20)
     local swatch = box:CreateTexture(nil, "ARTWORK")
     swatch:SetSize(56, 8)
@@ -1424,6 +1522,7 @@ function W.Select(parent, opt, access, width)
     arrow:SetSize(12, 5)
     arrow:SetPoint("RIGHT", -9, 0)
     arrow:SetVertexColor(0.78, 0.66, 0.45)
+    if blizz then arrow:Hide() end
 
     local function items()
         if opt.type == "media" then return ui.MediaItems(opt.kind, opt.ignoreGlobal) end
@@ -1476,9 +1575,27 @@ function W.Select(parent, opt, access, width)
         W.OpenList(self, items(), access.get(), function(value) access.set(value) end)
         paintBox()
     end)
+    if prevBtn and nextBtn then
+        local function stepSelect(delta)
+            if not row.enabled then return end
+            local list = items()
+            if #list == 0 then return end
+            local cur = access.get()
+            local curIdx = 1
+            for i, item in ipairs(list) do
+                if ui.SameValue(item[1], cur) then curIdx = i break end
+            end
+            local nextIdx = ((curIdx - 1 + delta) % #list) + 1
+            access.set(list[nextIdx][1])
+        end
+        prevBtn:SetScript("OnClick", function() PlaySound("igMainMenuOptionCheckBoxOn"); stepSelect(-1) end)
+        nextBtn:SetScript("OnClick", function() PlaySound("igMainMenuOptionCheckBoxOn"); stepSelect(1) end)
+    end
     bindTooltip(box, row)
     function row:OnEnabledChanged(enabled)
         box:EnableMouse(enabled)
+        if prevBtn then prevBtn:EnableMouse(enabled) end
+        if nextBtn then nextBtn:EnableMouse(enabled) end
         if not enabled and list and list.owner == box then list:Hide() end
         paintBox()
     end
@@ -1710,11 +1827,616 @@ function W.ActionButton(parent, opt, width)
     return row
 end
 
+---------------------------------------------------------------------------------------------------
+-- Compact Forever Dialog Chrome, StepSlider, NineSliceOverlay, OpenMenu, SideTabs, Collapsible
+---------------------------------------------------------------------------------------------------
+function W.DialogChrome(window, opts)
+    opts = opts or {}
+    window:SetBackdrop({
+        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
+        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
+        tile = true,
+        tileSize = 32,
+        edgeSize = 22,
+        insets = { left = 6, right = 6, top = 6, bottom = 6 },
+    })
+    window:SetBackdropColor(0.06, 0.055, 0.05, 0.80)
+    window:SetBackdropBorderColor(0.90, 0.74, 0.50, 1)
+
+    local darkTint = window:CreateTexture(nil, "BACKGROUND")
+    darkTint:SetTexture(white)
+    darkTint:SetPoint("TOPLEFT", 6, -6)
+    darkTint:SetPoint("BOTTOMRIGHT", -6, 6)
+    darkTint:SetVertexColor(0.04, 0.035, 0.03, 0.35)
+
+    local title = W.Text(window, W.fonts.dialogTitle)
+    title:SetPoint("TOP", 0, -14)
+    title:SetJustifyH("CENTER")
+    title:SetText(opts.title or "")
+
+    local close = W.CloseButton(window, opts.onClose or function() window:Hide() end, 24)
+    close:SetPoint("TOPRIGHT", window, "TOPRIGHT", 4, 4)
+    close:SetFrameLevel(window:GetFrameLevel() + 10)
+
+    local infoButton
+    if opts.infoText then
+        infoButton = CreateFrame("Button", nil, window)
+        infoButton:SetSize(28, 28)
+        infoButton:SetPoint("TOPLEFT", window, "TOPLEFT", -6, 6)
+        infoButton:SetFrameLevel(window:GetFrameLevel() + 10)
+        local disc = infoButton:CreateTexture(nil, "BACKGROUND")
+        disc:SetSize(22, 22)
+        disc:SetPoint("CENTER", 0, 0)
+        disc:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+        local bg = infoButton:CreateTexture(nil, "ARTWORK")
+        bg:SetSize(24, 24)
+        bg:SetPoint("CENTER", 0, 0)
+        bg:SetTexture("Interface\\Common\\help-i")
+        bg:SetTexCoord(0.20, 0.80, 0.20, 0.80)
+        local rim = infoButton:CreateTexture(nil, "OVERLAY")
+        rim:SetSize(34, 34)
+        rim:SetPoint("CENTER", 0, 0)
+        rim:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+        rim:SetTexCoord(0.01, 0.63, 0.00, 0.61)
+        rim:SetVertexColor(0.95, 0.80, 0.54, 1)
+        local hl = infoButton:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetSize(24, 24)
+        hl:SetPoint("CENTER", 0, 0)
+        hl:SetTexture("Interface\\Common\\help-i")
+        hl:SetTexCoord(0.20, 0.80, 0.20, 0.80)
+        hl:SetBlendMode("ADD")
+        hl:SetAlpha(0.40)
+        infoButton:SetScript("OnEnter", function(self)
+            W.ShowTooltip(self, opts.infoTitle or opts.title or "", opts.infoText)
+        end)
+        infoButton:SetScript("OnLeave", GameTooltip_Hide)
+    end
+
+    local obj = { title = title, closeButton = close, infoButton = infoButton }
+    function obj:SetTitle(text) title:SetText(text or "") end
+    return obj
+end
+
+function W.NineSliceOverlay(parent, texturePath, cornerPx, uvInset)
+    local c = cornerPx or 10
+    local u0, u1, u2, u3 = 0, uvInset or 0.25, 1 - (uvInset or 0.25), 1
+    local layer = "BORDER"
+    local tl = parent:CreateTexture(nil, layer)
+    local tr = parent:CreateTexture(nil, layer)
+    local bl = parent:CreateTexture(nil, layer)
+    local br = parent:CreateTexture(nil, layer)
+    local top = parent:CreateTexture(nil, layer)
+    local bot = parent:CreateTexture(nil, layer)
+    local left = parent:CreateTexture(nil, layer)
+    local right = parent:CreateTexture(nil, layer)
+    local center = parent:CreateTexture(nil, "BACKGROUND")
+    local pieces = { tl, tr, bl, br, top, bot, left, right, center }
+
+    local function applyTex(path)
+        for _, t in ipairs(pieces) do t:SetTexture(path) end
+        tl:SetTexCoord(u0, u1, u0, u1)
+        tr:SetTexCoord(u2, u3, u0, u1)
+        bl:SetTexCoord(u0, u1, u2, u3)
+        br:SetTexCoord(u2, u3, u2, u3)
+        top:SetTexCoord(u1, u2, u0, u1)
+        bot:SetTexCoord(u1, u2, u2, u3)
+        left:SetTexCoord(u0, u1, u1, u2)
+        right:SetTexCoord(u2, u3, u1, u2)
+        center:SetTexCoord(u1, u2, u1, u2)
+    end
+
+    tl:SetSize(c, c); tl:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, 0)
+    tr:SetSize(c, c); tr:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, 0)
+    bl:SetSize(c, c); bl:SetPoint("BOTTOMLEFT", parent, "BOTTOMLEFT", 0, 0)
+    br:SetSize(c, c); br:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", 0, 0)
+    top:SetPoint("TOPLEFT", tl, "TOPRIGHT"); top:SetPoint("BOTTOMRIGHT", tr, "BOTTOMLEFT")
+    bot:SetPoint("TOPLEFT", bl, "TOPRIGHT"); bot:SetPoint("BOTTOMRIGHT", br, "BOTTOMLEFT")
+    left:SetPoint("TOPLEFT", tl, "BOTTOMLEFT"); left:SetPoint("BOTTOMRIGHT", bl, "TOPRIGHT")
+    right:SetPoint("TOPLEFT", tr, "BOTTOMLEFT"); right:SetPoint("BOTTOMRIGHT", br, "TOPRIGHT")
+    center:SetPoint("TOPLEFT", tl, "BOTTOMRIGHT"); center:SetPoint("BOTTOMRIGHT", br, "TOPLEFT")
+
+    if parent.HookScript then
+        parent:HookScript("OnSizeChanged", function(_, w, h)
+            local cs = min(c, floor((w or c) / 2), floor((h or c) / 2))
+            if cs < 1 then cs = 1 end
+            tl:SetSize(cs, cs); tr:SetSize(cs, cs); bl:SetSize(cs, cs); br:SetSize(cs, cs)
+        end)
+    end
+
+    applyTex(texturePath)
+    local obj = { pieces = pieces }
+    function obj:SetTexture(path) applyTex(path) end
+    function obj:SetVertexColor(r, g, b, a)
+        for _, t in ipairs(pieces) do t:SetVertexColor(r, g, b, a or 1) end
+    end
+    function obj:SetAlpha(a)
+        for _, t in ipairs(pieces) do t:SetAlpha(a) end
+    end
+    function obj:Show()
+        for _, t in ipairs(pieces) do t:Show() end
+    end
+    function obj:Hide()
+        for _, t in ipairs(pieces) do t:Hide() end
+    end
+    return obj
+end
+
+function W.StepSlider(parent, opt, access, width)
+    local hasEndpoints = opt.lowText or opt.highText
+    local row = newRow(parent, opt, access, width, hasEndpoints and 34 or 24, "step")
+    local labelW = opt.noLabel and 0 or (opt.labelWidth or 104)
+    local valueW = (not opt.noValue) and (opt.valueWidth or 38) or 0
+
+    if not opt.noLabel then
+        local label = W.Text(row, W.fonts.label)
+        label:SetPoint("LEFT", 0, hasEndpoints and 5 or 0)
+        label:SetWidth(labelW)
+        label:SetText(opt.label or "")
+        row.label = label
+    end
+
+    local trackLeftAnchor = opt.noLabel and 0 or (labelW + 4)
+    local trackRightAnchor = -((opt.valueWidth or 38) + 6)
+
+    local function createStepArrow(p, isRight)
+        local btn = CreateFrame("Button", nil, p)
+        btn:SetSize(14, 14)
+        local tex = btn:CreateTexture(nil, "ARTWORK")
+        tex:SetSize(12, 12)
+        tex:SetPoint("CENTER", 0, 0)
+        tex:SetTexture(isRight and "Interface\\MoneyFrame\\Arrow-Right-Up" or "Interface\\MoneyFrame\\Arrow-Left-Up")
+        tex:SetVertexColor(0.90, 0.82, 0.68, 0.92)
+        btn.tex = tex
+        btn:SetScript("OnEnter", function() if row.enabled then tex:SetVertexColor(1, 0.95, 0.65, 1) end end)
+        btn:SetScript("OnLeave", function()
+            if row.enabled then tex:SetVertexColor(0.90, 0.82, 0.68, 0.92) else tex:SetVertexColor(0.45, 0.42, 0.38, 0.55) end
+        end)
+        return btn
+    end
+
+    local decBtn = createStepArrow(row, false)
+    decBtn:SetPoint("LEFT", trackLeftAnchor, hasEndpoints and 5 or 0)
+
+    local incBtn = createStepArrow(row, true)
+    incBtn:SetPoint("RIGHT", trackRightAnchor, hasEndpoints and 5 or 0)
+
+    local valueText
+    if valueW > 0 then
+        valueText = W.Text(row, W.fonts.value)
+        valueText:SetPoint("LEFT", incBtn, "RIGHT", 6, 0)
+        valueText:SetWidth(valueW)
+        valueText:SetJustifyH("LEFT")
+        valueText:SetTextColor(rgba(S.gold))
+        row.valueText = valueText
+    end
+
+    local slider = CreateFrame("Slider", nil, row)
+    slider:SetOrientation("HORIZONTAL")
+    slider:SetHeight(16)
+    slider:SetPoint("LEFT", decBtn, "RIGHT", 2, 0)
+    slider:SetPoint("RIGHT", incBtn, "LEFT", -2, 0)
+    slider:SetHitRectInsets(0, 0, -4, -4)
+
+    local tL = slider:CreateTexture(nil, "BACKGROUND")
+    applyUV(tL, UV.sliderLeft); tL:SetSize(11, 16); tL:SetPoint("LEFT", slider, "LEFT", 0, 0)
+    local tR = slider:CreateTexture(nil, "BACKGROUND")
+    applyUV(tR, UV.sliderRight); tR:SetSize(11, 16); tR:SetPoint("RIGHT", slider, "RIGHT", 0, 0)
+    local tM = slider:CreateTexture(nil, "BACKGROUND")
+    applyUV(tM, UV.sliderMid); tM:SetPoint("TOPLEFT", tL, "TOPRIGHT"); tM:SetPoint("BOTTOMRIGHT", tR, "BOTTOMLEFT")
+
+    slider:SetThumbTexture(ART.slider)
+    local thumb = slider:GetThumbTexture()
+    applyUV(thumb, UV.sliderThumb)
+    thumb:SetSize(15, 14)
+    thumb:SetVertexColor(0.92, 0.88, 0.82)
+
+    if hasEndpoints then
+        local lowL = W.Text(row, W.fonts.small)
+        lowL:SetPoint("TOPLEFT", slider, "BOTTOMLEFT", 0, -1)
+        lowL:SetTextColor(rgba(S.gold))
+        lowL:SetText(opt.lowText or "")
+        local highL = W.Text(row, W.fonts.small)
+        highL:SetPoint("TOPRIGHT", slider, "BOTTOMRIGHT", 0, -1)
+        highL:SetJustifyH("RIGHT")
+        highL:SetTextColor(rgba(S.gold))
+        highL:SetText(opt.highText or "")
+    end
+
+    local places = decimals(opt.step)
+    local updating
+    local function bounds()
+        return limit(opt.min) or 0, limit(opt.max) or 1, opt.step or 1
+    end
+    local function fmt(v)
+        if opt.format then return opt.format(v) end
+        return ("%." .. places .. "f"):format(v) .. (opt.suffix or "")
+    end
+    local function commit(v)
+        local low, high, step = bounds()
+        v = max(low, min(high, low + floor((v - low) / step + 0.5) * step))
+        if not ui.SameValue(v, access.get()) then access.set(v) else row:Refresh() end
+    end
+
+    slider:SetScript("OnValueChanged", function(_, v)
+        if updating or not row.enabled then return end
+        commit(v)
+    end)
+    slider:EnableMouseWheel(true)
+    slider:SetScript("OnMouseWheel", function(self, delta)
+        if IsShiftKeyDown and IsShiftKeyDown() and row.enabled then
+            local _, _, step = bounds()
+            commit((access.get() or 0) + delta * step)
+        else
+            forwardWheel(self, delta)
+        end
+    end)
+    decBtn:SetScript("OnClick", function()
+        if not row.enabled then return end
+        local _, _, step = bounds()
+        PlaySound("igMainMenuOptionCheckBoxOn")
+        commit((access.get() or 0) - step)
+    end)
+    incBtn:SetScript("OnClick", function()
+        if not row.enabled then return end
+        local _, _, step = bounds()
+        PlaySound("igMainMenuOptionCheckBoxOn")
+        commit((access.get() or 0) + step)
+    end)
+    bindTooltip(slider, row)
+
+    function row:OnHover(state)
+        local bright = state and self.enabled
+        thumb:SetVertexColor(bright and 1 or 0.92, bright and 1 or 0.88, bright and 1 or 0.82)
+    end
+    function row:OnEnabledChanged(enabled)
+        slider:EnableMouse(enabled)
+        decBtn:EnableMouse(enabled)
+        incBtn:EnableMouse(enabled)
+        decBtn.tex:SetVertexColor(enabled and 0.90 or 0.45, enabled and 0.82 or 0.42, enabled and 0.68 or 0.38, enabled and 0.92 or 0.55)
+        incBtn.tex:SetVertexColor(enabled and 0.90 or 0.45, enabled and 0.82 or 0.42, enabled and 0.68 or 0.38, enabled and 0.92 or 0.55)
+        if valueText then
+            if enabled then valueText:SetTextColor(rgba(S.gold)) else valueText:SetTextColor(0.55, 0.55, 0.55) end
+        end
+        thumb:SetAlpha(enabled and 1 or 0.7)
+    end
+    function row:Refresh()
+        local low, high, step = bounds()
+        updating = true
+        slider:SetMinMaxValues(low, high)
+        slider:SetValueStep(step)
+        local v = access.get() or low
+        slider:SetValue(v)
+        updating = false
+        if valueText then valueText:SetText(fmt(v)) end
+    end
+    row.slider = slider
+    row:Refresh()
+    return row
+end
+
+local menuFrame
+function W.CloseMenu()
+    if menuFrame then menuFrame:Hide() end
+end
+
+function W.OpenMenu(owner, items, width)
+    if not menuFrame then
+        menuFrame = CreateFrame("Frame", "ForeverUIPopupMenu", UIParent)
+        menuFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+        menuFrame:SetClampedToScreen(true)
+        menuFrame:EnableMouse(true)
+        local slices = W.NineSlice(menuFrame, UV.ddBg, { 9, 6, 9, 12 }, "BACKGROUND")
+        for _, s in ipairs(slices) do s:SetAlpha(0.97) end
+        menuFrame.rows = {}
+        menuFrame:Hide()
+        tinsert(UISpecialFrames, menuFrame:GetName())
+
+        local catcher = CreateFrame("Button", nil, UIParent)
+        catcher:SetAllPoints(UIParent)
+        catcher:SetFrameStrata("FULLSCREEN_DIALOG")
+        catcher:RegisterForClicks("AnyUp")
+        catcher:SetScript("OnClick", function() menuFrame:Hide() end)
+        catcher:Hide()
+        menuFrame.catcher = catcher
+        menuFrame:SetScript("OnHide", function(self)
+            self.catcher:Hide()
+            self.owner = nil
+        end)
+    end
+    if menuFrame:IsShown() and menuFrame.owner == owner then
+        menuFrame:Hide()
+        return
+    end
+    menuFrame:Hide()
+    menuFrame.owner = owner
+    local w = max(width or owner:GetWidth() or 200, 190)
+    menuFrame:SetWidth(w)
+    local y = -6
+    for i, item in ipairs(items or {}) do
+        local row = menuFrame.rows[i]
+        if not row then
+            row = CreateFrame("Button", nil, menuFrame)
+            row.hl = row:CreateTexture(nil, "HIGHLIGHT")
+            applyUV(row.hl, UV.listHover)
+            row.hl:SetAllPoints(row)
+            row.div = W.Divider(row)
+            row.div:SetPoint("LEFT", 6, 0)
+            row.div:SetPoint("RIGHT", -6, 0)
+            row.dot = row:CreateTexture(nil, "ARTWORK")
+            row.dot:SetTexture(white)
+            row.dot:SetSize(6, 6)
+            row.dot:SetPoint("LEFT", 10, 0)
+            row.text = W.Text(row, W.fonts.label)
+            row.text:SetPoint("LEFT", 22, 0)
+            row.text:SetPoint("RIGHT", -24, 0)
+            row.gear = CreateFrame("Button", nil, row)
+            row.gear:SetSize(14, 14)
+            row.gear:SetPoint("RIGHT", -6, 0)
+            local gtex = row.gear:CreateTexture(nil, "ARTWORK")
+            gtex:SetAllPoints(row.gear)
+            gtex:SetTexture("Interface\\Buttons\\UI-OptionsButton")
+            gtex:SetVertexColor(0.85, 0.78, 0.65)
+            row.gear:SetScript("OnEnter", function(self)
+                gtex:SetVertexColor(1, 0.9, 0.5)
+                if self.tip then W.ShowTooltip(self, self.tip) end
+            end)
+            row.gear:SetScript("OnLeave", function()
+                gtex:SetVertexColor(0.85, 0.78, 0.65)
+                GameTooltip_Hide()
+            end)
+            row.del = CreateFrame("Button", nil, row)
+            row.del:SetSize(14, 14)
+            row.del:SetPoint("RIGHT", row.gear, "LEFT", -2, 0)
+            local dtex = row.del:CreateTexture(nil, "ARTWORK")
+            dtex:SetAllPoints(row.del)
+            dtex:SetTexture("Interface\\Buttons\\UI-GroupLoot-Pass-Up")
+            dtex:SetVertexColor(0.85, 0.85, 0.85)
+            row.del:SetScript("OnEnter", function(self)
+                dtex:SetVertexColor(1, 1, 1)
+                if self.tip then W.ShowTooltip(self, self.tip) end
+            end)
+            row.del:SetScript("OnLeave", function()
+                dtex:SetVertexColor(0.85, 0.85, 0.85)
+                GameTooltip_Hide()
+            end)
+            menuFrame.rows[i] = row
+        end
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 4, y)
+        row:SetPoint("TOPRIGHT", -4, y)
+        local kind = item.kind or "action"
+        if kind == "divider" then
+            row:SetHeight(8)
+            row:EnableMouse(false)
+            row.hl:Hide(); row.dot:Hide(); row.text:Hide(); row.gear:Hide(); row.del:Hide(); row.div:Show()
+            y = y - 8
+        elseif kind == "header" then
+            row:SetHeight(20)
+            row:EnableMouse(false)
+            row.hl:Hide(); row.dot:Hide(); row.div:Hide(); row.gear:Hide(); row.del:Hide()
+            row.text:ClearAllPoints(); row.text:SetPoint("LEFT", 8, 0); row.text:SetPoint("RIGHT", -8, 0)
+            row.text:SetText(item.text or "")
+            local c = item.color or S.accentText
+            row.text:SetTextColor(c[1], c[2], c[3])
+            row.text:Show()
+            y = y - 20
+        else
+            row:SetHeight(22)
+            row:EnableMouse(true)
+            row.div:Hide()
+            row.hl:Show()
+            row.text:ClearAllPoints()
+            row.text:SetPoint("LEFT", kind == "radio" and 22 or 8, 0)
+            local rightPad = (item.onGearClick and item.onDeleteClick) and -40
+                or (item.onGearClick or item.onDeleteClick) and -24 or -8
+            row.text:SetPoint("RIGHT", rightPad, 0)
+            row.text:SetText(item.text or "")
+            local c = item.color or (item.checked and S.gold or S.text)
+            row.text:SetTextColor(c[1], c[2], c[3])
+            row.text:Show()
+            if kind == "radio" then
+                row.dot:Show()
+                if item.checked then
+                    row.dot:SetVertexColor(rgba(S.gold))
+                else
+                    row.dot:SetVertexColor(0.35, 0.30, 0.24, 0.65)
+                end
+            else
+                row.dot:Hide()
+            end
+            if item.onGearClick then
+                row.gear.tip = item.gearTooltip
+                row.gear:SetScript("OnClick", function()
+                    menuFrame:Hide()
+                    item.onGearClick()
+                end)
+                row.gear:Show()
+            else
+                row.gear:Hide()
+            end
+            if item.onDeleteClick then
+                row.del.tip = item.deleteTooltip
+                row.del:ClearAllPoints()
+                if item.onGearClick then
+                    row.del:SetPoint("RIGHT", row.gear, "LEFT", -2, 0)
+                else
+                    row.del:SetPoint("RIGHT", -6, 0)
+                end
+                row.del:SetScript("OnClick", function()
+                    menuFrame:Hide()
+                    item.onDeleteClick()
+                end)
+                row.del:Show()
+            else
+                row.del:Hide()
+            end
+            row:SetScript("OnClick", function()
+                menuFrame:Hide()
+                PlaySound("igMainMenuOptionCheckBoxOn")
+                if item.onClick then item.onClick() end
+            end)
+            y = y - 22
+        end
+        row:Show()
+    end
+    for i = #(items or {}) + 1, #menuFrame.rows do menuFrame.rows[i]:Hide() end
+    menuFrame:SetHeight(-y + 6)
+    menuFrame:ClearAllPoints()
+    menuFrame:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -2)
+    menuFrame:SetScale(owner:GetEffectiveScale() / UIParent:GetEffectiveScale())
+    menuFrame.catcher:Show()
+    menuFrame:Show()
+    menuFrame:SetFrameLevel(menuFrame.catcher:GetFrameLevel() + 10)
+    for _, r in ipairs(menuFrame.rows) do r:SetFrameLevel(menuFrame:GetFrameLevel() + 1) end
+end
+
+function W.SideTabs(parent, items, onSelect)
+    local holder = CreateFrame("Frame", nil, parent)
+    holder:SetSize(36, #(items or {}) * 46)
+    holder.tabs = {}
+    local function selectIdx(idx)
+        holder.active = idx
+        for i, tab in ipairs(holder.tabs) do
+            local on = i == idx
+            tab.bg:SetVertexColor(on and 1.0 or 0.68, on and 0.92 or 0.60, on and 0.78 or 0.50, on and 1 or 0.92)
+            tab.rim:SetVertexColor(on and 1.0 or 0.72, on and 0.88 or 0.60, on and 0.45 or 0.46, on and 1 or 0.85)
+            tab.icon:SetVertexColor(on and 1 or 0.72, on and 0.92 or 0.65, on and 0.55 or 0.52)
+            setVisible(tab.glow, on)
+        end
+    end
+    for i, item in ipairs(items or {}) do
+        local tab = CreateFrame("Button", nil, holder)
+        tab:SetSize(32, 32)
+        tab:SetPoint("TOPLEFT", 0, -(i - 1) * 46)
+
+        local bg = tab:CreateTexture(nil, "BACKGROUND")
+        bg:SetTexture("Interface\\SpellBook\\SpellBook-SkillLineTab")
+        bg:SetSize(64, 64)
+        bg:SetPoint("TOPLEFT", tab, "TOPLEFT", -3, 11)
+        tab.bg = bg
+
+        local icon = tab:CreateTexture(nil, "ARTWORK")
+        icon:SetSize(26, 26)
+        icon:SetPoint("CENTER", tab, "CENTER", 0, 0)
+        icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+        icon:SetTexture(item.icon)
+        tab.icon = icon
+
+        local rim = tab:CreateTexture(nil, "OVERLAY")
+        rim:SetTexture("Interface\\AddOns\\ForeverUI\\Art\\Forever\\Icon-Frame")
+        rim:SetSize(32, 32)
+        rim:SetPoint("CENTER", tab, "CENTER", 0, 0)
+        tab.rim = rim
+
+        local glow = tab:CreateTexture(nil, "OVERLAY")
+        glow:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+        glow:SetBlendMode("ADD")
+        glow:SetSize(32, 32)
+        glow:SetPoint("CENTER", tab, "CENTER", 0, 0)
+        glow:SetVertexColor(1, 0.85, 0.35, 0.45)
+        glow:Hide()
+        tab.glow = glow
+
+        local hl = tab:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetTexture("Interface\\Buttons\\CheckButtonHilight")
+        hl:SetBlendMode("ADD")
+        hl:SetSize(32, 32)
+        hl:SetPoint("CENTER", tab, "CENTER", 0, 0)
+        hl:SetVertexColor(1, 0.88, 0.55, 0.28)
+
+        tab:SetScript("OnClick", function()
+            PlaySound("igMainMenuOptionCheckBoxOn")
+            selectIdx(i)
+            if onSelect then onSelect(item.id, i) end
+        end)
+        if item.tooltip then
+            tab:SetScript("OnEnter", function(self) W.ShowTooltip(self, item.tooltip) end)
+            tab:SetScript("OnLeave", GameTooltip_Hide)
+        end
+        holder.tabs[i] = tab
+    end
+    function holder:Select(idOrIdx)
+        for i, item in ipairs(items or {}) do
+            if i == idOrIdx or item.id == idOrIdx then selectIdx(i) return end
+        end
+    end
+    selectIdx(1)
+    return holder
+end
+
+function W.CollapsibleSection(parent, title, collapsed, onToggle)
+    local header = CreateFrame("Button", nil, parent)
+    header:SetHeight(24)
+
+    local back = header:CreateTexture(nil, "BACKGROUND")
+    back:SetTexture(white)
+    back:SetVertexColor(0.07, 0.052, 0.036, 0.90)
+    back:SetPoint("TOPLEFT", header, "TOPLEFT", 3, -2)
+    back:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", -3, 2)
+
+    local left = header:CreateTexture(nil, "BORDER")
+    applyUV(left, UV.searchLeft)
+    left:SetWidth(8)
+    left:SetPoint("TOPLEFT", header, "TOPLEFT", -2, 0)
+    left:SetPoint("BOTTOMLEFT", header, "BOTTOMLEFT", -2, 0)
+
+    local right = header:CreateTexture(nil, "BORDER")
+    applyUV(right, UV.searchRight)
+    right:SetWidth(8)
+    right:SetPoint("TOPRIGHT", header, "TOPRIGHT", 2, 0)
+    right:SetPoint("BOTTOMRIGHT", header, "BOTTOMRIGHT", 2, 0)
+
+    local mid = header:CreateTexture(nil, "BORDER")
+    applyUV(mid, UV.searchMid)
+    mid:SetPoint("TOPLEFT", left, "TOPRIGHT", 0, 0)
+    mid:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT", 0, 0)
+
+    local function paintBorder(hover)
+        local r = hover and 1.0 or 0.85
+        local g = hover and 0.92 or 0.78
+        local b = hover and 0.78 or 0.68
+        left:SetVertexColor(r, g, b)
+        mid:SetVertexColor(r, g, b)
+        right:SetVertexColor(r, g, b)
+    end
+    paintBorder(false)
+
+    local label = W.Text(header, W.fonts.heading)
+    label:SetPoint("LEFT", 10, 0)
+    label:SetPoint("RIGHT", -24, 0)
+    label:SetText(title or "")
+    local sign = W.Text(header, W.fonts.heading)
+    sign:SetPoint("RIGHT", -10, 0)
+    sign:SetText(collapsed and "+" or "-")
+
+    header.label = label
+    header.sign = sign
+    header.collapsed = collapsed and true or false
+    header.onToggle = onToggle
+
+    function header:Configure(newTitle, isCollapsed, newOnToggle)
+        self.label:SetText(newTitle or "")
+        self.collapsed = isCollapsed and true or false
+        self.sign:SetText(self.collapsed and "+" or "-")
+        if newOnToggle then self.onToggle = newOnToggle end
+    end
+
+    header:SetScript("OnEnter", function() paintBorder(true) end)
+    header:SetScript("OnLeave", function() paintBorder(false) end)
+    header:SetScript("OnClick", function(self)
+        self.collapsed = not self.collapsed
+        self.sign:SetText(self.collapsed and "+" or "-")
+        if self.onToggle then self.onToggle(self.collapsed) end
+    end)
+    return header
+end
+
 -- Builds the right control for an option description.
 function W.Create(parent, opt, access, width)
     local kind = opt.type
     if kind == "toggle" then return W.Toggle(parent, opt, access, width) end
     if kind == "range" then return W.Range(parent, opt, access, width) end
+    if kind == "step" then return W.StepSlider(parent, opt, access, width) end
     if kind == "select" or kind == "media" then return W.Select(parent, opt, access, width) end
     if kind == "color" then return W.Color(parent, opt, access, width) end
     if kind == "text" then return W.Input(parent, opt, access, width) end

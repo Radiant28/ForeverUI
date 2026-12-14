@@ -26,6 +26,8 @@ local function setBadge(texture, key)
     texture:SetTexture(badgeArt)
     texture:SetTexCoord(cell[1] / 256, cell[2] / 256, cell[3] / 64, cell[4] / 64)
 end
+-- Share of the level badge's height by which its circle sits above the cell centre (rows 3-35 of 1-41).
+local LEVEL_RISE = 1.5 / 40
 -- Fits a badge into a box of `size` keeping its own proportions.
 local function badgeSize(key, size)
     local cell = badgeCells[key]
@@ -443,6 +445,16 @@ local function apply(frame, style, originX, originY, scale, flip)
         feedback:SetDrawLayer("OVERLAY", 7)
         center(feedback, portrait)
     end
+    -- The faction badge stayed on the client's spot, far from the moved portrait: it now sits on the portrait's
+    -- outer top corner (the side away from the bars), over the ring, and follows the portrait in either layout.
+    if pvpIcon then
+        local outerRight = (style.portrait[1] > style.health[1]) ~= (flip and true or false)
+        pvpIcon:SetParent(portraitLayer)
+        pvpIcon:SetDrawLayer("OVERLAY", 3)
+        pvpIcon:ClearAllPoints()
+        pvpIcon:SetPoint("CENTER", portrait, outerRight and "TOPRIGHT" or "TOPLEFT",
+            (outerRight and -2 or 2) * scale, -4 * scale)
+    end
     local portraitSize = style.portrait[3] * scale
     local ring = portraitLayer:CreateTexture(nil, "ARTWORK", nil, -3)
     if style.chrome then
@@ -635,7 +647,21 @@ local function apply(frame, style, originX, originY, scale, flip)
         if rt then rt.placeBadge = placeBadge end
         placeBadge()
         level:SetParent(portraitLayer)
-        center(level, badge)
+        -- The circle sits 1.5 px (of the 40 px cell) above the cell's centre, so the digits go there.
+        -- The stock code re-anchors the level text on level updates (PlayerFrame_UpdateLevelTextAnchor,
+        -- TargetFrame_UpdateLevelTextAnchor): any SetPoint from outside is undone at once.
+        local pinning = false
+        local function pinLevel()
+            pinning = true
+            level:ClearAllPoints()
+            level:SetPoint("CENTER", badge, "CENTER", 0, badge:GetHeight() * LEVEL_RISE)
+            pinning = false
+        end
+        if level.SetJustifyH then level:SetJustifyH("CENTER") end
+        pinLevel()
+        hooksecurefunc(level, "SetPoint", function()
+            if not pinning then pinLevel() end
+        end)
         level:SetDrawLayer("OVERLAY")
         if frame.highLevelTexture then
             local skull = frame.highLevelTexture
@@ -1066,7 +1092,11 @@ local function applyStock()
         local skin = skins[frame]
         if skin and skin.updateTarget then skin.updateTarget() end
         if skin and skin.bossPortrait and UnitExists(frame.unit) then
-            SetPortraitTexture(skin.bossPortrait, frame.unit)
+            local guid = UnitGUID and UnitGUID(frame.unit)
+            if guid ~= skin.bossGUID then
+                skin.bossGUID = guid
+                SetPortraitTexture(skin.bossPortrait, frame.unit)
+            end
         end
     end)
     hooksecurefunc("FocusFrame_SetSmallSize", function()

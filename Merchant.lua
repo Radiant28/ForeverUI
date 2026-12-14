@@ -44,18 +44,29 @@ end
 
 local function placeButton()
     if not button or not MerchantFrame:IsShown() or MerchantFrame.selectedTab ~= 1 then return end
-    local repair = MerchantRepairAllButton
-    local size = repair:IsShown() and repair:GetWidth() or 36
+    local repairAll = MerchantRepairAllButton
+    local size = (repairAll and repairAll:IsShown() and repairAll:GetWidth()) or 36
     if not size or size < 24 then size = 36 end
     button:SetSize(size, size)
-    if not repair:IsShown() then return end
 
-    local last = MerchantGuildBankRepairButton:IsShown() and MerchantGuildBankRepairButton or repair
-    local left, right = button:GetLeft(), last:GetRight()
-    if left and right and right + 4 > left then
-        -- Make room before buyback while keeping the repair buttons linked to one another.
-        local point, relative, relativePoint, x, y = repair:GetPoint(1)
-        repair:SetPoint(point, relative, relativePoint, x - math.ceil(right + 4 - left), y)
+    local buybackAnchor = MerchantBuyBackItemItemButton or MerchantBuyBackItem
+    if buybackAnchor then
+        button:ClearAllPoints()
+        button:SetPoint("RIGHT", buybackAnchor, "LEFT", -8, 0)
+    end
+    if not button:IsShown() then return end
+
+    local visible = {}
+    for _, btn in ipairs({ MerchantGuildBankRepairButton, MerchantRepairAllButton, MerchantRepairItemButton }) do
+        if btn and btn:IsShown() then visible[#visible + 1] = btn end
+    end
+    if #visible == 0 then return end
+    if MerchantRepairText then MerchantRepairText:Hide() end
+    local prev = button
+    for _, btn in ipairs(visible) do
+        btn:ClearAllPoints()
+        btn:SetPoint("RIGHT", prev, "LEFT", -4, 0)
+        prev = btn
     end
 end
 
@@ -125,6 +136,8 @@ local function paintMerchant()
             local shade = available == 0 and 0.5 or 0.9
             U.Paint(itemIcon(itemButton), red, shade)
             U.Paint(itemButton.GetNormalTexture and itemButton:GetNormalTexture(), red, shade)
+            -- the WoW Forever cell edge of the window skin (WindowSkin.lua) stands in for the faded slot frame
+            if itemButton.foreverCellEdge then U.Paint(itemButton.foreverCellEdge, red, shade) end
             -- name plate and slot of the row, as the client does (1, 0, 0; 0.5 when sold out)
             local plateShade = available == 0 and 0.5 or 1
             U.Paint(_G["MerchantItem" .. i .. "NameFrame"], red, plateShade)
@@ -144,6 +157,7 @@ local function scheduleRecheck()
         if waited < 0.25 then return end
         waited, passes = 0, passes + 1
         updateButton()
+        paintMerchant()
         if passes >= 4 or not MerchantFrame:IsShown() then self:SetScript("OnUpdate", nil) end
     end)
 end
@@ -179,6 +193,7 @@ events:SetScript("OnEvent", function(self, event)
         self:SetScript("OnUpdate", function(self)
             self:SetScript("OnUpdate", nil)
             updateButton()
+            paintMerchant()
             if settings.junkAuto and not IsAddOnLoaded("SellJunk") then
                 sellJunk()
             end

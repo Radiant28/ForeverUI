@@ -24,10 +24,12 @@ ui.RegisterOptions("editmode", {
         } },
         { title = L("Сетка", "Grid"), options = {
             { "toggle", "editGrid", L("Показывать сетку", "Show grid"), default = false },
-            { "toggle", "editSnap", L("Прилипание к сетке", "Snap to grid"), default = false },
-            { "range", "editGridSpacing", L("Шаг сетки", "Grid spacing"), min = 8, max = 64, step = 4, default = 24,
+            { "toggle", "editSnap", L("Прилипание к элементам", "Snap to Elements"), default = true,
+                tooltip = L("Магнитное выравнивание к центру экрана, краям и центрам других элементов. Удерживайте Alt для отключения.",
+                    "Magnetic snapping to screen center, edges, and centers of other elements. Hold Alt to bypass.") },
+            { "range", "editGridSpacing", L("Шаг сетки", "Grid spacing"), min = 16, max = 128, step = 4, default = 32,
                 suffix = " px" },
-            { "color", "editGridColor", L("Цвет линий", "Line colour"), alpha = true, default = { 0.92, 0.75, 0.48, 0.23 } },
+            { "color", "editGridColor", L("Цвет линий", "Line colour"), alpha = true, default = { 0.95, 0.18, 0.18, 0.38 } },
         } },
         { title = L("Рамки элементов", "Element overlays"), options = {
             { "color", "editOverlayColor", L("Цвет подсветки", "Overlay colour"), alpha = true,

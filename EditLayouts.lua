@@ -6,6 +6,8 @@ local _, ui = ...
 -- frame's left/bottom edge, fw/fh = frame size, scale = frame scale.
 -- Result out[key]: left/bottom = frame position, width/height = frame size; resizeWidth for the XP bars.
 local GAP, MARGIN, SIDE = 4, 6, 10
+-- Space between the XP bar and the reputation bar under it (StockPanels.lua, applyRepBar).
+ui.RETAIL_BAR_GAP = GAP
 
 -- The saved Edit Mode position (offset of the frame's TOPRIGHT corner from UIParent's) that puts `point` of a
 -- w x h frame at `relativePoint` of a parentW x parentH UIParent, shifted by x, y. Used by the setup wizard's layouts.
@@ -22,6 +24,8 @@ end
 
 -- Retail arrangement: XP bar at the very bottom, the main bar and the two bottom bars stacked above it and
 -- centred, stance/pet/totem bars on top of the stack, the micro menu in the bottom-right corner with the bags above it.
+-- The watched reputation bar has no saved spot: it takes the XP bar's place when that one is hidden (level cap) and
+-- goes right under it otherwise, so below the cap (m.xp.shown) a row is kept free under the XP bar (out.rep).
 function ui.ComputeRetailLayout(m, screenWidth)
     local out = {}
     local center = screenWidth / 2
@@ -44,13 +48,20 @@ function ui.ComputeRetailLayout(m, screenWidth)
 
     local y = MARGIN
     local barHeight = 0
+    for _, key in ipairs({ "xp", "xpMax" }) do
+        local entry = m[key]
+        if entry and (entry.shown or barHeight == 0) then barHeight = entry.h end
+    end
+    if m.xp and m.xp.shown and barHeight > 0 then
+        out.rep = { left = center - stackWidth / 2, bottom = y, width = stackWidth, height = barHeight }
+        y = y + barHeight + GAP
+    end
     -- The XP bar is resized to the stack width (never scaled, so its text keeps its size).
     for _, key in ipairs({ "xp", "xpMax" }) do
         local entry = m[key]
         if entry then
             out[key] = { left = center - stackWidth / 2, bottom = y, width = stackWidth, height = entry.h,
                 resizeWidth = stackWidth }
-            if entry.shown or barHeight == 0 then barHeight = entry.h end
         end
     end
     if barHeight > 0 then y = y + barHeight + GAP end

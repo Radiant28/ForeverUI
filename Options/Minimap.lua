@@ -1,6 +1,7 @@
 local _, ui = ...
 local L = ui.L
 local function layout() if ui.Minimap then ui.Minimap.Layout() end end
+local function allies() if ui.AllyPins then ui.AllyPins.Refresh() end end
 
 ui.RegisterOptions("minimap", {
     title = L("Миникарта", "Minimap"),
@@ -13,6 +14,15 @@ ui.RegisterOptions("minimap", {
         { title = L("Карта", "Map"), options = {
             { "range", "mapScale", L("Размер миникарты", "Minimap scale"), min = 60, max = 150, step = 5, default = 100,
                 suffix = "%", tooltip = L("Тот же масштаб меняется в режиме редактирования.", "Edit Mode changes the same scale.") },
+        } },
+        { title = L("Союзники", "Allies"), apply = allies, options = {
+            { "toggle", "mapAllyPins", L("Значки группы на миникарте", "Group pins on the minimap"), default = true,
+                tooltip = L("Цветной значок класса с ником; союзник за краем — стрелка на краю. Точка клиента остаётся под значком.",
+                    "Class-coloured pin with the name; an ally beyond the edge gets an arrow on the rim. The client dot stays under the pin.") },
+            { "toggle", "mapAllyWorld", L("Значки группы на карте мира", "Group pins on the world map"), default = true },
+            { "toggle", "mapAllyNames", L("Ники рядом со значками", "Names next to the pins"), default = true,
+                tooltip = L("Союзники в одной точке — один значок «Ник +N», список по наведению.",
+                    "Allies at one spot share a pin \"Name +N\", hover for the list.") },
         } },
         { title = L("Бафы", "Buffs"), options = {
             { "range", "mapBuffGap", L("Отступ слева от карты", "Gap to the left of the map"), min = 0, max = 250, step = 2,

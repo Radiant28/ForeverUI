@@ -225,6 +225,7 @@ end
 
 ui.RegisterOptions("profiles", {
     title = L("Профили", "Profiles"),
+    hidden = true,
     description = L("Профили Cooldown Manager, фреймов рейда и привязок; специализации; импорт и экспорт.",
         "Profiles for the Cooldown Manager, raid frames and bindings; specs; import and export."),
     icon = "Interface\\Icons\\INV_Misc_Note_05",

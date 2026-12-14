@@ -1,4 +1,4 @@
-local addonName, ui = ...
+local _, ui = ...
 local wfn, API = ui.wfn, WoWForeverNameplates
 local ru = ui.russian
 local function L(russian, english) return ru and russian or english end
@@ -21,13 +21,14 @@ local numbers = {
     {"castY", "Смещение каста Y", "Cast offset Y", 0, 80, 1, 4},
     {"castIconSize", "Размер иконки заклинания", "Cast icon size", 8, 36, 1, 15},
     {"castTextSize", "Размер текста заклинания", "Cast text size", 6, 24, 1, 8},
-    {"nameSizeEnemy", "Размер имени врага", "Enemy name size", 8, 26, 1, 14},
-    {"nameSizeFriend", "Размер имени союзника", "Friendly name size", 8, 26, 1, 14},
-    {"nameLift", "Отступ имени", "Name spacing", 0, 24, 1, 6},
+    {"nameSizeEnemy", "Размер имени врага", "Enemy name size", 8, 26, 1, 12},
+    {"nameSizeFriend", "Размер имени союзника", "Friendly name size", 8, 26, 1, 12},
+    {"nameLift", "Подъём имени над краем полосы", "Name lift above the bar edge", 0, 24, 1, 0},
     {"nameX", "Смещение имени X", "Name offset X", -80, 80, 1, 0},
-    {"nameMaxLetters", "Букв в имени (0 = все)", "Name letters (0 = all)", 0, 40, 1, 0},
+    {"nameMaxLetters", "Букв в имени (0 = все)", "Name letters (0 = all)", 0, 40, 1, 16},
 }
 local auraNumbers = {
+    {"auraCount", "Количество аур", "Number of auras", 1, 16, 1, 16},
     {"auraSize", "Размер значка ауры", "Aura icon size", 10, 32, 1, 16},
     {"auraGap", "Промежуток между значками", "Aura icon spacing", 0, 8, 1, 2},
     {"auraOffsetX", "Смещение ряда X (вправо)", "Aura row offset X (right)", -60, 60, 1, 0},
@@ -53,6 +54,7 @@ local choices = {
 local checks = {
     {"targetGlow", "Золотой ореол цели", "Gold target halo", true},
     {"sideGlow", "Ореол дружественных игроков", "Friendly player halo", false},
+    {"threatColour", "Цвет полосы при угрозе", "Bar colour on threat", true},
     {"level", "Бокс уровня", "Level box", true},
     {"cast", "Кастбар Forever", "Forever cast bar", true},
     {"castIcon", "Иконка заклинания", "Cast icon", true},
@@ -305,7 +307,8 @@ local general = {
     {"hideFriendlyInDungeons", "Скрывать дружественных NPC в подземельях и рейдах", "Hide friendly NPCs in dungeons and raids"},
     {"hideFullHealthOutOfCombat", "Скрывать мобов с полным здоровьем вне боя", "Hide full-health mobs out of combat"},
     {"headlineOutOfCombat", "Только имя для обычных мобов вне боя", "Name only for normal mobs out of combat"},
-    {"combatOnlyEngaged", "В бою скрывать далёких мобов, не участвующих в бою", "In combat hide distant mobs nobody fights"},
+    {"combatOnlyEngaged", "В бою приглушать мобов, не участвующих в бою", "In combat dim mobs nobody fights"},
+    {"hideFriendsInCombat", "Скрывать плашки союзников в бою", "Hide ally nameplates in combat"},
     {"crowdSaver", "Экономный режим при скоплении", "Saver mode when crowded"},
     {"fadeDistance", "Затухание по дистанции", "Fade by distance"},
     {"showEliteDragon", "Показывать элитного дракона", "Show elite dragon"},
@@ -330,8 +333,8 @@ local function Build(panel, applyCVars, defaults)
         ui.Checkbox(content, row[1], L(row[2], row[3]), y, defaults[row[1]], wfn.Changed, db)
         y = y - 24
         if row[1] == "combatOnlyEngaged" then
-            ui.Slider(content, "combatNearDepth", L("Радиус видимости мобов в бою", "Mob radius in combat"), y - 18,
-                {5, 200, 1, defaults.combatNearDepth}, wfn.Changed, nil, db)
+            ui.Slider(content, "combatOtherAlpha", L("Непрозрачность остальных мобов в бою", "Opacity of other mobs in combat"),
+                y - 18, {0.05, 0.8, 0.05, defaults.combatOtherAlpha}, wfn.Changed, nil, db)
             y = y - 45
         end
     end
@@ -447,226 +450,465 @@ local function Build(panel, applyCVars, defaults)
     wfn.refreshOptions()
 end
 
--- Box editor for the ForeverUI options window.
-local function BuildBoxes(content)
-    local y = 0
-    Button(content, L("Предпросмотр", "Toggle preview"), 0, y, 170, function() wfn.Preview("all") end)
-    Button(content, L("Сбросить позиции боксов", "Reset box offsets"), 182, y, 190, function() API:ResetBoxOffsets() end)
-    y = y - 32
-    local selected
-    local boxButton = Button(content, "", 0, y, 226, function()
-        selected = Cycle(wfn.order, selected)
-        wfn.refreshOptions()
-    end)
-    local enabledButton = Button(content, "", 234, y, 138, function()
-        if selected then API:SetBoxEnabled(selected, not API:IsBoxEnabled(selected)) end
-    end)
-    local boxLabel = Label(content, "", 0, y - 30)
-    y = y - 53
-    local placeButtons = {}
-    for i, place in ipairs(wfn.places) do
-        local key = place.key
-        placeButtons[i] = Button(content, "", ((i - 1) % 2) * 182, y - math.floor((i - 1) / 2) * 26, 175, function()
-            if selected then
-                local _, on = API:BoxPlaces(selected)
-                if on and on[key] ~= nil then API:SetBoxPlace(selected, key, not on[key]) end
-            end
-        end)
-    end
-    y = y - math.ceil(#wfn.places / 2) * 26
-    function wfn.refreshOptions()
-        if not wfn.specs[selected] then selected = wfn.order[1] end
-        local spec = selected and wfn.specs[selected]
-        boxButton:SetText(spec and spec.label or L("Нет боксов", "No boxes"))
-        local x, offsetY = API:BoxOffset(selected)
-        boxLabel:SetText(spec and (spec.owner .. " / " .. spec.side .. " — " .. x .. ", " .. offsetY) or "")
-        enabledButton:SetText(API:IsBoxEnabled(selected) and L("Включён", "Enabled") or L("Выключен", "Disabled"))
-        local _, on = API:BoxPlaces(selected)
-        for i, place in ipairs(wfn.places) do
-            local active = on and on[place.key]
-            wfn.Visible(placeButtons[i], active ~= nil)
-            placeButtons[i]:SetText((active and "[x] " or "[ ] ") .. place.label)
+---------------------------------------------------------------------------------------------------
+-- Schema for the ForeverUI options window. List page (spec.layout = "list") like the raid frames: the
+-- parts of a plate on the left, the settings of the chosen part on the right. Every row comes from the
+-- same tables as the legacy page (numbers, auraNumbers, choices, checks, colours, general), so keys,
+-- ranges and defaults stay shared; only the grouping lives here.
+---------------------------------------------------------------------------------------------------
+local function Row(list, key)
+    for _, row in ipairs(list) do if row[1] == key then return row end end
+    error("nameplate option row missing: " .. key)
+end
+
+-- Adds schema fields (tooltip, depends, apply, width) to a generated option.
+local function With(opt, extra)
+    for field, value in pairs(extra or {}) do opt[field] = value end
+    return opt
+end
+
+local function Range(key, extra)
+    local row = Row(numbers, key)
+    return With({ "range", key, L(row[2], row[3]), min = row[4], max = row[5], step = row[6], default = row[7] }, extra)
+end
+
+local function AuraRange(key, extra)
+    local row = Row(auraNumbers, key)
+    return With({ "range", key, L(row[2], row[3]), min = row[4], max = row[5], step = row[6], default = row[7] }, extra)
+end
+
+local function Choice(key, extra)
+    local row = Row(choices, key)
+    local values = {}
+    for i, value in ipairs(row[4]) do values[i] = { value, ru and row[5][i] or value } end
+    return With({ "select", key, L(row[2], row[3]), values = values, default = row[4][1] }, extra)
+end
+
+local function Check(key, extra)
+    local row = Row(checks, key)
+    return With({ "toggle", key, L(row[2], row[3]), default = row[4] }, extra)
+end
+
+-- Fonts and bar textures as dropdowns of the widget factory: the list shows a sample of every font and a
+-- swatch of every texture and has its own search. Values stay as before: a LibSharedMedia font name ("" is
+-- Friz Quadrata) or a texture path; the current value is always offered, so a file that is no longer
+-- registered is kept rather than reset.
+local function MediaValues(key, kind, defaults)
+    return function()
+        local values, seen = {}, {}
+        local function Add(label, value, path)
+            if type(value) ~= "string" or seen[value] or not path or path == "" then return end
+            seen[value] = true
+            local item = { value, label }
+            if kind == "font" then item.font = path else item.texture = path end
+            values[#values + 1] = item
         end
+        if kind == "font" then
+            Add("Friz Quadrata", "", wfn.Font(""))
+        else
+            Add("WoW: Forever", defaults[key], defaults[key])
+            Add(L("Классическая", "Classic"), [[Interface\TargetingFrame\UI-StatusBar]], [[Interface\TargetingFrame\UI-StatusBar]])
+            Add(L("Сплошная", "Flat"), [[Interface\Buttons\WHITE8X8]], [[Interface\Buttons\WHITE8X8]])
+        end
+        local paths = media and media:HashTable(kind)
+        for _, name in ipairs(paths and media:List(kind) or {}) do
+            Add(name, kind == "font" and name or paths[name], paths[name])
+        end
+        local current = wfn.db and wfn.db[key]
+        if type(current) == "string" and current ~= "" then
+            if kind == "font" then
+                Add(current, current, wfn.Font(current))
+            else
+                Add(current:match("[^\\/]+$") or current, current, current)
+            end
+        end
+        return values
     end
-    wfn.refreshOptions()
-    return -y
 end
 
-local function Ranges(list, defaults)
-    local options = {}
-    for _, row in ipairs(list) do
-        options[#options + 1] = { "range", row[1], L(row[2], row[3]), min = row[4], max = row[5], step = row[6],
-            default = defaults and defaults[row[1]] or row[7] }
-    end
-    return options
+local function Media(key, kind, label, defaults, extra)
+    return With({ "select", key, label, values = MediaValues(key, kind, defaults), default = defaults[key] }, extra)
 end
 
--- Declarative schema for the ForeverUI options window, built from the same tables as the legacy page.
+-- Box editor: the boxes are registered by other addons through the public API (ForeverUI_NameplateBoxes.lua),
+-- so they are edited through access objects on the API rather than schema keys.
+local function BuildBoxEditor(parent, width)
+    local su = ui.SuiteUI
+    if not (su and ui.Widgets) then return 1 end
+    width = width or 360
+    local state = {}
+    local function selected()
+        if not (state.id and wfn.specs[state.id]) then state.id = wfn.order[1] end
+        return state.id
+    end
+    local function hasBox() return selected() ~= nil end
+    local refresh
+    local grid = su.Grid(parent, 0, 0, width, width >= 470 and 2 or 1)
+    grid:Add({ "select", L("Бокс", "Box"), values = function()
+        local values = {}
+        for _, id in ipairs(wfn.order) do values[#values + 1] = { id, wfn.specs[id].label } end
+        if #values == 0 then values[1] = { "", L("Нет боксов", "No boxes") } end
+        return values
+    end }, {
+        get = function() return selected() or "" end,
+        set = function(value)
+            state.id = value ~= "" and value or nil
+            refresh()
+        end,
+    }, true)
+    local info = grid:Text(" ")
+    grid:Add({ "toggle", L("Бокс включён", "Box enabled") }, {
+        get = function() local id = selected() return id and API:IsBoxEnabled(id) or false end,
+        set = function(value) local id = selected() if id then API:SetBoxEnabled(id, value) end end,
+    }, false, hasBox)
+    for _, place in ipairs(wfn.places) do
+        local key = place.key
+        local function offered()
+            local id = selected()
+            local _, on = id and API:BoxPlaces(id)
+            return on and on[key] ~= nil
+        end
+        grid:Add({ "toggle", place.label, tooltip = L("Показывать выбранный бокс здесь. Недоступно, если бокс сам не "
+            .. "работает в этом месте.", "Show the chosen box here. Unavailable when the box does not work there.") }, {
+            get = function()
+                local id = selected()
+                local _, on = id and API:BoxPlaces(id)
+                return on and on[key] or false
+            end,
+            set = function(value) local id = selected() if id then API:SetBoxPlace(id, key, value) end end,
+        }, false, offered)
+    end
+    grid:Add({ "button", L("Сбросить позиции боксов", "Reset box offsets"), func = function() API:ResetBoxOffsets() end,
+        tooltip = L("Боксы перетаскиваются мышью на плашке в предпросмотре; кнопка возвращает их на места.",
+            "Boxes are dragged on a plate in the preview; the button puts them back.") }, {}, true)
+    refresh = function()
+        local id = selected()
+        local spec = id and wfn.specs[id]
+        local x, y = API:BoxOffset(id)
+        info.label:SetText(spec and (spec.owner .. " / " .. spec.side .. " — " .. x .. ", " .. y)
+            or L("Аддоны с боксами не загружены.", "No addon with boxes is loaded."))
+        grid:Refresh()
+    end
+    parent.refreshBoxes = refresh
+    wfn.refreshOptions = refresh
+    refresh()
+    return grid:Height()
+end
+
 local function RegisterSchema(applyCVars, defaults)
     local canSpace = GetCVar("nameplateOverlapV") ~= nil
     local canRange = GetCVar("nameplateMaxDistance") ~= nil or GetCVar("nameplateDistance") ~= nil
     local unavailable = L(" (недоступно в клиенте)", " (unavailable on this client)")
-    local visibility = {
-        { "range", "plateOffsetX", L("Смещение X (вправо)", "Offset X (right)"), min = -60, max = 60, step = 1,
-            default = defaults.plateOffsetX },
-        { "range", "plateOffsetY", L("Смещение Y (вверх)", "Offset Y (up)"), min = -60, max = 60, step = 1,
-            default = defaults.plateOffsetY },
-    }
-    for _, row in ipairs(general) do
-        visibility[#visibility + 1] = { "toggle", row[1], L(row[2], row[3]), default = defaults[row[1]] }
-        if row[1] == "combatOnlyEngaged" then
-            visibility[#visibility].tooltip = L("В бою всегда видны цель, игроки и мобы, которые бьются с вами или с группой. Остальные мобы видны рядом и плавно гаснут дальше радиуса.",
-                "In combat the target, players and the mobs fighting you or your group always stay. Other mobs stay near you and fade out beyond the radius.")
-            visibility[#visibility + 1] = { "range", "combatNearDepth", L("Радиус видимости мобов в бою", "Mob radius in combat"),
-                min = 5, max = 200, step = 1, default = defaults.combatNearDepth, depends = "combatOnlyEngaged",
-                tooltip = L("Расстояние от камеры, в пределах которого мобы видны в бою полностью; дальше они гаснут и исчезают. При отдалении камеры радиус в мире уменьшается.",
-                    "Distance from the camera within which mobs stay fully visible in combat; beyond it they fade out. Zooming the camera out shrinks the radius in the world.") }
-        end
+    local function cvarApply() applyCVars(); wfn.Changed() end
+    local function Toggle(key, extra)
+        local row = Row(general, key)
+        return With({ "toggle", key, L(row[2], row[3]), default = defaults[key] }, extra)
     end
-    visibility[#visibility + 1] = { "range", "crowdThreshold", L("Скопление: больше плашек, чем", "Crowded above plates"),
-        min = 5, max = 60, step = 1, default = defaults.crowdThreshold, depends = "crowdSaver",
-        tooltip = L("Если на экране больше плашек, спокойные (без каста, угрозы и не цель) обновляются 5 раз в секунду вместо 20. Цель, наведение, касты и угроза — всегда без задержки.",
-            "With more plates on screen, quiet ones (no cast, no threat, not the target) refresh 5 times a second instead of 20. Target, hover, casts and threat always refresh at full rate.") }
-    local function stackApply() applyCVars(); wfn.Changed() end
-    visibility[#visibility + 1] = { "toggle", "stackForever", L("Вертикальный ряд при скоплении", "Vertical column when crowded"),
-        default = defaults.stackForever, apply = stackApply,
-        tooltip = L("Плашки в одной точке выстраиваются столбиком снизу вверх и не перекрывают друг друга. Штатное раздвигание клиента при этом выключается, чтобы плашки не двигались дважды.",
-            "Plates gathered at one spot line up in a column from the bottom and never cover each other. The client's own spreading is turned off so plates do not move twice.") }
-    visibility[#visibility + 1] = { "toggle", "stackNearestFirst", L("Ближайший остаётся на месте", "Nearest stays in place"),
-        default = defaults.stackNearestFirst, apply = stackApply, depends = "stackForever",
-        tooltip = L("В ряду не поднимается плашка ближайшего юнита: поднимаются те, кто стоит позади него.",
-            "In the column the nearest unit's plate does not move; the plates of units behind it are lifted instead.") }
-    visibility[#visibility + 1] = { "range", "stackBehindAlpha", L("Непрозрачность плашек позади", "Opacity of plates behind"),
-        min = 0.1, max = 1, step = 0.05, default = defaults.stackBehindAlpha, apply = stackApply, depends = "stackForever",
-        tooltip = L("Плашки, поднятые над более близкой в ряду, рисуются прозрачнее. Цель не затрагивается. 1 — без изменений.",
-            "Plates lifted over a nearer one in the column are drawn fainter. The target is never affected. 1 keeps them as they are.") }
-    visibility[#visibility + 1] = { "toggle", "stacking", L("Нативное размещение в стек", "Native stacking"),
-        default = defaults.stacking, apply = applyCVars, protected = true,
-        depends = function(get) return not get("stackForever") end }
-    visibility[#visibility + 1] = { "range", "verticalSpacing", L("Вертикальный интервал", "Vertical spacing"),
-        min = 0.5, max = 2, step = 0.05, default = defaults.verticalSpacing, apply = stackApply,
-        depends = function(get) return get("stackForever") or (canSpace and get("stacking")) end }
-    visibility[#visibility + 1] = { "range", "maxDistance", L("Радиус неймплейтов", "Nameplate range") ..
-        (canRange and "" or unavailable), min = 30, max = 41, step = 1, default = defaults.maxDistance,
-        suffix = L(" ярд.", " yd"), apply = applyCVars, protected = true, depends = function() return canRange end }
-    visibility[#visibility + 1] = { "toggle", "edgeFade", L("Затухание к краям экрана", "Fade towards the screen edges"),
-        default = defaults.edgeFade,
-        tooltip = L("Как в WoW: Forever: плашки в центре экрана видны полностью и плавно гаснут к периферии, не засоряя края интерфейса. Цель не гаснет.",
-            "As in WoW: Forever: plates near the screen centre stay solid and fade towards the periphery, keeping the edges clean. The target never fades.") }
-    visibility[#visibility + 1] = { "range", "edgeFadeInner", L("Радиус полной видимости", "Fully visible radius"),
-        min = 10, max = 190, step = 5, default = defaults.edgeFadeInner, suffix = "%", depends = "edgeFade",
-        tooltip = L("В процентах от половины высоты экрана, от центра.", "Percent of half the screen height, from the centre.") }
-    visibility[#visibility + 1] = { "range", "edgeFadeOuter", L("Радиус исчезновения", "Vanishing radius"),
-        min = 20, max = 200, step = 5, default = defaults.edgeFadeOuter, suffix = "%", depends = "edgeFade",
-        tooltip = L("Дальше этого радиуса плашки не видны; между радиусами — плавный градиент.",
-            "Beyond this radius plates are hidden; between the radii they fade smoothly.") }
+    local function Colour(key, extra)
+        local row = Row(colours, key)
+        return With({ "color", key, L(row[2], row[3]), default = defaults[key] }, extra)
+    end
 
-    local auras = Ranges(auraNumbers)
     local modes = {}
     for i, mode in ipairs(auraModes) do modes[i] = { mode[1], L(mode[2], mode[3]) } end
-    auras[#auras + 1] = { "select", "auraTimerAnimation", L("Анимация таймера", "Timer animation"), values = modes,
-        default = "forever", tooltip = L("Заливка с яркой линией затемняет прошедшую часть по часовой стрелке.",
-            "The radial fill darkens the elapsed part clockwise, led by a bright edge.") }
-
-    local filters = {
-        { "toggle", "auraDebuffs", L("Показывать дебаффы", "Show debuffs"), default = defaults.auraDebuffs },
-        { "toggle", "auraBuffs", L("Показывать баффы", "Show buffs"), default = defaults.auraBuffs },
-        { "toggle", "auraMine", L("Мои дебаффы", "My debuffs"), default = defaults.auraMine, depends = "auraDebuffs",
-            tooltip = L("Наложенные вами, вашим питомцем или транспортом.", "Cast by you, your pet or your vehicle.") },
-        { "toggle", "auraOthers", L("Чужие дебаффы", "Other debuffs"), default = defaults.auraOthers,
-            depends = "auraDebuffs", tooltip = L("Выключите вместе с включёнными «Моими», чтобы видеть только свои.",
-                "Turn off with “My debuffs” on to see only your own.") },
-        { "toggle", "auraOthersClass", L("Чужие — только моего класса", "Others — my class only"),
-            default = defaults.auraOthersClass, depends = function(get) return get("auraDebuffs") and get("auraOthers") end,
-            tooltip = L("Дебаффы других игроков вашего класса. Если заклинателя не видно, считается дебафф, который вы умеете накладывать сами.",
-                "Debuffs from other players of your class. When the caster is unknown, a debuff you can cast yourself counts.") },
-    }
     local timerFonts = function()
-        local values = { { "", "Friz Quadrata" } }
+        local values = { { "", "Friz Quadrata", font = wfn.Font("") } }
         local seen = { [""] = true }
         for _, name in ipairs(media and media:List("font") or {}) do
-            if not seen[name] then seen[name] = true; values[#values + 1] = { name, name } end
+            if not seen[name] then seen[name] = true; values[#values + 1] = { name, name, font = wfn.Font(name) } end
         end
         local current = wfn.db and wfn.db.auraTimerFont
         if type(current) == "string" and not seen[current] then values[#values + 1] = { current, current } end
         return values
     end
-    local timer = {
-        { "toggle", "auraTimerText", L("Показывать таймер", "Show the timer"), default = defaults.auraTimerText,
-            tooltip = L("Цифры оставшегося времени на значках аур. Анимации работают и без них.",
-                "Remaining-time numbers on aura icons. The animations work without them.") },
-        { "select", "auraTimerFont", L("Шрифт таймера", "Timer font"), values = timerFonts, default = defaults.auraTimerFont,
-            depends = "auraTimerText" },
-        { "range", "auraTimerSize", L("Размер таймера (0 = авто)", "Timer size (0 = auto)"), min = 0, max = 24, step = 1,
-            default = defaults.auraTimerSize, depends = "auraTimerText" },
-        { "select", "auraTimerOutline", L("Обводка таймера", "Timer outline"), default = defaults.auraTimerOutline,
-            depends = "auraTimerText",
-            values = { { "none", L("нет", "none") }, { "thin", L("тонкая", "thin") }, { "thick", L("толстая", "thick") } } },
-        { "color", "auraTimerColour", L("Цвет таймера", "Timer colour"), default = defaults.auraTimerColour,
-            depends = "auraTimerText" },
-    }
-    local function classApply() applyCVars(); wfn.Changed() end
-    local players = {
-        { "toggle", "classColourEnemy", L("Цвет класса у врагов", "Class colours on enemies"),
-            default = defaults.classColourEnemy, apply = classApply,
-            tooltip = L("Полоса здоровья вражеских игроков в цвет класса.", "Enemy player health bars in class colours.") },
-        { "toggle", "classColourFriend", L("Цвет класса у союзников", "Class colours on allies"),
-            default = defaults.classColourFriend, apply = classApply },
-        { "toggle", "npcTitles", L("Титул NPC под именем", "NPC title under the name"), default = defaults.npcTitles,
-            tooltip = L("Что продаёт торговец, чему учит учитель, «Распорядитель полётов» и т. п. — как на плашках оригинальной игры.",
-                "What a merchant sells, what a trainer teaches, flight masters and so on, as on the original game plates.") },
-        { "toggle", "playerGuilds", L("Гильдия игрока под именем", "Player guild under the name"), default = defaults.playerGuilds },
-        { "range", "subtitleSize", L("Размер подписи", "Subtitle size"), min = 6, max = 18, step = 1,
-            default = defaults.subtitleSize, depends = function(get) return get("npcTitles") or get("playerGuilds") end },
-        { "toggle", "friendlyNPCNameOnly", L("Дружественные NPC: только имя", "Friendly NPCs: name only"),
-            default = defaults.friendlyNPCNameOnly,
-            tooltip = L("Скрывает полосу здоровья дружественных NPC (торговцы, стража, учителя) и оставляет имя с титулом.",
-                "Hides friendly NPC health bars (merchants, guards, trainers) and keeps the name and title.") },
-        { "toggle", "nameReactionColour", L("Имена NPC по отношению", "NPC names by reaction"),
-            default = defaults.nameReactionColour,
-            tooltip = L("Как в оригинале: дружественные NPC — зелёным, нейтральные — жёлтым. Имена враждебных не меняются.",
-                "As in the original: friendly NPCs green, neutral yellow. Hostile names keep their colour.") },
-        { "toggle", "friendlyNameOnly", L("Союзные игроки: только имя", "Allied players: name only"), default = defaults.friendlyNameOnly,
-            tooltip = L("Скрывает полосу здоровья дружественных игроков и оставляет имя (в цвет класса, если он включён).",
-                "Hides friendly player health bars and keeps the name (class coloured when class colours are on).") },
-    }
-
-    local appearance = {}
-    for _, row in ipairs(choices) do
-        local values = {}
-        for i, value in ipairs(row[4]) do values[i] = { value, ru and row[5][i] or value } end
-        appearance[#appearance + 1] = { "select", row[1], L(row[2], row[3]), values = values, default = row[4][1] }
+    local function preview(side, label)
+        return { "button", label, func = function() wfn.Preview(side) end }
     end
-    for _, row in ipairs(colours) do
-        appearance[#appearance + 1] = { "color", row[1], L(row[2], row[3]), default = defaults[row[1]] }
-    end
-    for _, row in ipairs(checks) do
-        appearance[#appearance + 1] = { "toggle", row[1], L(row[2], row[3]), default = row[4] }
-    end
+    
+    local G_MAIN, G_BAR, G_TEXT = L("Основное", "General"), L("Полоса", "Bar"), L("Имя и каст", "Name and cast")
+    local G_AURA, G_BOX = L("Ауры", "Auras"), L("Боксы", "Boxes")
 
     ui.RegisterOptions("nameplates", {
         title = L("Неймплейты", "Nameplates"),
         description = L("Полосы над головами в стиле WoW: Forever. Команда: /wfn.", "WoW: Forever nameplates. Command: /wfn."),
         icon = "Interface\\Icons\\Ability_Hunter_SniperShot",
         group = "combat", order = 10,
+        layout = "list",
         db = function() return wfn.db end,
         apply = function() wfn.Changed() end,
         sections = {
-            { options = {
-                { "custom", build = function(parent)
-                    -- The media browser draws its own heading.
-                    BuildMedia(parent, 0, defaults)
-                    return 300
+            { id = "overview", overview = true, title = L("Общий вид", "Overview"), group = G_MAIN,
+                description = L("Слева — части плашки. Точка у пункта — в нём что-то отличается от значений по умолчанию. "
+                    .. "Предпросмотр показывает плашки над вашим персонажем, пока его не выключат. Включить или выключить "
+                    .. "неймплейты целиком — на странице «Общие».", "On the left are the parts of a plate. A dot marks an "
+                    .. "item with something changed from the defaults. The preview draws plates over your character until "
+                    .. "it is turned off. Nameplates as a whole are turned on and off on the General page."),
+                options = {
+                preview("all", L("Предпросмотр: все", "Preview: all")),
+                preview("enemy", L("Предпросмотр: враги", "Preview: enemies")),
+                preview("friend", L("Предпросмотр: союзники", "Preview: allies")),
+                Check("previewCast"),
+            } },
+            { id = "visibility", title = L("Видимость", "Visibility"), group = G_MAIN,
+                hint = L("Какие плашки скрывать и в каком радиусе.", "Which plates to hide and within which range."),
+                options = {
+                Toggle("hideTotems"), Toggle("hideMinions"),
+                Toggle("hideFriendlyInDungeons", { width = "full" }),
+                Toggle("hideFullHealthOutOfCombat", { width = "full" }),
+                Toggle("headlineOutOfCombat", { width = "full" }),
+                Toggle("combatOnlyEngaged", { width = "full",
+                    tooltip = L("Когда в бою вы или ваша группа, цель, игроки и мобы, которые бьются с вами или с группой, видны как обычно. Остальные мобы становятся почти прозрачными, но не пропадают и кликаются.",
+                        "When you or your group are in combat, the target, players and the mobs fighting you or your group look as usual. Other mobs turn almost transparent but stay visible and clickable.") }),
+                { "range", "combatOtherAlpha", L("Непрозрачность остальных мобов в бою", "Opacity of other mobs in combat"),
+                    min = 0.05, max = 0.8, step = 0.05, default = defaults.combatOtherAlpha, depends = "combatOnlyEngaged",
+                    tooltip = L("Насколько видны в бою мобы, с которыми никто из вас не бьётся. Наведение мышью показывает плашку полностью.",
+                        "How visible the mobs nobody of you fights are in combat. Hovering shows the plate in full.") },
+                { "toggle", "hideFriendsInCombat", L("Скрывать плашки союзников в бою", "Hide ally nameplates in combat"),
+                    default = defaults.hideFriendsInCombat, width = "full",
+                    tooltip = L("Пока вы или ваша группа в бою, плашки союзников (игроков и дружественных NPC) скрыты целиком — клик всегда попадает во врага. После боя они возвращаются. Работает через настройку клиента «плашки союзников» (Shift+V): если вы включите их в бою сами, аддон не тронет их до следующего боя.",
+                        "While you or your group are in combat, ally nameplates (players and friendly NPCs) are hidden entirely, so a click always reaches an enemy. They come back after combat. Uses the client's friendly nameplates switch (Shift+V): if you turn them on during a fight yourself, the addon leaves them until the next fight.") },
+                { "range", "maxDistance", L("Радиус неймплейтов", "Nameplate range") .. (canRange and "" or unavailable),
+                    min = 30, max = 41, step = 1, default = defaults.maxDistance, suffix = L(" ярд.", " yd"),
+                    apply = applyCVars, protected = true, depends = function() return canRange end },
+            } },
+            { id = "fade", title = L("Затухание", "Fading"), group = G_MAIN, options = {
+                Toggle("fadeDistance", { width = "full" }),
+                { "toggle", "edgeFade", L("Затухание к бокам экрана", "Fade towards the screen sides"),
+                    default = defaults.edgeFade, width = "full",
+                    tooltip = L("Плашки по центру экрана видны полностью и плавно гаснут к левому и правому краю, то есть чем сильнее моб в стороне от направления камеры. Высота плашки на экране не влияет. Цель не гаснет.",
+                        "Plates near the middle of the screen stay solid and fade towards the left and right edges, the further a mob is off the camera's direction. The plate's height on screen does not matter. The target never fades.") },
+                { "range", "edgeFadeInner", L("Граница полной видимости", "Fully visible up to"),
+                    min = 10, max = 190, step = 5, default = defaults.edgeFadeInner, suffix = "%", depends = "edgeFade",
+                    tooltip = L("Влево и вправо от центра экрана, в процентах от половины высоты экрана.",
+                        "Left and right of the screen centre, in percent of half the screen height.") },
+                { "range", "edgeFadeOuter", L("Граница исчезновения", "Hidden beyond"),
+                    min = 20, max = 200, step = 5, default = defaults.edgeFadeOuter, suffix = "%", depends = "edgeFade",
+                    tooltip = L("Дальше этой границы по горизонтали плашки не видны; между границами — плавный градиент.",
+                        "Beyond this horizontal distance plates are hidden; between the two they fade smoothly.") },
+            } },
+            { id = "stacking", title = L("Положение и ряд", "Position and column"), group = G_MAIN,
+                hint = L("Смещение плашек и столбик при скоплении.", "Plate offset and the column in a crowd."),
+                options = {
+                { "range", "plateOffsetX", L("Смещение X (вправо)", "Offset X (right)"), min = -60, max = 60, step = 1,
+                    default = defaults.plateOffsetX },
+                { "range", "plateOffsetY", L("Смещение Y (вверх)", "Offset Y (up)"), min = -60, max = 60, step = 1,
+                    default = defaults.plateOffsetY },
+                { "toggle", "stackForever", L("Вертикальный ряд при скоплении", "Vertical column when crowded"),
+                    default = defaults.stackForever, apply = cvarApply, width = "full",
+                    tooltip = L("Плашки в одной точке выстраиваются столбиком снизу вверх и не перекрывают друг друга. Штатное раздвигание клиента при этом выключается, чтобы плашки не двигались дважды.",
+                        "Plates gathered at one spot line up in a column from the bottom and never cover each other. The client's own spreading is turned off so plates do not move twice.") },
+                { "range", "stackBehindAlpha", L("Непрозрачность плашек позади", "Opacity of plates behind"),
+                    min = 0.1, max = 1, step = 0.05, default = defaults.stackBehindAlpha, apply = cvarApply,
+                    depends = "stackForever",
+                    tooltip = L("Плашки, поднятые над более близкой в ряду, рисуются прозрачнее. Цель не затрагивается. 1 — без изменений.",
+                        "Plates lifted over a nearer one in the column are drawn fainter. The target is never affected. 1 keeps them as they are.") },
+                { "toggle", "stacking", L("Нативное размещение в стек", "Native stacking"),
+                    default = defaults.stacking, apply = applyCVars, protected = true,
+                    depends = function(get) return not get("stackForever") end },
+                { "range", "verticalSpacing", L("Вертикальный интервал", "Vertical spacing"),
+                    min = 0.5, max = 2, step = 0.05, default = defaults.verticalSpacing, apply = cvarApply,
+                    depends = function(get) return get("stackForever") or (canSpace and get("stacking")) end },
+            } },
+            { id = "click", title = L("Зона клика", "Click area"), group = G_MAIN, options = {
+                { "range", "clickWidth", L("Ширина зоны клика", "Click area width"), min = 20, max = 250, step = 1,
+                    default = defaults.clickWidth,
+                    tooltip = L("Ширина области, по которой плашку можно выбрать кликом и навести курсор, у плашки в полный размер: дальние плашки мельче, и зона у них меньше. Отсчитывается от центра полосы. В бою новый размер применится после боя.",
+                        "Width of the area that selects and hovers the plate, at full plate size: far plates are smaller and so is their area. Centred on the bar. In combat the new size applies after combat.") },
+                { "range", "clickHeight", L("Высота зоны клика", "Click area height"), min = 4, max = 80, step = 1,
+                    default = defaults.clickHeight,
+                    tooltip = L("Высота области клика от нижнего края полосы вверх. Полоса — 14. Имя кликается всегда: если оно выше этой высоты, зона дотягивается до его верха. Меньше — плашки в толпе меньше перекрывают друг друга.",
+                        "Height of the click area from the bottom of the bar up. The bar is 14. The name is always clickable: if it reaches higher, the area reaches its top. Smaller means less overlap in a crowd.") },
+                { "range", "clickExtendDown", L("Зона клика вниз", "Click area below the bar"), min = 0, max = 60, step = 1,
+                    default = defaults.clickExtendDown,
+                    tooltip = L("Зона клика продолжается вниз от полосы на это число пикселей, к модели моба, как в RefinedBlizzPlates. Полоса остаётся на месте. 0 — выключено, по умолчанию 40. Число — для плашки в полный размер: у дальних плашек зона меньше. В паке зоны могут перекрываться, как в RefinedBlizzPlates: между перекрытыми плашками клиент выбирает сам и при повторных кликах может переключаться между ними. В бою новое значение применится после боя. Подбирайте с «Показать зону клика».",
+                        "The click area goes this many pixels down from the bar, towards the mob's model, as in RefinedBlizzPlates. The bar stays in place. 0 turns it off, 40 by default. The value is for a plate at full size: far plates get a smaller area. In a pack the areas may overlap, as in RefinedBlizzPlates: the client picks among overlapping plates itself and may switch between them on repeated clicks. In combat a new value applies after combat. Tune it with \"Show the click area\".") },
+                { "toggle", "clickShowZone", L("Показать зону клика", "Show the click area"), default = defaults.clickShowZone,
+                    tooltip = L("Голубая рамка вокруг области клика каждой плашки, чтобы подобрать размер. Потом выключите.",
+                        "A blue outline around each plate's click area for tuning its size. Turn it off afterwards.") },
+            } },
+            { id = "hover", title = L("Наведение", "Hover"), group = G_MAIN,
+                hint = L("Плашка под курсором.", "The plate under the cursor."), options = {
+                { "toggle", "hoverGlow", L("Ореол плашки под курсором", "Halo on the hovered plate"), default = defaults.hoverGlow,
+                    width = "full", tooltip = L("Мягкий светлый ореол вокруг полосы, на которую наведён курсор. У цели остаётся золотой.",
+                        "A soft light halo around the bar under the cursor. The target keeps its gold halo.") },
+                { "range", "hoverGlowStrength", L("Яркость ореола под курсором", "Hover halo strength"), min = 0, max = 1, step = 0.05,
+                    default = defaults.hoverGlowStrength, depends = "hoverGlow" },
+                { "color", "hoverGlowColour", L("Цвет ореола под курсором", "Hover halo colour"), default = defaults.hoverGlowColour,
+                    depends = "hoverGlow" },
+                { "range", "hoverAlpha", L("Непрозрачность плашки под курсором", "Hovered plate opacity"), min = 0.1, max = 1,
+                    step = 0.05, default = defaults.hoverAlpha,
+                    tooltip = L("Плашка под курсором рисуется с этой непрозрачностью, без затухания по дистанции, вне боя и в ряду.",
+                        "The plate under the cursor is drawn at this opacity, ignoring the distance, out-of-combat and column fades.") },
+                { "range", "hoverScale", L("Увеличение плашки под курсором", "Hovered plate enlargement"), min = 1, max = 1.5,
+                    step = 0.01, default = defaults.hoverScale,
+                    tooltip = L("Множитель к размеру плашки, пока на неё наведён курсор. 1 — без увеличения.",
+                        "Size multiplier while the cursor is over the plate. 1 keeps its size.") },
+            } },
+            { id = "performance", title = L("Производительность", "Performance"), group = G_MAIN, options = {
+                Toggle("crowdSaver", { width = "full" }),
+                { "range", "crowdThreshold", L("Скопление: больше плашек, чем", "Crowded above plates"),
+                    min = 5, max = 60, step = 1, default = defaults.crowdThreshold, depends = "crowdSaver",
+                    tooltip = L("Если на экране больше плашек, спокойные (без каста, угрозы и не цель) обновляются 5 раз в секунду вместо 20. Цель, наведение, касты и угроза — всегда без задержки.",
+                        "With more plates on screen, quiet ones (no cast, no threat, not the target) refresh 5 times a second instead of 20. Target, hover, casts and threat always refresh at full rate.") },
+            } },
+            { id = "topEdge", title = L("У верхнего края", "At the top edge"), group = G_MAIN,
+                hint = L("Высокие мобы, чья плашка ушла за верх экрана.", "Tall mobs whose plate went over the top of the screen."),
+                description = L("Клиент прячет плашку, как только точка над головой моба уходит за верх экрана (так "
+                    .. "бывает у высоких мобов), и вернуть её нельзя. Вместо неё аддон рисует свою: у цели — "
+                    .. "полноценную плашку под краем, у остальных мобов в бою — короткие метки. Проверка: /wfn top.",
+                    "The client hides a plate as soon as the point over the mob's head leaves the top of the screen (tall "
+                    .. "mobs) and it cannot be brought back. The addon draws its own instead: a full plate under the edge "
+                    .. "for the target, short markers for other mobs in combat. Check: /wfn top."),
+                options = {
+                { "toggle", "edgeTarget", L("Своя плашка цели у верхнего края", "Own target plate at the top edge"),
+                    default = defaults.edgeTarget, width = "full",
+                    tooltip = L("Там, где плашка цели была в последний раз; если вы отвернулись от цели или её "
+                        .. "плашки не было видно с момента выбора — в центре верхнего края: "
+                        .. "здоровье, имя, метка рейда, каст и дебаффы цели (под полосой, по фильтру и размеру "
+                        .. "аур плашек). Только у враждебных и нейтральных целей. Пропадает, когда клиент снова показывает "
+                        .. "плашку, цель меняется или умирает.",
+                        "Where the target's plate was last seen; in the middle of the top edge once you turn away from "
+                        .. "the target or when its plate was never seen since you picked it: health, name, raid "
+                        .. "mark, cast and debuffs of the target (under the bar, with the plates' aura filter and size). Goes "
+                        .. "when the client shows the plate again, the target changes or dies. Hostile and neutral targets "
+                        .. "only.") },
+                { "toggle", "edgeMarkers", L("Метки мобов за верхним краем (в бою)", "Markers of mobs over the top edge (in combat)"),
+                    default = defaults.edgeMarkers, width = "full",
+                    tooltip = L("Стрелка, метка рейда и имя враждебного моба, чья плашка ушла за верх. Здоровья нет: "
+                        .. "у мобов без цели и наведения клиент его не даёт. Держится 6 с, пропадает раньше, если "
+                        .. "плашка вернулась или моб умер, и после боя.",
+                        "An arrow, the raid mark and the name of a hostile mob whose plate went over the top. No health: "
+                        .. "the client gives none for mobs that are not targeted or hovered. Stays 6 s, goes sooner when "
+                        .. "the plate is back or the mob dies, and after combat.") },
+            } },
+            { id = "bar", title = L("Размеры и текстура", "Size and texture"), group = G_BAR, options = {
+                Media("barTexture", "statusbar", L("Текстура здоровья", "Health texture"), defaults),
+                Range("widthEnemy"), Range("widthFriend"), Range("heightEnemy"), Range("heightFriend"),
+                Range("outerLine"), Range("frameThickness"),
+            } },
+            { id = "colours", title = L("Цвет полосы", "Bar colour"), group = G_BAR, options = {
+                { "toggle", "classColourEnemy", L("Цвет класса у врагов", "Class colours on enemies"),
+                    default = defaults.classColourEnemy, apply = cvarApply,
+                    tooltip = L("Полоса здоровья вражеских игроков в цвет класса.", "Enemy player health bars in class colours.") },
+                { "toggle", "classColourFriend", L("Цвет класса у союзников", "Class colours on allies"),
+                    default = defaults.classColourFriend, apply = cvarApply },
+                Check("threatColour", { width = "full" }),
+            } },
+            { id = "glow", title = L("Ореолы", "Halos"), group = G_BAR,
+                hint = L("Золотой ореол цели и ореол дружественных игроков.", "The gold target halo and the friendly player halo."),
+                options = {
+                Check("targetGlow"), Range("targetGlowStrength", { depends = "targetGlow" }),
+                Check("sideGlow"), Range("sideGlowStrength", { depends = "sideGlow" }),
+                Colour("sideGlowFriend", { depends = "sideGlow" }),
+                Range("glowSize"), Choice("glowBlend"),
+            } },
+            { id = "name", title = L("Имя", "Name"), group = G_TEXT, options = {
+                Media("nameFont", "font", L("Шрифт имени", "Name font"), defaults),
+                Choice("nameOutline"),
+                Range("nameSizeEnemy"), Range("nameSizeFriend"),
+                Choice("nameColour"), Colour("nameTextColour"),
+                { "toggle", "nameReactionColour", L("Имена NPC по отношению", "NPC names by reaction"),
+                    default = defaults.nameReactionColour,
+                    tooltip = L("Как в оригинале: дружественные NPC — зелёным, нейтральные — жёлтым. Имена враждебных не меняются.",
+                        "As in the original: friendly NPCs green, neutral yellow. Hostile names keep their colour.") },
+                Choice("namePlace"), Choice("nameAlign"),
+                Range("nameLift"), Range("nameX"), Range("nameMaxLetters"),
+                { "toggle", "groupNameGlow", L("Свечение имён группы и рейда", "Party and raid name glow"),
+                    default = defaults.groupNameGlow, width = "full",
+                    tooltip = L("Имя игрока из вашей группы светится цветом чата группы, из рейда — цветом чата рейда "
+                        .. "(в рейде ваша подгруппа — цветом группы). Цвета берутся из настроек чата. Проверка: /wfn group.",
+                        "Names of players in your party glow in the party chat colour, raid members in the raid chat "
+                        .. "colour (in a raid your own subgroup uses the party colour). Colours follow the chat settings. "
+                        .. "Check: /wfn group.") },
+                { "range", "groupNameGlowStrength", L("Яркость свечения имён", "Name glow strength"), min = 0, max = 1,
+                    step = 0.05, default = defaults.groupNameGlowStrength, depends = "groupNameGlow" },
+            } },
+            { id = "subtitles", title = L("Подписи и «только имя»", "Subtitles and name only"), group = G_TEXT,
+                hint = L("Титулы NPC, гильдии игроков и плашки без полосы.", "NPC titles, player guilds and plates without a bar."),
+                options = {
+                { "toggle", "npcTitles", L("Титул NPC под именем", "NPC title under the name"), default = defaults.npcTitles,
+                    tooltip = L("Что продаёт торговец, чему учит учитель, «Распорядитель полётов» и т. п. — как на плашках оригинальной игры.",
+                        "What a merchant sells, what a trainer teaches, flight masters and so on, as on the original game plates.") },
+                { "toggle", "playerGuilds", L("Гильдия игрока под именем", "Player guild under the name"), default = defaults.playerGuilds },
+                { "range", "subtitleSize", L("Размер подписи", "Subtitle size"), min = 6, max = 18, step = 1,
+                    default = defaults.subtitleSize, depends = function(get) return get("npcTitles") or get("playerGuilds") end },
+                { "toggle", "friendlyNPCNameOnly", L("Дружественные NPC: только имя", "Friendly NPCs: name only"),
+                    default = defaults.friendlyNPCNameOnly, width = "full",
+                    tooltip = L("Скрывает полосу здоровья дружественных NPC (торговцы, стража, учителя) и оставляет имя с титулом.",
+                        "Hides friendly NPC health bars (merchants, guards, trainers) and keeps the name and title.") },
+                { "toggle", "friendlyNameOnly", L("Союзные игроки: только имя", "Allied players: name only"),
+                    default = defaults.friendlyNameOnly, width = "full",
+                    tooltip = L("Скрывает полосу здоровья дружественных игроков и оставляет имя (в цвет класса, если он включён).",
+                        "Hides friendly player health bars and keeps the name (class coloured when class colours are on).") },
+            } },
+            { id = "cast", title = L("Полоса каста", "Cast bar"), group = G_TEXT, options = {
+                Check("cast", { width = "full" }),
+                Media("castTexture", "statusbar", L("Текстура каста", "Cast texture"), defaults, { depends = "cast" }),
+                Range("castWidthEnemy", { depends = "cast" }), Range("castWidthFriend", { depends = "cast" }),
+                Range("castHeightEnemy", { depends = "cast" }), Range("castHeightFriend", { depends = "cast" }),
+                Range("castX", { depends = "cast" }), Range("castY", { depends = "cast" }),
+            } },
+            { id = "castText", title = L("Текст и иконка каста", "Cast text and icon"), group = G_TEXT, depends = "cast",
+                options = {
+                Media("castFont", "font", L("Шрифт каста", "Cast font"), defaults),
+                Range("castTextSize"), Choice("castTextPlace"), Choice("castTextAlign"),
+                Check("castIcon"), Range("castIconSize", { depends = function(get) return get("cast") and get("castIcon") end }),
+            } },
+            { id = "castColours", title = L("Цвета каста", "Cast colours"), group = G_TEXT, depends = "cast",
+                hint = L("Цвет по готовности вашего прерывания.", "Colour by the readiness of your interrupt."), options = {
+                Check("castColour", { width = "full" }),
+                Colour("castColourOpen", { depends = function(get) return get("cast") and get("castColour") end }),
+                Colour("castColourBusy", { depends = function(get) return get("cast") and get("castColour") end }),
+                Colour("castColourShut"),
+            } },
+            { id = "auras", title = L("Значки аур", "Aura icons"), group = G_AURA,
+                description = L("Ауры видны только на плашках цели и под курсором: у остальных плашек клиент 3.3.5 их не даёт.",
+                    "Auras show only on the target and mouseover plates: the 3.3.5 client gives none for other plates."),
+                options = {
+                AuraRange("auraCount", { tooltip = L("Сколько значков в ряду. Сначала идут дебаффы, оставшиеся места занимают баффы.",
+                    "Icons in the row. Debuffs come first and buffs take the places left.") }),
+                AuraRange("auraSize"), AuraRange("auraGap"), AuraRange("auraOffsetX"), AuraRange("auraOffsetY"),
+            } },
+            { id = "auraFilter", title = L("Фильтр аур", "Aura filter"), group = G_AURA, options = {
+                { "toggle", "auraDebuffs", L("Показывать дебаффы", "Show debuffs"), default = defaults.auraDebuffs },
+                { "toggle", "auraBuffs", L("Показывать баффы", "Show buffs"), default = defaults.auraBuffs },
+                { "toggle", "auraMine", L("Мои дебаффы", "My debuffs"), default = defaults.auraMine, depends = "auraDebuffs",
+                    tooltip = L("Наложенные вами, вашим питомцем или транспортом.", "Cast by you, your pet or your vehicle.") },
+                { "toggle", "auraOthers", L("Чужие дебаффы", "Other debuffs"), default = defaults.auraOthers,
+                    depends = "auraDebuffs", tooltip = L("Выключите вместе с включёнными «Моими», чтобы видеть только свои.",
+                        "Turn off with “My debuffs” on to see only your own.") },
+                { "toggle", "auraOthersClass", L("Чужие — только моего класса", "Others — my class only"),
+                    default = defaults.auraOthersClass, width = "full",
+                    depends = function(get) return get("auraDebuffs") and get("auraOthers") end,
+                    tooltip = L("Дебаффы других игроков вашего класса. Если заклинателя не видно, считается дебафф, который вы умеете накладывать сами.",
+                        "Debuffs from other players of your class. When the caster is unknown, a debuff you can cast yourself counts.") },
+            } },
+            { id = "auraTimer", title = L("Таймер аур", "Aura timer"), group = G_AURA, options = {
+                { "select", "auraTimerAnimation", L("Анимация таймера", "Timer animation"), values = modes,
+                    default = "forever", width = "full", tooltip = L("Заливка с яркой линией затемняет прошедшую часть по часовой стрелке.",
+                        "The radial fill darkens the elapsed part clockwise, led by a bright edge.") },
+                { "toggle", "auraTimerText", L("Показывать таймер", "Show the timer"), default = defaults.auraTimerText,
+                    width = "full", tooltip = L("Цифры оставшегося времени на значках аур. Анимации работают и без них.",
+                        "Remaining-time numbers on aura icons. The animations work without them.") },
+                { "select", "auraTimerFont", L("Шрифт таймера", "Timer font"), values = timerFonts, default = defaults.auraTimerFont,
+                    depends = "auraTimerText" },
+                { "select", "auraTimerOutline", L("Обводка таймера", "Timer outline"), default = defaults.auraTimerOutline,
+                    depends = "auraTimerText",
+                    values = { { "none", L("нет", "none") }, { "thin", L("тонкая", "thin") }, { "thick", L("толстая", "thick") } } },
+                { "range", "auraTimerSize", L("Размер таймера (0 = авто)", "Timer size (0 = auto)"), min = 0, max = 24, step = 1,
+                    default = defaults.auraTimerSize, depends = "auraTimerText" },
+                { "color", "auraTimerColour", L("Цвет таймера", "Timer colour"), default = defaults.auraTimerColour,
+                    depends = "auraTimerText" },
+            } },
+            { id = "boxes", title = L("Боксы", "Boxes"), group = G_BOX,
+                description = L("Бокс уровня, дракон элиты и боксы других аддонов. Боксы перетаскиваются мышью на плашке "
+                    .. "в предпросмотре.", "The level box, the elite dragon and the boxes of other addons. Boxes are "
+                    .. "dragged on a plate in the preview."), options = {
+                Check("level"), Toggle("showEliteDragon"),
+                { "custom", build = BuildBoxEditor, refresh = function(holder)
+                    if holder.refreshBoxes then holder.refreshBoxes() end
                 end },
             } },
-            { title = L("Видимость и расположение", "Visibility and positioning"), options = visibility },
-            { title = L("Игроки", "Players"), options = players },
-            { title = L("Ауры", "Auras"), options = auras },
-            { title = L("Фильтр аур", "Aura filter"), options = filters },
-            { title = L("Таймер аур", "Aura timer"), options = timer },
-            { title = L("Боксы", "Boxes"), options = { { "custom", build = BuildBoxes } } },
-            { title = L("Оформление", "Appearance"), options = appearance },
-            { title = L("Размеры", "Dimensions"), options = Ranges(numbers) },
         },
     })
 end
@@ -701,57 +943,28 @@ function wfn.Preview(side)
     wfn.Print(wfn.previewing and L("Предпросмотр включён", "Preview on") or L("Предпросмотр выключен", "Preview off"))
 end
 
-local perf, scans, total, worst, frames, since = nil, 0, 0, 0, 0, 0
-wfn.Clock = debugprofilestop or function() return GetTime() * 1000 end
-local report = L("Нет замеров. Включите /wfn perf.", "No samples yet. Start /wfn perf.")
-
-function wfn.RecordPerf(start, count)
-    local cost = wfn.Clock() - start
-    scans, total, worst, frames = scans + 1, total + cost, math.max(worst, cost), count
-    local now = GetTime()
-    if now - since < 1 then return end
-    report = (L("Плашки %d, циклы %d, среднее %.3f мс, пик %.3f мс", "Plates %d, scans %d, mean %.3f ms, peak %.3f ms"))
-        :format(frames, scans, total / scans, worst)
-    perf.text:SetText(report)
-    scans, total, worst, since = 0, 0, 0, now
-end
-
-local function TogglePerf()
-    if not perf then
-        perf = CreateFrame("Frame", nil, UIParent)
-        perf:SetSize(420, 26)
-        perf:SetPoint("TOP", UIParent, "TOP", 0, -100)
-        perf:SetFrameStrata("DIALOG")
-        perf.text = Label(perf, "WoW Forever Nameplates", 4, -4)
-        perf:Hide()
-    end
-    wfn.profile = not perf:IsShown()
-    wfn.Visible(perf, wfn.profile)
-    scans, total, worst, since = 0, 0, 0, GetTime()
+-- A command typed in the Russian layout ("зкумшуц" for "preview"; 2026-12-03 the user got only the help line) is
+-- read by its keys: every Cyrillic letter becomes the letter of the same key (ui.KeyLayout).
+function wfn.SlashLatin(text)
+    local layout = ui.KeyLayout
+    if not layout or not layout.Normalize or not text:find("[\128-\255]") then return text end
+    return (text:gsub("[%z\1-\127\194-\244][\128-\191]*", function(char)
+        if #char == 1 then return char end
+        local key = layout.Normalize(char)
+        return key ~= char and key:lower() or char
+    end))
 end
 
 function wfn.RegisterSlash()
     SLASH_WOWFOREVERNAMEPLATES1 = "/wfn"
     SlashCmdList.WOWFOREVERNAMEPLATES = function(input)
-        local cmd, arg = (input or ""):lower():match("^%s*(%S*)%s*(%S*)")
+        local cmd, arg = wfn.SlashLatin((input or ""):lower()):match("^%s*(%S*)%s*(%S*)")
         if cmd == "preview" then wfn.Preview(arg)
-        elseif cmd == "boxes" then
-            for _, id in ipairs(wfn.order) do
-                local spec = wfn.specs[id]
-                wfn.Print(id .. " — " .. spec.owner .. " / " .. spec.side .. (API:IsBoxEnabled(id) and " [+]" or " [-]"))
-            end
-        elseif (cmd == "perf" or cmd == "cost") and arg == "dump" then wfn.Print(report)
-        elseif cmd == "perf" or cmd == "cost" then TogglePerf()
-        elseif cmd == "class" and wfn.DebugClasses then wfn.DebugClasses()
-        elseif cmd == "check" then
-            local hostVersion = GetAddOnMetadata and GetAddOnMetadata(addonName, "Version")
-            wfn.Print(L("Сканер WorldFrame активен", "WorldFrame scanner active") .. " — " .. API.Version
-                .. (hostVersion and " (Forever UI " .. hostVersion .. ")" or ""))
-            local unavailable = L("недоступно", "unavailable")
-            wfn.Print("nameplateAllowOverlap=" .. (GetCVar("nameplateAllowOverlap") or unavailable)
-                .. ", nameplateOverlapV=" .. (GetCVar("nameplateOverlapV") or unavailable)
-                .. ", nameplateMaxDistance=" .. (GetCVar("nameplateMaxDistance") or GetCVar("nameplateDistance") or unavailable))
         elseif cmd == "" then wfn.OpenOptions()
-        else wfn.Print("/wfn: preview [friend|enemy], boxes, check, class, perf [dump]") end
+        else
+            -- Says what it did not know, so a typo or the wrong layout shows (2026-12-03).
+            wfn.Print(L("неизвестная команда", "unknown command") .. " \"" .. tostring(input) .. "\". "
+                .. "/wfn: preview [friend|enemy]")
+        end
     end
 end

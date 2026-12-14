@@ -48,6 +48,22 @@ function PRD.DB()
             if t.prdTexture == 2 then t.prdTexture = 1 end
             t.prdStockTexture = true
         end
+        if type(t) == "table" and not t.prdForeverStyleV1 then
+            t.prdShowAuras = false
+            if t.prdPowerGap == -1 or t.prdPowerGap == nil then t.prdPowerGap = 2 end
+            if t.prdPowerHeight == 8 or t.prdPowerHeight == nil then t.prdPowerHeight = 11 end
+            if t.prdClassHeight == 9 or t.prdClassHeight == nil then t.prdClassHeight = 18 end
+            if t.prdCellGap == 2 or t.prdCellGap == nil then t.prdCellGap = 4 end
+            t.prdForeverStyleV1 = true
+        end
+        if type(t) == "table" and not t.prdForeverStyleV2 then
+            if t.prdPowerHeight == 11 or t.prdPowerHeight == 8 or t.prdPowerHeight == nil then
+                t.prdPowerHeight = t.prdHealthHeight or 14
+            end
+            if t.prdHealthText == "both" or t.prdHealthText == nil then t.prdHealthText = "split" end
+            if t.prdPowerText == "current" or t.prdPowerText == nil then t.prdPowerText = "split" end
+            t.prdForeverStyleV2 = true
+        end
     end
     if not s.prdPerSpec then return profiles.shared end
     local group = PRD.TalentGroup()
@@ -281,8 +297,24 @@ local function shown(region, visible)
     if visible then region:Show() else region:Hide() end
 end
 
+local MID_ART = "Interface\\AddOns\\ForeverUI\\Art\\MidCast\\"
+local FOREVER_FILL = "Interface\\AddOns\\ForeverUI\\Media\\statusbar\\Forever-StatBar"
+local COMBO_ART = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Combo-Points"
+local RUNE_ART = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Runes"
+local RUNE_RING = "Interface\\PlayerFrame\\UI-PlayerFrame-Deathknight-Ring"
+local RUNE_UVS = {
+    [1] = { 1 / 128, 18 / 128, 1 / 32, 27 / 32 },   -- Blood
+    [2] = { 97 / 128, 114 / 128, 1 / 32, 27 / 32 }, -- Unholy
+    [3] = { 65 / 128, 82 / 128, 1 / 32, 27 / 32 },  -- Frost
+    [4] = { 33 / 128, 50 / 128, 1 / 32, 28 / 32 },  -- Death
+}
+
 local function fontPath() return ui.MediaPath and ui.MediaPath("font", C("prdFont") or 1, true) or STANDARD_TEXT_FONT end
-local function barPath() return ui.MediaPath and ui.MediaPath("statusbar", C("prdTexture") or 2, true) or WHITE end
+local function barPath()
+    local tex = C("prdTexture") or 1
+    if tex == 1 then return FOREVER_FILL end
+    return ui.MediaPath and ui.MediaPath("statusbar", tex, true) or FOREVER_FILL
+end
 
 local function setFont(text, size)
     local outline = C("prdFontOutline")
@@ -349,7 +381,19 @@ local function newGlow(parent, size)
 end
 
 -- Aura strip -------------------------------------------------------------------------------------
-local auraStrip = CreateFrame("Frame", nil, root)
+-- The strip lives in its own holder (child of UIParent, shown and scaled with root) so it can keep its
+-- opacity while the rest of the panel fades at full health and power (prdAuraKeepVisible). 3.3.5 has no
+-- SetIgnoreParentAlpha, so a child of root could never be more opaque than root itself.
+local auraHolder = CreateFrame("Frame", nil, UIParent)
+auraHolder:SetFrameStrata("MEDIUM")
+auraHolder:SetAllPoints(root)
+auraHolder:SetAlpha(0)
+auraHolder:Hide()
+PRD.auraHolder = auraHolder
+root:HookScript("OnShow", function() auraHolder:Show() end)
+root:HookScript("OnHide", function() auraHolder:Hide() end)
+hooksecurefunc(root, "SetScale", function(_, scale) auraHolder:SetScale(scale) end)   -- Edit Mode scales root too
+local auraStrip = CreateFrame("Frame", nil, auraHolder)
 auraStrip:SetHeight(24)
 local auraIcons = {}
 PRD.auraIcons = auraIcons
@@ -375,7 +419,7 @@ local function auraIcon(index)
     icon.count = newText(top)
     icon.count:SetPoint("TOPRIGHT", icon, "TOPRIGHT", -1, -1)
     icon.glow = newGlow(icon, 2)
-    icon:EnableMouse(PRD.mouseOn or false)
+    icon:EnableMouse(PRD.auraMouseOn or false)
     icon:SetScript("OnEnter", function(self)
         if not self.auraIndex and not self.spellId then return end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -392,7 +436,50 @@ local function auraIcon(index)
 end
 
 -- Health ------------------------------------------------------------------------------------------
+local function applyChamferChrome(holder)
+    if holder.SetBackdrop then holder:SetBackdrop(nil) end
+    holder.bar:ClearAllPoints()
+    holder.bar:SetPoint("TOPLEFT", 1, -1)
+    holder.bar:SetPoint("BOTTOMRIGHT", -1, 1)
+
+    local under = CreateFrame("Frame", nil, holder)
+    under:SetFrameLevel(max(0, holder:GetFrameLevel() - 1))
+    under:SetAllPoints(holder)
+    local track = under:CreateTexture(nil, "BACKGROUND")
+    track:SetTexture(MID_ART .. "uicastingbar-backgrounds")
+    track:SetTexCoord(0, 420 / 512, 59 / 128, 83 / 128)
+    track:SetVertexColor(0.22, 0.20, 0.18, 0.95)
+    track:SetPoint("TOPLEFT", -1, 1)
+    track:SetPoint("BOTTOMRIGHT", 1, -1)
+
+    local sheen = holder.bar:CreateTexture(nil, "ARTWORK")
+    sheen:SetTexture(WHITE)
+    sheen:SetHeight(1)
+    sheen:SetPoint("TOPLEFT", holder.bar, "TOPLEFT", 1, -1)
+    sheen:SetPoint("TOPRIGHT", holder.bar, "TOPRIGHT", -1, -1)
+    sheen:SetVertexColor(1, 1, 1, 0.16)
+
+    local top = CreateFrame("Frame", nil, holder)
+    top:SetFrameLevel(holder:GetFrameLevel() + 3)
+    top:SetAllPoints(holder)
+    local rim = top:CreateTexture(nil, "OVERLAY")
+    rim:SetTexture(MID_ART .. "uicastingbarborder-atlas")
+    rim:SetTexCoord(0, 428 / 512, 0, 0.0625)
+    rim:SetVertexColor(1.0, 0.90, 0.74, 1.0)
+    rim:SetPoint("TOPLEFT", -2, 2)
+    rim:SetPoint("BOTTOMRIGHT", 2, -2)
+
+    holder.text:SetParent(top)
+    holder.text:SetDrawLayer("OVERLAY")
+    holder.pctText = newText(top)
+    holder.pctText:SetPoint("RIGHT", holder.bar, "RIGHT", -5, 0)
+    if holder.pctText.SetJustifyH then holder.pctText:SetJustifyH("RIGHT") end
+    holder.pctText:Hide()
+    holder.rim = rim
+end
+
 local health = newBar(root, true)
+applyChamferChrome(health)
 PRD.health = health
 health.heal = health.bar:CreateTexture(nil, "ARTWORK")
 health.heal:SetTexture(WHITE)
@@ -406,6 +493,7 @@ health.text:SetDrawLayer("OVERLAY")
 
 -- Power -------------------------------------------------------------------------------------------
 local power = newBar(root, true)
+applyChamferChrome(power)
 PRD.power = power
 power.spark = power.bar:CreateTexture(nil, "OVERLAY")
 power.spark:SetTexture("Interface\\CastingBar\\UI-CastingBar-Spark")
@@ -414,6 +502,7 @@ power.spark:SetWidth(10)
 power.spark:Hide()
 
 local druidMana = newBar(root, true)
+applyChamferChrome(druidMana)
 PRD.druidMana = druidMana
 druidMana.text:Hide()
 
@@ -431,12 +520,56 @@ local function cell(index)
     local c = cells[index]
     if c then return c end
     c = newBar(classFrame, false)
-    c.icon = c.bar:CreateTexture(nil, "ARTWORK")
+    if c.SetBackdrop then c:SetBackdrop(nil) end
+    c.bar:SetAlpha(0)
+    c.orbSocket = c:CreateTexture(nil, "BACKGROUND")
+    c.orbSocket:SetTexture(COMBO_ART)
+    c.orbSocket:SetTexCoord(1 / 64, 25 / 64, 1 / 32, 25 / 32)
+    c.orbSocket:SetAllPoints(c)
+
+    c.orbGem = c:CreateTexture(nil, "ARTWORK")
+    c.orbGem:SetTexture(COMBO_ART)
+    c.orbGem:SetTexCoord(32 / 64, 48 / 64, 1 / 32, 18 / 32)
+    c.orbGem:SetPoint("CENTER", c, "CENTER", 0, 0)
+    c.orbGem:Hide()
+
+    c.runeIcon = c:CreateTexture(nil, "ARTWORK")
+    c.runeIcon:SetTexture(RUNE_ART)
+    c.runeIcon:SetPoint("CENTER", c, "CENTER", 0, 0)
+    c.runeIcon:Hide()
+
+    c.icon = c:CreateTexture(nil, "ARTWORK")
     c.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    c.icon:SetPoint("CENTER", c, "CENTER", 0, 0)
     c.icon:Hide()
-    c.glow = newGlow(c, 1)
+
+    c.cooldown = CreateFrame("Cooldown", nil, c, "CooldownFrameTemplate")
+    c.cooldown:SetAllPoints(c)
+    if c.cooldown.SetDrawEdge then c.cooldown:SetDrawEdge(false) end
+    c.cooldown.noCooldownCount = true
+    c.cooldown:Hide()
+
+    c.orbRing = c:CreateTexture(nil, "OVERLAY")
+    c.orbRing:SetTexture(RUNE_RING)
+    c.orbRing:SetPoint("TOPLEFT", -2, 2)
+    c.orbRing:SetPoint("BOTTOMRIGHT", 2, -2)
+    c.orbRing:Hide()
+
+    local top = CreateFrame("Frame", nil, c)
+    top:SetAllPoints(c)
+    top:SetFrameLevel(c.cooldown:GetFrameLevel() + 2)
+    c.text:SetParent(top)
     c.text:ClearAllPoints()
-    c.text:SetPoint("CENTER", c.bar, "CENTER", 0, 0)
+    c.text:SetPoint("CENTER", c, "CENTER", 0, 0)
+
+    c.glow = newGlow(c, 1)
+    if c.glow.SetBackdrop then c.glow:SetBackdrop(nil) end
+    c.glowTex = c.glow:CreateTexture(nil, "OVERLAY")
+    c.glowTex:SetTexture(COMBO_ART)
+    c.glowTex:SetTexCoord(32 / 64, 48 / 64, 1 / 32, 18 / 32)
+    c.glowTex:SetBlendMode("ADD")
+    c.glowTex:SetAllPoints(c)
+
     c:EnableMouse(false)
     c:SetScript("OnEnter", function(self)
         if self.totemSlot and GameTooltip.SetTotem then
@@ -536,7 +669,29 @@ function PRD.ColorHealth(fraction)
         r, g, b = PRD.ClassColor()
     end
     health.bar:SetStatusBarColor(r, g, b)
-    health.bar.bg:SetVertexColor(r * 0.2, g * 0.2, b * 0.2, 0.85)
+    health.bar.bg:SetVertexColor(r * 0.14, g * 0.14, b * 0.14, 0.88)
+end
+
+local function applyBarText(holder, mode, cur, most)
+    if mode == "none" or not most or most <= 0 then
+        holder.text:SetText("")
+        if holder.pctText then holder.pctText:SetText(""); holder.pctText:Hide() end
+        return
+    end
+    if mode == "split" and holder.pctText then
+        holder.text:ClearAllPoints()
+        holder.text:SetPoint("LEFT", holder.bar, "LEFT", 5, 0)
+        holder.text:SetText(tostring(floor((cur or 0) + 0.5)))
+        holder.pctText:ClearAllPoints()
+        holder.pctText:SetPoint("RIGHT", holder.bar, "RIGHT", -5, 0)
+        holder.pctText:SetText(floor((cur or 0) / most * 100 + 0.5) .. "%")
+        holder.pctText:Show()
+        return
+    end
+    holder.text:ClearAllPoints()
+    holder.text:SetPoint("CENTER", holder.bar, "CENTER", 0, 0)
+    holder.text:SetText(PRD.FormatValue(mode, cur, most))
+    if holder.pctText then holder.pctText:SetText(""); holder.pctText:Hide() end
 end
 
 function PRD.UpdateHealth()
@@ -545,7 +700,7 @@ function PRD.UpdateHealth()
     local bar = health.bar
     PRD.SetBarTarget(bar, fraction)
     PRD.ColorHealth(fraction)
-    health.text:SetText(PRD.FormatValue(C("prdHealthText") or "both", cur, most))
+    applyBarText(health, C("prdHealthText") or "split", cur, most)
     -- Incoming heals and shields sit on the missing part, anchored to the fill's right edge.
     local width = bar:GetWidth() or 0
     local missing = 1 - bar.target
@@ -626,8 +781,8 @@ function PRD.UpdatePower()
     local r, g, b = color[1], color[2], color[3]
     if C("prdPowerColorMode") == "custom" then r, g, b = rgb(C("prdPowerColor"), color) end
     bar:SetStatusBarColor(r, g, b)
-    bar.bg:SetVertexColor(r * 0.2, g * 0.2, b * 0.2, 0.85)
-    power.text:SetText(PRD.FormatValue(C("prdPowerText") or "current", cur, most))
+    bar.bg:SetVertexColor(r * 0.14, g * 0.14, b * 0.14, 0.88)
+    applyBarText(power, C("prdPowerText") or "split", cur, most)
     state.powerRest = PRD.PowerAtRest(kind, cur, most)
     PRD.UpdateDruidMana()
     PRD.Evaluate()
@@ -648,7 +803,7 @@ function PRD.UpdateDruidMana()
     PRD.SetBarTarget(bar, most > 0 and cur / most or 0)
     local c = PRD.powerColors[0]
     bar:SetStatusBarColor(c[1], c[2], c[3])
-    bar.bg:SetVertexColor(c[1] * 0.2, c[2] * 0.2, c[3] * 0.2, 0.85)
+    bar.bg:SetVertexColor(c[1] * 0.14, c[2] * 0.14, c[3] * 0.14, 0.88)
     state.druidRest = most <= 0 or cur >= most
 end
 
@@ -730,21 +885,26 @@ local testTotems = { { 3599, 0.8 }, { 8075, 0.55 }, { 5675, 0.3 }, { 8512, 0.9 }
 
 local function layoutCells(count)
     local width = C("prdWidth") or classFrame:GetWidth() or 0
-    local gap = C("prdCellGap") or 2
-    local w = count > 0 and (width - gap * (count - 1)) / count or 0
+    local sz = max(14, min(28, C("prdClassHeight") or 18))
+    local gap = max(2, C("prdCellGap") or 4)
+    local totalW = count > 0 and (count * sz + gap * (count - 1)) or 0
+    local startX = floor((width - totalW) / 2 + 0.5)
     for i = 1, #cells do
         local c = cells[i]
         if i <= count then
             c:ClearAllPoints()
-            -- Pinned to the row at the top and the bottom: the cell never leaves the class row.
-            c:SetPoint("TOPLEFT", classFrame, "TOPLEFT", (i - 1) * (w + gap), 0)
-            c:SetPoint("BOTTOMLEFT", classFrame, "BOTTOMLEFT", (i - 1) * (w + gap), 0)
-            c:SetWidth(max(1, w))
+            c:SetPoint("LEFT", classFrame, "LEFT", startX + (i - 1) * (sz + gap), 0)
+            c:SetSize(sz, sz)
+            c.orbGem:SetSize(sz * 0.68, sz * 0.72)
             c:Show()
         else
             c:Hide()
         end
         c.totemSlot = nil
+        c.orbGem:Hide()
+        c.runeIcon:Hide()
+        c.orbRing:Hide()
+        c.cooldown:Hide()
         c.icon:Hide()
         c.text:SetText("")
         c.glow:Hide()
@@ -760,10 +920,25 @@ function PRD.UpdateCombo()
     local mr, mg, mb = rgb(C("prdComboMaxColor"), { 1, 0.35, 0.15 })
     for i = 1, 5 do
         local c = cells[i]
-        c.bar:SetValue(i <= points and 1 or 0)
+        local active = i <= points
+        c.bar:SetValue(active and 1 or 0)
         if full then c.bar:SetStatusBarColor(mr, mg, mb) else c.bar:SetStatusBarColor(r, g, b) end
         c.bar.bg:SetVertexColor(0.12, 0.12, 0.12, 0.8)
-        if full then c.glow:SetBackdropBorderColor(mr, mg, mb, 0.8) end
+        c.orbSocket:SetVertexColor(active and 1 or 0.55, active and 1 or 0.55, active and 1 or 0.55, 1)
+        if active then
+            if full then
+                c.orbGem:SetVertexColor(mr, mg, mb, 1)
+            else
+                c.orbGem:SetVertexColor(r, g, b, 1)
+            end
+            c.orbGem:Show()
+        else
+            c.orbGem:Hide()
+        end
+        if full then
+            c.glow:SetBackdropBorderColor(mr, mg, mb, 0.8)
+            c.glowTex:SetVertexColor(mr, mg, mb, 0.55)
+        end
         shown(c.glow, full)
     end
 end
@@ -774,17 +949,22 @@ function PRD.UpdateRunes()
     local now = GetTime()
     local busy = false
     local showTimer = C("prdRuneTimer")
+    local sz = max(14, min(28, C("prdClassHeight") or 18))
+    local rh = sz * 0.72
+    local rw = rh * (17 / 26)
     for i = 1, 6 do
         local slot = order[i]
         local c = cells[i]
-        local kind, progress, ready
+        local kind, progress, ready, rStart, rDur
         if PRD.test then
             local t = testRunes[slot]
             kind, progress, ready = t[1], t[2], t[3]
+            if not ready then rStart, rDur = now - progress * 10, 10 end
         else
             kind = GetRuneType and GetRuneType(slot) or 1
             local start, duration, isReady = GetRuneCooldown(slot)
             ready = isReady
+            rStart, rDur = start, duration
             progress = 0
             if not isReady and start and duration and duration > 0 then
                 progress = max(0, min(1, (now - start) / duration))
@@ -792,14 +972,31 @@ function PRD.UpdateRunes()
             end
         end
         local color = PRD.runeColors[kind] or PRD.runeColors[1]
+        c.orbSocket:SetVertexColor(0.22, 0.22, 0.25, 0.95)
+        local uv = RUNE_UVS[kind] or RUNE_UVS[1]
+        c.runeIcon:SetTexCoord(uv[1], uv[2], uv[3], uv[4])
+        c.runeIcon:SetSize(rw, rh)
+        c.runeIcon:Show()
+        c.orbRing:Show()
         if ready then
             c.bar:SetValue(1)
             c.bar:SetStatusBarColor(color[1], color[2], color[3])
+            c.runeIcon:SetVertexColor(1, 1, 1, 1)
+            c.orbRing:SetVertexColor(color[1], color[2], color[3], 1)
+            c.cooldown:Hide()
             c.text:SetText("")
         else
             busy = true
             c.bar:SetValue(progress)
             c.bar:SetStatusBarColor(color[1] * 0.55, color[2] * 0.55, color[3] * 0.55)
+            c.runeIcon:SetVertexColor(0.45, 0.45, 0.45, 0.85)
+            c.orbRing:SetVertexColor(color[1] * 0.45, color[2] * 0.45, color[3] * 0.45, 0.85)
+            if rStart and rDur and rDur > 0 and c.cooldown.SetCooldown then
+                c.cooldown:SetCooldown(rStart, rDur)
+                c.cooldown:Show()
+            else
+                c.cooldown:Hide()
+            end
         end
         c.bar.bg:SetVertexColor(color[1] * 0.15, color[2] * 0.15, color[3] * 0.15, 0.9)
     end
@@ -812,6 +1009,7 @@ function PRD.UpdateTotems()
     local now = GetTime()
     local any = false
     local showTimer = C("prdTotemTimer")
+    local sz = max(14, min(28, C("prdClassHeight") or 18))
     for i, slot in ipairs(PRD.totemOrder) do
         local c = cells[i]
         local color = PRD.totemColors[slot]
@@ -825,22 +1023,29 @@ function PRD.UpdateTotems()
         end
         c.totemSlot = slot
         local active = have and duration and duration > 0 and icon and icon ~= ""
+        c.orbSocket:SetVertexColor(active and 0.9 or 0.35, active and 0.9 or 0.35, active and 0.9 or 0.35, 1)
         if active then
             any = true
             local left = start + duration - now
             c.bar:SetValue(max(0, min(1, left / duration)))
             c.bar:SetStatusBarColor(color[1], color[2], color[3])
-            local h = classFrame:GetHeight() or 10
             c.icon:ClearAllPoints()
-            c.icon:SetPoint("LEFT", c.bar, "LEFT", 0, 0)
-            c.icon:SetWidth(h - 2)
-            c.icon:SetHeight(h - 2)
+            c.icon:SetPoint("CENTER", c, "CENTER", 0, 0)
+            c.icon:SetSize(sz * 0.68, sz * 0.68)
             c.icon:SetTexture(icon)
             c.icon:Show()
+            c.orbRing:SetVertexColor(color[1], color[2], color[3], 1)
+            c.orbRing:Show()
+            if c.cooldown.SetCooldown then
+                c.cooldown:SetCooldown(start, duration)
+                c.cooldown:Show()
+            end
             c.text:SetText(showTimer and PRD.FormatTime(left) or "")
         else
             c.bar:SetValue(0)
             c.icon:Hide()
+            c.orbRing:Hide()
+            c.cooldown:Hide()
             c.text:SetText("")
         end
         c.bar.bg:SetVertexColor(color[1] * 0.15, color[2] * 0.15, color[3] * 0.15, 0.9)
@@ -870,10 +1075,25 @@ function PRD.UpdateStacks()
     local full = count >= info.max
     for i = 1, info.max do
         local c = cells[i]
-        c.bar:SetValue(i <= count and 1 or 0)
+        local active = i <= count
+        c.bar:SetValue(active and 1 or 0)
         if full then c.bar:SetStatusBarColor(mr, mg, mb) else c.bar:SetStatusBarColor(r, g, b) end
         c.bar.bg:SetVertexColor(0.12, 0.12, 0.12, 0.8)
-        if full then c.glow:SetBackdropBorderColor(mr, mg, mb, 0.8) end
+        c.orbSocket:SetVertexColor(active and 1 or 0.55, active and 1 or 0.55, active and 1 or 0.55, 1)
+        if active then
+            if full then
+                c.orbGem:SetVertexColor(mr, mg, mb, 1)
+            else
+                c.orbGem:SetVertexColor(r, g, b, 1)
+            end
+            c.orbGem:Show()
+        else
+            c.orbGem:Hide()
+        end
+        if full then
+            c.glow:SetBackdropBorderColor(mr, mg, mb, 0.8)
+            c.glowTex:SetVertexColor(mr, mg, mb, 0.55)
+        end
         shown(c.glow, full)
     end
 end
@@ -1050,26 +1270,43 @@ function PRD.WantedAlpha()
     return (C("prdAlphaIdle") or 0) / 100
 end
 
+-- Opacity of the aura strip: the panel's, or never below the "active" opacity while the option keeps
+-- buffs visible at rest (full health and power).
+function PRD.AuraAlpha(alpha)
+    alpha = alpha or state.alpha or 0
+    if C("prdShowAuras") and C("prdAuraKeepVisible") then
+        return max(alpha, (C("prdAlphaActive") or 100) / 100)
+    end
+    return alpha
+end
+
+function PRD.SetAlpha(alpha)
+    state.alpha = alpha
+    root:SetAlpha(alpha)
+    auraHolder:SetAlpha(PRD.AuraAlpha(alpha))
+end
+
 local modifiers = { shift = IsShiftKeyDown, ctrl = IsControlKeyDown, alt = IsAltKeyDown }
-function PRD.MouseWanted()
+function PRD.MouseWanted(alpha)
     if PRD.editing then return false end   -- the Edit Mode outline takes the clicks
     if not C("prdClickThrough") then return true end
     local check = modifiers[C("prdModifier") or "shift"]
     if check and check() then return true end
     if state.combat then return false end
-    return C("prdTooltips") and state.alpha > 0.05 or false
+    return C("prdTooltips") and (alpha or state.alpha) > 0.05 or false
 end
 
 function PRD.UpdateMouse()
     local want = PRD.MouseWanted() and true or false
-    if want == PRD.mouseOn then return end
-    PRD.mouseOn = want
+    local auraWant = PRD.MouseWanted(PRD.AuraAlpha()) and true or false
+    if want == PRD.mouseOn and auraWant == PRD.auraMouseOn then return end
+    PRD.mouseOn, PRD.auraMouseOn = want, auraWant
     health:EnableMouse(want)
     power:EnableMouse(want)
-    for _, icon in ipairs(auraIcons) do icon:EnableMouse(want) end
+    for _, icon in ipairs(auraIcons) do icon:EnableMouse(auraWant) end
     for _, c in ipairs(cells) do c:EnableMouse(want and PRD.classMode == "totems") end
 end
-PRD.ResetMouse = function() PRD.mouseOn = nil end
+PRD.ResetMouse = function() PRD.mouseOn, PRD.auraMouseOn = nil, nil end
 
 function PRD.Evaluate()
     if not root:IsShown() then return end
@@ -1138,11 +1375,10 @@ local function step(self, elapsed)
     if abs(target - state.alpha) > 0.001 then
         local speed = 1 / max(0.05, C("prdFadeTime") or 0.4)
         if target > state.alpha then
-            state.alpha = min(target, state.alpha + elapsed * speed)
+            PRD.SetAlpha(min(target, state.alpha + elapsed * speed))
         else
-            state.alpha = max(target, state.alpha - elapsed * speed)
+            PRD.SetAlpha(max(target, state.alpha - elapsed * speed))
         end
-        root:SetAlpha(state.alpha)
         active = true
         PRD.UpdateMouse()
     end
@@ -1229,7 +1465,7 @@ function PRD.Layout()
     local first = true
     local function offsetFor(g) if first then first = false return C("prdShowAuras") and gap or 0 end return g end
     if C("prdShowHealth") then place(health, C("prdHealthHeight") or 14, true, offsetFor(gap)) else health:Hide() end
-    if C("prdShowPower") then place(power, C("prdPowerHeight") or 8, true, offsetFor(C("prdPowerGap") or 0)) else power:Hide() end
+    if C("prdShowPower") then place(power, C("prdPowerHeight") or 14, true, offsetFor(C("prdPowerGap") or 0)) else power:Hide() end
     if PRD.DruidManaVisible() then
         place(druidMana, C("prdDruidHeight") or 4, true, offsetFor(0))
     else
@@ -1250,12 +1486,14 @@ function PRD.ApplyAppearance()
     local texture = barPath()
     local size = C("prdFontSize") or 11
     -- A text never grows past its bar: a bigger one would spill onto the layers above and below.
-    local heights = { [health] = C("prdHealthHeight") or 14, [power] = C("prdPowerHeight") or 8,
+    local heights = { [health] = C("prdHealthHeight") or 14, [power] = C("prdPowerHeight") or 14,
         [druidMana] = C("prdDruidHeight") or 4 }
     for _, holder in ipairs({ health, power, druidMana }) do
         holder.bar:SetStatusBarTexture(texture)
         holder.bar.bg:SetTexture(texture)
-        setFont(holder.text, max(6, min(size, heights[holder] + 2)))
+        local fsz = max(6, min(size, heights[holder] + 2))
+        setFont(holder.text, fsz)
+        if holder.pctText then setFont(holder.pctText, fsz) end
     end
     for _, c in ipairs(cells) do
         c.bar:SetStatusBarTexture(texture)
@@ -1267,6 +1505,8 @@ function PRD.ApplyAppearance()
     health.absorb:SetTexture(texture)
     shown(health.text, C("prdHealthText") ~= "none")
     shown(power.text, C("prdPowerText") ~= "none")
+    if health.pctText then shown(health.pctText, (C("prdHealthText") or "split") == "split") end
+    if power.pctText then shown(power.pctText, (C("prdPowerText") or "split") == "split") end
     -- Keep the fill below the texts.
     health.heal:SetDrawLayer("ARTWORK")
     health.absorb:SetDrawLayer("ARTWORK")
@@ -1445,8 +1685,8 @@ function PRD.Apply()
     if not PRD.applied then
         PRD.applied = true
         state.alpha = PRD.WantedAlpha()
-        root:SetAlpha(state.alpha)
     end
+    PRD.SetAlpha(state.alpha)   -- also when prdAuraKeepVisible changed
     PRD.Wake()
 end
 
@@ -1526,5 +1766,6 @@ SlashCmdList.FOREVERUIPRD = function(input)
         tostring(PRD.healSource), floor(state.heal or 0), tostring(UnitGetTotalAbsorbs ~= nil), floor(state.absorb or 0),
         tostring(state.shield), state.tickGap and format("%.2f", state.tickGap) or "-", tostring(GetRuneCooldown ~= nil),
         tostring(GetTotemInfo ~= nil), tostring(GetComboPoints ~= nil)))
-    ui.Print(format("auras shown=%d spec=%d perSpec=%s", #auraList, PRD.TalentGroup(), tostring(mainDB().prdPerSpec)))
+    ui.Print(format("auras shown=%d keepVisible=%s auraAlpha=%.2f spec=%d perSpec=%s", #auraList,
+        tostring(C("prdAuraKeepVisible")), auraHolder:GetAlpha(), PRD.TalentGroup(), tostring(mainDB().prdPerSpec)))
 end

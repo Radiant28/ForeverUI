@@ -11,6 +11,17 @@ function wfn.Visible(region, shown)
 end
 local Visible = wfn.Visible
 
+-- Easing shared by the plates and the plates at the top edge (ForeverUI_NameplateEdge.lua): the share of the way to
+-- the goal covered in `delta` seconds, exponential, so the speed does not depend on the frame rate. EASE_RATE is the
+-- speed of the plate list, the scale and the fades of the plates.
+wfn.EASE_RATE = 12
+-- Raid mark left of the bar, on the plates and on the target plate at the top edge (14 until 2026-12-06, the user
+-- asked for larger marks).
+wfn.RAID_ICON_SIZE = 28
+function wfn.Ease(delta, rate)
+    return 1 - math.exp(-(rate or wfn.EASE_RATE) * delta)
+end
+
 function wfn.Sprite(parent, name, layer, sublevel)
     local tex = parent:CreateTexture(nil, layer, nil, sublevel or 0)
     local x = boxSprites[name]
@@ -22,12 +33,23 @@ end
 function wfn.MakeRim(top, bottom, kind, steel)
     local box = kind == "box"
     local mask = box and "PlateBoxMask" or "PlateMask"
+    -- Bars keep the halo, the outline and the dark foundation on a child frame one level below the bar, in three
+    -- layers. Their order then never depends on texture sublevels: the bar background on the bar's BACKGROUND layer
+    -- covered the target halo only by sublevel, and after a /reload the client could draw the halo over it.
+    local base, haloLayer, outlineLayer, fillLayer = bottom, "BACKGROUND", "BACKGROUND", "BACKGROUND"
+    if not box then
+        base = CreateFrame("Frame", nil, bottom)
+        base:SetFrameLevel(math.max(0, bottom:GetFrameLevel() - 1))
+        base:SetAllPoints(bottom)
+        outlineLayer, fillLayer = "BORDER", "ARTWORK"
+    end
     local parts = {
-        halo = wfn.Sprite(bottom, box and "PlateBoxGlow" or "PlateGlow", "BACKGROUND", -7),
-        outline = wfn.Sprite(bottom, mask, "BACKGROUND", -6),
-        fill = wfn.Sprite(bottom, mask, "BACKGROUND", -5),
+        halo = wfn.Sprite(base, box and "PlateBoxGlow" or "PlateGlow", haloLayer, -7),
+        outline = wfn.Sprite(base, mask, outlineLayer, -6),
+        fill = wfn.Sprite(base, mask, fillLayer, -5),
         rim = wfn.Sprite(top, steel and "PlateBoxSteel" or box and "PlateBox" or "PlateFrame", "BORDER"),
         box = box,
+        under = not box and base or nil,
     }
     parts.outline:SetVertexColor(0, 0, 0, 1)
     parts.fill:SetVertexColor(0.05, 0.05, 0.05, 1)
@@ -56,13 +78,17 @@ function wfn.LayoutRim(parts, anchor, width, height, pixel)
     return haloWidth, haloHeight
 end
 
-function wfn.StyleRim(parts, target, friendly)
+function wfn.StyleRim(parts, target, friendly, hovered)
     local db = wfn.db
     local r, g, b, a = 1, 1, 1, nil
     if target then r, g, b = unpack(gold) end
     parts.rim:SetVertexColor(r, g, b, 1)
     if target and db.targetGlow then
         a = db.targetGlowStrength
+    elseif hovered and db.hoverGlow then
+        -- A soft light halo on the plate under the cursor, weaker than the target's.
+        r, g, b = unpack(db.hoverGlowColour)
+        a = db.hoverGlowStrength
     elseif friendly and db.sideGlow then
         r, g, b = unpack(db.sideGlowFriend)
         a = db.sideGlowStrength
@@ -153,6 +179,9 @@ function wfn.DrawBoxes(view, plate, unit, target, team, now)
     local height = view.chromeHeight or 17
     local width = math.max(16, height * 1.3)
     local left, right, above = view, view, nil
+    -- How far the side boxes reach past the bar's ends (view units, rim included): the plate is centred with them
+    -- and the click area covers them (2026-12-02, wfn.PlateShift / wfn.BoxSpan in ForeverUI_Nameplates.lua).
+    local leftEdge, rightEdge, reachLeft, reachRight = 0, 0, 0, 0
     for _, box in pairs(view.boxes) do box.keep = false end
     for i = 1, #wfn.order do
         local id = wfn.order[i]
@@ -167,12 +196,16 @@ function wfn.DrawBoxes(view, plate, unit, target, team, now)
                 box:ClearAllPoints()
                 if spec.side == "left" then
                     box:SetPoint("RIGHT", left, "LEFT", dx - pixel, dy); left = box
+                    leftEdge = leftEdge - dx + pixel + width
+                    reachLeft = math.max(reachLeft, leftEdge)
                 elseif spec.side == "above" then
                     local anchor = view.nameUnder and view or view.auraRow
                     box:SetPoint("BOTTOMLEFT", above or anchor, above and "BOTTOMRIGHT" or "TOPLEFT", dx + pixel, dy + pixel)
                     above = box
                 else
                     box:SetPoint("LEFT", right, "RIGHT", dx + pixel, dy); right = box
+                    rightEdge = rightEdge + dx + pixel + width
+                    reachRight = math.max(reachRight, rightEdge)
                 end
                 box:SetSize(width, height)
                 box.text:SetFont(font, math.max(7, math.floor(height * 0.72)), "OUTLINE")
@@ -193,6 +226,13 @@ function wfn.DrawBoxes(view, plate, unit, target, team, now)
         end
     end
     for _, box in pairs(view.boxes) do if not box.keep then box:Hide() end end
+    local db = wfn.db
+    local rim = ((db.frameThickness or 0) + (db.outerLine or 0)) * pixel
+    if reachLeft > 0 then reachLeft = reachLeft + rim end
+    if reachRight > 0 then reachRight = reachRight + rim end
+    if view.boxReachLeft ~= reachLeft or view.boxReachRight ~= reachRight then
+        view.boxReachLeft, view.boxReachRight, view.boxReachChanged = reachLeft, reachRight, true
+    end
 end
 
 local interrupts = {6552, 72, 1766, 2139, 47528, 57994, 15487, 19647, 26679, 32747, 34490}

@@ -32,6 +32,18 @@ ui.RegisterOptions("general", {
                 tooltip = L("Размер окна (ширина и высота) меняется ПКМ: зажмите на заголовке окна и тяните.",
                     "The window size (width and height) changes with a right drag on the window header.") },
         } },
+        { title = L("Клавиши", "Keys"), options = {
+            { "toggle", "keyBothLayouts", L("Клавиши в обеих раскладках", "Keys in both keyboard layouts"), default = true,
+                apply = function() if ui.KeyLayout then ui.KeyLayout.Apply() end end, width = "full",
+                tooltip = L("Клиент различает буквы по раскладке: привязка на Q не срабатывает в русской раскладке (там это Й). "
+                    .. "Вкл. — у каждой привязки на английскую букву есть такая же на русскую букву той же клавиши: панели, "
+                    .. "назначение клавиш на фреймах группы, привязки клиента и других аддонов. Ваши собственные привязки "
+                    .. "на русские буквы не трогаются. Проверка клавиши: /fuikeys test.",
+                    "The client tells letters apart by layout: a binding on Q does not fire in the Russian layout (it is Й "
+                    .. "there). On: every binding on an English letter gets the same binding on the Russian letter of that "
+                    .. "key: action bars, click-casting, the client's and other addons' bindings. Your own bindings on "
+                    .. "Russian letters are left alone. Key check: /fuikeys test.") },
+        } },
         { title = L("Неймплейты", "Nameplates"), options = {
             { "toggle", "nameplatesEnabled", L("Неймплейты WoW Forever", "WoW Forever nameplates"), default = true,
                 reload = true, apply = false,

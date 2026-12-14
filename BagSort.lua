@@ -278,6 +278,26 @@ local function looksCrafting(name)
     end
 end
 
+-- Equipment never goes into a server crafting bag. A bag that holds it, or whose learned rule accepts it, is a
+-- plain bag: its rule came from a refusal with another cause (lag, a lock). Such a rule taught the planner to
+-- fill the bag first like a crafting bag and broke the group order (2026-12-04: three «Сумка из ткани Пустоты»).
+-- The bag is remembered as `plain` and never gets a rule again (`/fuisort forget` clears that too).
+local GEAR_CLASSES = { ["Weapon"] = true, ["Armor"] = true, ["Оружие"] = true, ["Доспехи"] = true }
+
+local function holdsGear(bag)
+    for slot = 1, GetContainerNumSlots(bag) or 0 do
+        local id = readSlot(bag, slot)
+        local class = id and itemInfo(id).class
+        if class and GEAR_CLASSES[class] then return true end
+    end
+end
+
+local function acceptsGear(rule)
+    for class in pairs(GEAR_CLASSES) do
+        if rule.accept and rule.accept[class] then return true end
+    end
+end
+
 -- The rule of an ordinary-looking bag (nil when it is a plain bag). `create` makes one (after a refusal).
 local function ruleFor(bag, family, create)
     if family ~= 0 or bag <= 0 then return end
@@ -285,6 +305,12 @@ local function ruleFor(bag, family, create)
     if not id then return end
     local rules = customRules()
     local rule = rules[id]
+    if rule and rule.plain then return end
+    if (rule or create or looksCrafting(name)) and ((rule and acceptsGear(rule)) or holdsGear(bag)) then
+        rules[id] = { name = name, plain = true }
+        rulesChanged()
+        return
+    end
     if not rule and (create or looksCrafting(name)) then
         rule = { name = name, accept = {}, deny = {}, denyItems = {} }
         if not create then
@@ -299,7 +325,7 @@ end
 -- An item lies in a crafting bag: its class is accepted there.
 local function learnContent(rule, id)
     local class = itemInfo(id).class
-    if class and not rule.accept[class] then
+    if class and not rule.accept[class] and not GEAR_CLASSES[class] then
         rule.accept[class] = true
         rule.deny[class] = nil
         rulesChanged()
@@ -977,14 +1003,18 @@ local function report()
     local mode = MODES[bankOpen and "deposit" or "bags"]
     scan(mode.groups[1], mode.groups[2])
     for bagId, rule in pairs(customRules()) do
-        local accept, deny = {}, {}
-        for class in pairs(rule.accept or {}) do accept[#accept + 1] = class end
-        for class in pairs(rule.deny or {}) do deny[#deny + 1] = class end
-        local items = 0
-        for _ in pairs(rule.denyItems or {}) do items = items + 1 end
-        table.sort(accept) table.sort(deny)
-        print(("crafting bag %d %s: takes [%s], refuses [%s], refused items %d"):format(bagId, rule.name or "",
-            table.concat(accept, ", "), table.concat(deny, ", "), items))
+        if rule.plain then
+            print(("plain bag %d %s: not a crafting bag (holds or accepted equipment)"):format(bagId, rule.name or ""))
+        else
+            local accept, deny = {}, {}
+            for class in pairs(rule.accept or {}) do accept[#accept + 1] = class end
+            for class in pairs(rule.deny or {}) do deny[#deny + 1] = class end
+            local items = 0
+            for _ in pairs(rule.denyItems or {}) do items = items + 1 end
+            table.sort(accept) table.sort(deny)
+            print(("crafting bag %d %s: takes [%s], refuses [%s], refused items %d"):format(bagId, rule.name or "",
+                table.concat(accept, ", "), table.concat(deny, ", "), items))
+        end
     end
     -- Resource subclasses without a block (their client names are guesses for ruRU): they go to "other resources".
     local loose, seen = {}, {}

@@ -239,9 +239,9 @@ local function toolbarButton(window, name, relative, label, texture, onClick)
     return button
 end
 
--- Currency spoiler: a small arrow at the left of the backpack footer opens a list of every currency the character
--- has (the Currency tab of the character window), without gold, silver and copper.
-local CURRENCY_ROW, CURRENCY_MAX_ROWS = 16, 20
+-- Currency spoiler: hovering the small arrow at the left of the backpack footer opens a list of every currency the
+-- character has (the Currency tab of the character window), without gold, silver and copper.
+local CURRENCY_ROW, CURRENCY_MAX_ROWS, CURRENCY_HOVER_GAP = 16, 20, 4
 
 local function currencyIcon(icon, extraType)
     if extraType == 1 then return "Interface\\PVPFrame\\PVP-ArenaPoints-Icon" end
@@ -298,7 +298,7 @@ local function createCurrencies(window, footer, name)
 
     local panel = CreateFrame("Frame", name .. "Currencies", window)
     panel:SetBackdrop(backpackInset)
-    panel:SetBackdropColor(0.07, 0.068, 0.066, 0.98)
+    panel:SetBackdropColor(0.08, 0.085, 0.095, 0.82)
     panel:SetBackdropBorderColor(0.55, 0.39, 0.21)
     panel:SetPoint("BOTTOMLEFT", footer, "TOPLEFT", 0, 2)
     panel:SetPoint("BOTTOMRIGHT", footer, "TOPRIGHT", 0, 2)
@@ -394,15 +394,17 @@ local function createCurrencies(window, footer, name)
     panel:SetScript("OnEvent", update)
     window:HookScript("OnHide", function() panel:Hide() end)
 
-    button:SetScript("OnClick", function()
-        if panel:IsShown() then panel:Hide() else panel:Show() end
+    -- The list opens on hover over the arrow and closes on the first frame the cursor is over neither the arrow nor
+    -- the list. The list's hover area reaches CURRENCY_HOVER_GAP px below its bottom edge, over the gap to the arrow,
+    -- so crossing from the arrow to the list does not close it.
+    local function hovered(frame, bottom)
+        if frame.IsMouseOver then return frame:IsMouseOver(0, bottom or 0, 0, 0) end
+        return MouseIsOver and MouseIsOver(frame, 0, bottom or 0, 0, 0)
+    end
+    panel:SetScript("OnUpdate", function(self)
+        if not (hovered(button) or hovered(self, -CURRENCY_HOVER_GAP)) then self:Hide() end
     end)
-    button:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(CURRENCY or (ru and "Валюта" or "Currency"))
-        GameTooltip:Show()
-    end)
-    button:SetScript("OnLeave", GameTooltip_Hide)
+    button:SetScript("OnEnter", function() panel:Show() end)
     setArrow()
     return button, panel
 end
@@ -599,8 +601,29 @@ local function createInventory(panel, isBank)
         local hint = searchBox:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
         hint:SetPoint("LEFT", searchBox, "LEFT", 22, 0)
         hint:SetText(ru and "Поиск" or "Search")
-        searchBox:SetScript("OnEditFocusGained", function() hint:Hide() end)
+        -- Blur: the client keeps an EditBox focused after a click elsewhere, so while the
+        -- box has focus a watcher clears it on any new mouse press outside the box.
+        local wasDown
+        local function mouseDown()
+            return IsMouseButtonDown("LeftButton") or IsMouseButtonDown("RightButton")
+                or IsMouseButtonDown("MiddleButton")
+        end
+        local function mouseOver(self)
+            if self.IsMouseOver then return self:IsMouseOver() end
+            return MouseIsOver and MouseIsOver(self)
+        end
+        local function watchBlur(self)
+            local down = mouseDown() and true or false
+            if down and not wasDown and not mouseOver(self) then self:ClearFocus() end
+            wasDown = down
+        end
+        searchBox:SetScript("OnEditFocusGained", function(self)
+            hint:Hide()
+            wasDown = mouseDown() and true or false
+            self:SetScript("OnUpdate", watchBlur)
+        end)
         searchBox:SetScript("OnEditFocusLost", function(self)
+            self:SetScript("OnUpdate", nil)
             if self:GetText() == "" then hint:Show() end
         end)
         searchBox:SetScript("OnTextChanged", function(self)
@@ -670,25 +693,13 @@ local function createInventory(panel, isBank)
             "Interface\\Icons\\INV_Misc_Note_01", function()
                 ui.ToggleItemLabelEditor(window, "bags", relayout, not isBank)
             end)
-        local search = toolbarButton(window, "Search", labels, ru and "Поиск по названию" or "Search by name",
-            "Interface\\Icons\\INV_Misc_Spyglass_03", function()
-                if searchBox:IsShown() then
-                    searchBox:GetScript("OnEscapePressed")(searchBox)
-                    searchBox:Hide()
-                    layout()
-                else
-                    searchBox:Show()
-                    layout()
-                    searchBox:SetFocus()
-                end
-            end)
-        local toggleBags = toolbarButton(window, "ToggleBags", search, ru and "Сумки" or "Bags",
+        local toggleBags = toolbarButton(window, "ToggleBags", labels, ru and "Сумки" or "Bags",
             backpackIcon, function()
                 if bagTray:IsShown() then bagTray:Hide() else bagTray:Show() end
                 layout()
                 refresh()
             end)
-        local leftmost = search
+        local leftmost = labels
         if ui.BagSort then leftmost = ui.BagSort.CreateButtons(window, leftmost, isBank, toolbarButton) end
         if keyring then
             leftmost = toolbarButton(window, "KeyRing", leftmost, ru and "Ключи" or "Keyring",
@@ -726,7 +737,7 @@ local function createInventory(panel, isBank)
                 edgeFile = art .. "BagForever-Edge", edgeSize = 14,
                 insets = { left = 4, right = 4, top = 4, bottom = 4 },
             })
-            window:SetBackdropColor(0.108, 0.098, 0.088, 0.97)
+            window:SetBackdropColor(0.10, 0.105, 0.115, 0.82)
             header:SetTexture(art .. "BagForever-Header")
         elseif newBagSkin then
             window:SetBackdrop({
@@ -801,7 +812,7 @@ local function createInventory(panel, isBank)
         local footerInset = backpackEdgeSize + 2
         footer = CreateFrame("Frame", name .. "Footer", window)
         footer:SetBackdrop(backpackInset)
-        footer:SetBackdropColor(0.09, 0.087, 0.086, 0.98)
+        footer:SetBackdropColor(0.09, 0.095, 0.105, 0.84)
         footer:SetHeight(18)
         -- +3: the footer stays where it was when the bottom frame edge was moved 3 px lower (footerHeight 37).
         local footerLift = (newBagSkin and 2 or 0) + 3
@@ -971,6 +982,20 @@ relayout = function()
     refresh()
 end
 
+-- The bag window sits in FULLSCREEN_DIALOG, above the client's stack split window (DIALOG), so the quantity
+-- picker opened by Shift+click on a stack was hidden under the bags. Lift it above them every time it opens.
+local function raiseStackSplit()
+    local split = StackSplitFrame
+    if not split or split.foreverRaised then return end
+    split.foreverRaised = true
+    local function lift(self)
+        self:SetFrameStrata("TOOLTIP")
+        self:Raise()
+    end
+    split:HookScript("OnShow", lift)
+    if split:IsShown() then lift(split) end
+end
+
 local sortEvents = { BAG_UPDATE = true, ITEM_LOCK_CHANGED = true, BAG_UPDATE_COOLDOWN = true,
     PLAYERBANKSLOTS_CHANGED = true }
 local events = CreateFrame("Frame")
@@ -991,6 +1016,10 @@ events:SetScript("OnEvent", function(self, event)
     inventory = createInventory(nil, false)
     connectBank(nil)
     ui.Bags.active = true
+    if ui.ItemUsability and ui.ItemUsability.OnChange then
+        ui.ItemUsability.OnChange(refresh)
+    end
+    raiseStackSplit()
     connectButtons()
     for _, name in ipairs({ "DISPLAY_SIZE_CHANGED", "BAG_UPDATE", "UNIT_INVENTORY_CHANGED", "ITEM_LOCK_CHANGED", "BAG_UPDATE_COOLDOWN", "PLAYER_MONEY",
         "UPDATE_INVENTORY_DURABILITY", "QUEST_ACCEPTED", "UNIT_QUEST_LOG_CHANGED", "PLAYER_LEVEL_UP",

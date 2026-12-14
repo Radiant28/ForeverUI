@@ -31,6 +31,8 @@ local EDGES = {
 -- The centre is that of the bright metal rim (402..520 x 209..324): the drop shadow under the ring made the
 -- alpha bounds 2-3 px lower, and portraits sat low in the ring (checked in game).
 local RING_X, RING_Y, RING_SIZE = 461, 266, 100
+-- Gap from the ring's metal rim (RING_RIM, below) to a header button beside it (display px).
+local RING_BUTTON_GAP = 4
 -- A square icon in the ring: its side as a share of the hole. At 0.85 its corners reach r = 59 (texture px), just
 -- under the opaque metal of the rim (r 49..59), so no corner shows; the icon's own border is cropped away first.
 local SQUARE_IN_RING = 0.85
@@ -49,7 +51,7 @@ local CLOSE = ART .. "Close"
 -- 2 px in from the right edge fits best (checked in game); the header buttons follow it.
 local CLOSE_SIZE, CLOSE_X, CLOSE_Y = 56, -2, 0
 -- Small window buttons: Window-Buttons.tga (redbuttonsc60, 256 x 128), 34 px cells. Columns: 0 minimize,
--- 1 close, 2 maximize; rows: 0 normal, 1 disabled, 2 pressed.
+-- 1 close, 2 maximize, 5 refresh; rows: 0 normal, 1 disabled, 2 pressed.
 local WINDOW_BUTTONS = ART .. "Buttons"
 local function buttonCell(col, row)
     return col * 34 / 256, (col + 1) * 34 / 256, row * 34 / 128, (row + 1) * 34 / 128
@@ -161,7 +163,7 @@ local RECIPES = {
     CharacterFrame = {
         -- Its checkbox on the Skins page (key in ForeverStockUIDB, label).
         key = "skinCharacter", label = { "Окно персонажа", "Character window" },
-        unit = "player", stats = true, topLevel = true,
+        unit = "player", stats = true, topLevel = true, leftOut = 5,
         ground = { "CharacterFrameBg", "CharacterFrameTopTileStreaks" },
         portraits = { "CharacterFramePortrait" },
         models = { "CharacterFramePortraitModel" },
@@ -180,6 +182,9 @@ local RECIPES = {
         refreshFrames = { "PaperDollFrame" },
         -- Buttons that sit in the header bar, right to left from the close button (ForeverUI's own "Labels").
         headerButtons = { "ForeverStockUI_CharacterLabels" },
+        -- Nozdor's "Руководство" button sits beside the close button: "Labels" goes to the other end of the header,
+        -- right of the portrait ring (asked by the user, 2026-12-07).
+        headerNearRing = true,
     },
 }
 local ORDER = { "CharacterFrame" }
@@ -191,17 +196,37 @@ local ORDER = { "CharacterFrame" }
 -- list says; one without both is left alone. slots: the window shows equipment slots with this name prefix.
 local WINDOWS = {
     -- Nozdor metal windows
-    { "SpellBookFrame", "Книга заклинаний", "Spellbook" },
+    { "SpellBookFrame", "Книга заклинаний", "Spellbook",
+        headerButtons = { "SpellBookFrameSizeButton" },
+        headerArt = { SpellBookFrameSizeButton = "toggle" } },
     { "PlayerTalentFrame", "Таланты", "Talents", unit = "player",
+        headerButtons = { "PlayerTalentFrameSizeButton" },
+        headerArt = { PlayerTalentFrameSizeButton = "toggle" },
         portraits = { "PlayerTalentFramePortrait" },
         refresh = { "PlayerTalentFrame_Refresh" },
-        refreshFrames = { "GlyphFrame" } },
+        refreshFrames = { "GlyphFrame" },
+        -- Glyph tab: at the full raise a strip of window background showed between the header and the glyph art.
+        raise = GENERIC_RAISE - 2,
+        -- Glyph tab: inner frames in WoW Forever art (skinGlyphs).
+        glyphs = true,
+        -- The left edge 5 px further out (checked in game on the glyph tab).
+        leftOut = 5,
+        -- Glyph tab: the glyph list reaches the window's right edge and covered the right metal of the frame; the
+        -- right edge goes 4 px further out while the glyph frame is shown (asked by the user: 10, then 4 and 2
+        -- back, 2026-12-07).
+        rightOut = { GlyphFrame = 4 },
+        -- The spec tabs hang on the right edge: above the frame, so the wider edge does not cover them.
+        above = { "PlayerSpecTab1", "PlayerSpecTab2", "PlayerSpecTab3", "PlayerBuySpecButton" },
+        -- Shown again on a tab switch, the glyph frame came up above the chrome and its ornate border covered the header.
+        under = { "GlyphFrame" } },
     { "TradeSkillFrame", "Профессии", "Professions" },
     { "TradeSkillCompactFrame", "Профессии (компактное окно)", "Professions (compact)" },
     { "LFDParentFrame", "Поиск подземелий", "Dungeon Finder", portrait = "HK_LFDPortraitFrame", portraitWhole = true,
         portraitScale = 1.15,
         tabs = { "HK_LFDTopTabDungeons", "HK_LFDTopTabPvp", "HK_LFDTopTabGear", "HK_LFDTopTabStats", "HK_LFDTopTabKeys" } },
-    { "InspectFrame", "Осмотр", "Inspect", slots = "Inspect" },
+    { "InspectFrame", "Осмотр", "Inspect", slots = "Inspect",
+        headerButtons = { "InspectTalentFrameSizeButton" },
+        headerArt = { InspectTalentFrameSizeButton = "toggle" } },
     -- Nozdor windows of their own (names from /fuiskin); skinned when they carry the metal chrome, otherwise
     -- they only save their tree for fitting.
     { "WorldMapFrame", "Карта и журнал заданий", "Map and quest log",
@@ -209,8 +234,12 @@ local WINDOWS = {
         -- Maximize / minimize swap places next to the close button: they join the header.
         headerButtons = { "WorldMapFrameSizeUpButton", "WorldMapFrameSizeDownButton" }, headerShare = true,
         -- Their WoW Forever faces (columns of Window-Buttons.tga): maximize, minimize.
-        headerArt = { WorldMapFrameSizeUpButton = 2, WorldMapFrameSizeDownButton = 0 } },
-    { "NozdorCollectionsFrame", "Коллекции", "Collections" },
+        headerArt = { WorldMapFrameSizeUpButton = 2, WorldMapFrameSizeDownButton = 0 },
+        -- Maximized, the navigation bar starts at x 8, under the ring: its left end moves past the ring.
+        clearRing = { "WorldMapFrameNavBar" } },
+    { "NozdorCollectionsFrame", "Коллекции", "Collections",
+        headerButtons = { "NozdorCollectionsFrameMaximizeButton" },
+        headerArt = { NozdorCollectionsFrameMaximizeButton = "toggle" } },
     { "EncounterJournal", "Путеводитель приключений", "Adventure Guide",
         tabs = { "EncounterJournalInstanceSelectDungeonTab", "EncounterJournalInstanceSelectRaidTab",
             "EncounterJournalInstanceSelectLootJournalTab", "EncounterJournalInstanceSelectKeystoneTab6",
@@ -226,9 +255,28 @@ local WINDOWS = {
     { "QuestLogFrame", "Журнал заданий", "Quest log", rect = { 11, -12, -1, 11 } },
     -- ElvUI puts the bottom of these two on the window's bottom; their art ends higher, just under the buttons at the
     -- bottom (goodbye / accept): the frame's bottom edge sits there (checked in game).
-    { "QuestFrame", "Задание у NPC", "Quest (NPC)", rect = { 11, -12, -32, 46 } },
-    { "GossipFrame", "Разговор с NPC", "Gossip", rect = { 11, -12, -32, 46 } },
+    -- On Nozdor both carry the metal chrome (346 x 423 at 16, 22): the frame is stretched to the merchant's
+    -- (5 px higher, 28 px lower, user's request 2026-12-07); the NPC name lives in <Name>NpcNameFrame, the
+    -- holder's own title text is empty and the name stayed below the header band.
+    { "QuestFrame", "Задание у NPC", "Quest (NPC)", rect = { 11, -12, -32, 46 },
+        extend = { 5, 28 }, titleText = "QuestFrameNpcNameText",
+        fill = { "QuestFrameGreetingPanelInset", "QuestFrameDetailPanelInset", "QuestFrameProgressPanelInset",
+            "QuestFrameRewardPanelInset" }, above = { "QuestNpcNameFrame" },
+        nudge = { { "QuestGreetingScrollFrame", 20, top = true, down = 14 }, { "QuestDetailScrollFrame", 20, top = true, down = 14 },
+            { "QuestProgressScrollFrame", 20, top = true, down = 14 }, { "QuestRewardScrollFrame", 20, top = true, down = 14 },
+            { "QuestFrameGreetingGoodbyeButton", -22 }, { "QuestFrameAcceptButton", -22 },
+            { "QuestFrameDeclineButton", -22 }, { "QuestFrameCompleteButton", -22 }, { "QuestFrameGoodbyeButton", -22 },
+            { "QuestFrameCompleteQuestButton", -22 }, { "QuestFrameCancelButton", -22 } } },
+    { "GossipFrame", "Разговор с NPC", "Gossip", rect = { 11, -12, -32, 46 },
+        extend = { 5, 28 }, titleText = "GossipFrameNpcNameText", fill = { "GossipFrameGreetingPanelInset" },
+        above = { "GossipNpcNameFrame" },
+        -- The text starts 20 px higher and ends 14 px lower (the scroll bar's down arrow stays clear of the
+        -- button), the goodbye button sits on the bottom edge (user's requests 2026-12-07).
+        nudge = { { "GossipGreetingScrollFrame", 20, top = true, down = 14 }, { "GossipFrameGreetingGoodbyeButton", -22 } } },
     { "MerchantFrame", "Торговец", "Merchant", rect = { 11, -12, -32, 76 },
+        merchantCells = true, -- WoW Forever cells instead of the client's slot art
+        -- after every page update: empty rows lose their name plate (skinMerchantCells)
+        refresh = { "MerchantFrame_UpdateMerchantInfo", "MerchantFrame_UpdateBuybackInfo" },
         -- Repair buttons: the WoW Forever hammer, anvil and guild anvil (cells of merchant.tga).
         icons = {
             MerchantRepairItemButton = { match = "ui%-merchant%-repairicons", cell = { 74, 64, 148, 138 } },
@@ -236,24 +284,34 @@ local WINDOWS = {
             MerchantGuildBankRepairButton = { match = "ui%-merchant%-repairicons", cell = { 74, 138, 148, 212 } },
         } },
     { "MailFrame", "Почта", "Mail", rect = { 11, -12, -32, 76 },
-        -- Postal's Refresh button sat under the close button: it joins the header, left of it.
-        headerButtons = { "PostalRefreshButton" } },
+        -- Postal's Refresh button sat under the close button: it joins the header, left of it, in WoW Forever art.
+        headerButtons = { "PostalRefreshButton" },
+        headerArt = { PostalRefreshButton = 5 } },
     { "OpenMailFrame", "Письмо", "Open mail", rect = { 11, -12, -32, 76 } },
-    { "TradeFrame", "Обмен", "Trade", rect = { 11, -12, -21, 49 } },
+    -- Nozdor's trade window carries the metal chrome (the rect is for a client without it). The partner's ring
+    -- goes, the names stand over their columns (skinTrade); the header sits 10 px lower than in other windows, so
+    -- the band between it and the money row is narrower (the ring's rim still clears the money inset at y 69).
+    { "TradeFrame", "Обмен", "Trade", rect = { 11, -12, -21, 49 }, trade = true, raise = GENERIC_RAISE - 10 },
     { "ClassTrainerFrame", "Тренер", "Trainer", rect = { 11, -12, -32, 76 } },
     { "TaxiFrame", "Полёты", "Flight map", rect = { 11, -12, -32, 76 } },
     { "PetStableFrame", "Стойла", "Stable", rect = { 11, -12, -32, 76 } },
     { "TabardFrame", "Гербы", "Tabard", rect = { 11, -12, -32, 76 } },
     { "DressUpFrame", "Примерочная", "Dressing room", rect = { 11, 0, -32, 76 } },
     { "ItemTextFrame", "Книги и записки", "Books and notes", rect = { 11, -12, -32, 76 } },
-    { "MacroFrame", "Макросы", "Macros", rect = { 11, -12, -32, 76 } },
+    -- Nozdor's macro window carries the metal chrome (the rect is for a client without it); the whole frame goes
+    -- 3 px left and 3 px down (user's request after the first look in game, 2026-12-07).
+    { "MacroFrame", "Макросы", "Macros", rect = { 11, -12, -32, 76 }, shift = { -3, -3 } },
     { "ItemSocketingFrame", "Инкрустация", "Socketing", rect = { 11, -12, -2, 31 } },
     -- The money row sits right above the bottom tabs: the bottom edge goes 10 px into the tabs (tabOverlap; 20 was
     -- 10 px too low, checked in game), the tabs stay behind it; the side tabs of the bank (GuildBankTabN, right of the
     -- window) stay above the right edge.
     { "GuildBankFrame", "Гильдейский банк", "Guild bank", rect = { 11, -12, 0, 8 }, tabOverlap = 10,
+        guildCells = true, -- WoW Forever cells instead of the client's column art
+        raise = GENERIC_RAISE - 5, -- header band 5 px lower than in other windows (checked in game)
         above = { "GuildBankTab1", "GuildBankTab2", "GuildBankTab3", "GuildBankTab4", "GuildBankTab5", "GuildBankTab6",
-            "GuildBankTab7", "GuildBankTab8" } },
+            "GuildBankTab7", "GuildBankTab8",
+            -- The guild emblem on top of the window: the header band covered it.
+            "GuildBankEmblemFrame" } },
     { "LFRParentFrame", "Поиск рейда", "Raid browser", rect = { 11, -12, -3, 4 } },
     { "PVPParentFrame", "PvP", "PvP", rect = { 11, -12, -32, 76 } },
     { "BattlefieldFrame", "Поля боя", "Battlegrounds", rect = { 11, -12, -32, 76 } },
@@ -281,8 +339,9 @@ for _, w in ipairs(WINDOWS) do
         headerButtons = w.headerButtons, headerShare = w.headerShare, headerArt = w.headerArt, ground = w.ground,
         unit = w.unit, portraits = w.portraits, refresh = w.refresh, refreshFrames = w.refreshFrames,
         portrait = w.portrait, portraitScale = w.portraitScale, portraitWhole = w.portraitWhole, tabs = w.tabs,
-        icons = w.icons, tabsOver = w.tabsOver, tabOverlap = w.tabOverlap,
-        icon = w.icon, hide = w.hide }
+        icons = w.icons, tabsOver = w.tabsOver, tabOverlap = w.tabOverlap, raise = w.raise, under = w.under, leftOut = w.leftOut, guildCells = w.guildCells, merchantCells = w.merchantCells,
+        icon = w.icon, hide = w.hide, clearRing = w.clearRing, trade = w.trade, shift = w.shift,
+        extend = w.extend, titleText = w.titleText, fill = w.fill, nudge = w.nudge, glyphs = w.glyphs, rightOut = w.rightOut }
     if w.slots then
         recipe.slots = {}
         for _, suffix in ipairs(SLOT_SUFFIXES) do recipe.slots[#recipe.slots + 1] = w.slots .. suffix end
@@ -338,6 +397,112 @@ local function keepHidden(st, region)
     end)
 end
 
+-- Frames that must not lie under the ring (recipe.clearRing; the map's navigation bar): when one reaches under the
+-- ring, its left edge moves right to RING_CLEAR px past the ring's rim. The maximized map puts its bar at x 8 and
+-- the ring covered the "home" button; the windowed map has it at x 64, 7.5 px past the rim, as RING_CLEAR keeps.
+-- The client's own points are found again on every lay (it re-anchors the bar when the map changes size): points
+-- that are still the ones the skin set are the client's plus the shift.
+local RING_RIM = 59          -- outer radius of the ring's metal rim (texture px)
+local RING_CLEAR = 7.5
+local function samePoints(a, b)
+    if #a ~= #b then return false end
+    for i = 1, #a do
+        for k = 1, 5 do
+            local x, y = a[i][k], b[i][k]
+            if type(x) == "number" and type(y) == "number" then
+                if math.abs(x - y) > 0.01 then return false end
+            elseif x ~= y then
+                return false
+            end
+        end
+    end
+    return true
+end
+local function pointsOf(frame)
+    local points = {}
+    for i = 1, frame:GetNumPoints() do
+        local p = { frame:GetPoint(i) }
+        points[i] = { p[1], p[2], p[3], p[4] or 0, p[5] or 0 }
+    end
+    return points
+end
+local function setPoints(frame, points)
+    frame:ClearAllPoints()
+    for _, p in ipairs(points) do frame:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
+end
+-- The client's points back (skin off, or before a new lay), unless the client has re-anchored the frame since.
+local function unclearRing(st)
+    for frame, saved in pairs(st.ringClear or {}) do
+        if samePoints(pointsOf(frame), saved.ours) then
+            setPoints(frame, saved.client)
+            if saved.width then frame:SetWidth(saved.width) end
+        end
+    end
+    st.ringClear = {}
+end
+-- The left edge a frame needs (screen units of the window), or nil when it does not reach under the ring.
+local function ringLimit(st, frame)
+    local chrome = st.chrome
+    local cl, ct = chrome:GetLeft(), chrome:GetTop()
+    local fl, ft = frame:GetLeft(), frame:GetTop()
+    if not (cl and ct and fl and ft) then return nil end
+    local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
+    local c = CORNERS.TopLeftRing
+    local right = cl + (RING_X + RING_RIM - c[5]) * s
+    local bottom = ct - (RING_Y + RING_RIM - c[6]) * s
+    if ft <= bottom then return nil end          -- the frame starts below the ring
+    return right + RING_CLEAR
+end
+local function clearRing(st, names)
+    st.ringClear = st.ringClear or {}
+    if not st.ring then return end
+    for _, n in ipairs(names or {}) do
+        local frame = _G[n]
+        local limit = frame and frame.GetLeft and frame:IsShown() and ringLimit(st, frame)
+        local dx = limit and (limit - frame:GetLeft())
+        if dx and dx > 0.5 then
+            local client = pointsOf(frame)
+            local hasLeft, hasRight = false, false
+            for _, p in ipairs(client) do
+                local point = tostring(p[1])
+                if point:find("LEFT", 1, true) then hasLeft = true end
+                if point:find("RIGHT", 1, true) then hasRight = true end
+            end
+            -- The right end stays where the client put it, only the left edge moves: with a left and a right anchor
+            -- the left ones move; otherwise the frame is made narrower by the shift and its anchors follow (left
+            -- ones the whole shift, centre ones half, right ones none).
+            local narrow = not (hasLeft and hasRight)
+            local ours = {}
+            for i, p in ipairs(client) do
+                local point = tostring(p[1])
+                local move = 0
+                if point:find("LEFT", 1, true) then
+                    move = dx
+                elseif narrow and not point:find("RIGHT", 1, true) then
+                    move = dx / 2
+                end
+                ours[i] = { p[1], p[2], p[3], p[4] + move, p[5] }
+            end
+            local saved = { client = client, ours = ours }
+            setPoints(frame, ours)
+            if narrow and frame.GetWidth then
+                saved.width = frame:GetWidth()
+                frame:SetWidth(math.max(saved.width - dx, 1))
+            end
+            st.ringClear[frame] = saved
+        end
+    end
+end
+local function ringCovers(st)
+    if not st.ring then return false end
+    for _, n in ipairs(st.recipe.clearRing or {}) do
+        local frame = _G[n]
+        local limit = frame and frame.GetLeft and frame:IsShown() and ringLimit(st, frame)
+        if limit and limit - frame:GetLeft() > 0.5 then return true end
+    end
+    return false
+end
+
 local function restore(st)
     st.active = false                        -- first, so the model's and portrait's Show hooks let them show again
     st.keepHidden = {}
@@ -366,15 +531,21 @@ local function restore(st)
     end
     st.iconButtons = {}
     marbleSetting = true                     -- putting the client's file back is not the client re-setting it
-    for region, path in pairs(st.swaps or {}) do region:SetTexture(path) end
+    for region, path in pairs(st.swaps or {}) do
+        region:SetTexture(path)
+        if region.SetVertexColor then region:SetVertexColor(1, 1, 1, 1) end
+    end
     marbleSetting = false
     st.swaps = {}
     for region, justify in pairs(st.justify or {}) do region:SetJustifyH(justify) end
     st.justify = {}
+    for region, justify in pairs(st.justifyV or {}) do region:SetJustifyV(justify) end
+    st.justifyV = {}
     for region, coords in pairs(st.coords or {}) do
         if #coords >= 4 then region:SetTexCoord(unpack(coords)) end
     end
     st.coords = {}
+    unclearRing(st)
     for frame, points in pairs(st.moved) do
         frame:ClearAllPoints()
         for _, p in ipairs(points) do frame:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
@@ -393,6 +564,8 @@ local function restore(st)
         for _, p in ipairs(st.titlePoints) do title:SetPoint(p[1], p[2], p[3], p[4], p[5]) end
         st.titleMoved = nil
     end
+    for _, undo in ipairs(st.undo or {}) do undo() end
+    st.undo = {}
     st.chrome:Hide()
     st.ground:Hide()
 end
@@ -411,6 +584,20 @@ local function topLevel(frame, skip, depth, best, maxDepth)
     return best
 end
 
+-- recipe.under: frames of the window (and everything inside them) that must stay under the chrome. The client
+-- may put such a frame up when it is shown again (the glyph tab). The chrome offset this needs, or 0.
+local function underOffset(recipe, windowLevel)
+    local need = 0
+    for _, frameName in ipairs(recipe.under or {}) do
+        local frame = _G[frameName]
+        if frame and frame.GetFrameLevel and frame:IsShown() then
+            local top = topLevel(frame, {}, 0, frame:GetFrameLevel(), 2)
+            if top + 1 - windowLevel > need then need = top + 1 - windowLevel end
+        end
+    end
+    return need
+end
+
 local function isTexture(region)
     return region.GetObjectType and region:GetObjectType() == "Texture"
 end
@@ -421,35 +608,69 @@ end
 -- (the guild bank on Nozdor has none by the usual names, and its cross stayed hidden under the chrome). A window
 -- without any gets a close button of its own (it hides the window, the way the stock cross does).
 -- Strict on purpose: a wrong match is moved to the corner with its art faded (an icon button would lose its icon).
-local CLOSE_ART = { "ui%-panel%-minimizebutton%-up" }
-local function findCloseIn(frame, depth)
-    if depth > 2 or not frame.GetChildren then return end
-    for _, child in ipairs({ frame:GetChildren() }) do
-        if child.GetObjectType and child:GetObjectType() == "Button" then
-            local childName = child.GetName and child:GetName()
-            if childName and childName:find("CloseButton$") then return child end
-            local normal = child.GetNormalTexture and child:GetNormalTexture()
-            local path = normal and normal.GetTexture and normal:GetTexture()
-            if type(path) == "string" then
-                path = path:lower()
-                for _, art in ipairs(CLOSE_ART) do
-                    if path:find(art) then return child end
+local CLOSE_ART = { "ui%-panel%-minimizebutton%-up", "redbutton2x" }
+local function hasCloseArt(button)
+    local function matches(texture)
+        local path = texture and texture.GetTexture and texture:GetTexture()
+        if type(path) ~= "string" then return false end
+        path = path:lower()
+        for _, art in ipairs(CLOSE_ART) do
+            if path:find(art) then
+                if art == "redbutton2x" then
+                    local w = button.GetWidth and button:GetWidth() or 0
+                    local h = button.GetHeight and button:GetHeight() or 0
+                    if w > 40 or h > 40 then return false end
                 end
+                return true
             end
         end
-        local found = findCloseIn(child, depth + 1)
-        if found then return found end
+        return false
     end
+    if button.GetNormalTexture and matches(button:GetNormalTexture()) then return true end
+    if button.GetRegions then
+        for _, region in ipairs({ button:GetRegions() }) do
+            if isTexture(region) and matches(region) then return true end
+        end
+    end
+    return false
+end
+
+local function findCloseIn(frame, depth)
+    local best, bestShown, bestRight
+    local function visit(node, d)
+        if d > 2 or not node.GetChildren then return end
+        for _, child in ipairs({ node:GetChildren() }) do
+            if child.GetObjectType and child:GetObjectType() == "Button" then
+                local childName = child.GetName and child:GetName()
+                if childName and childName:find("CloseButton$") then
+                    best = child
+                    return true
+                end
+                if hasCloseArt(child) then
+                    local shown = not child.IsShown or child:IsShown()
+                    local right = child.GetRight and child:GetRight()
+                    if not best
+                        or (shown and not bestShown)
+                        or (shown == bestShown and right and (not bestRight or right > bestRight)) then
+                        best, bestShown, bestRight = child, shown, right
+                    end
+                end
+            end
+            if visit(child, d + 1) then return true end
+        end
+    end
+    visit(frame, depth)
+    return best
 end
 
 local function findClose(st, window, name)
     local close = window.CloseButton or (name and _G[name .. "CloseButton"])
     if close then return close end
-    -- Only the old 3.3.5 windows (rect recipes) are searched or get a close button of their own; the metal windows
-    -- of Nozdor carry theirs in the client's chrome.
-    if not (st.recipe and st.recipe.rect) then return nil end
     close = findCloseIn(window, 0)
     if close then return close end
+    -- Only the old 3.3.5 windows (rect recipes) get a synthetic close button of their own; the metal windows
+    -- of Nozdor carry theirs in the client's chrome.
+    if not (st.recipe and st.recipe.rect) then return nil end
     if not st.ownClose then
         st.ownClose = CreateFrame("Button", name and (name .. "ForeverClose") or nil, window)
         st.ownClose:SetScript("OnClick", function()
@@ -504,11 +725,38 @@ local function skinClose(st, button)
     st.closeGlow:Show()
 end
 
--- A header button with a WoW Forever face (the map's maximize / minimize): the client's textures go, the button
--- takes the close button's size, the face shows the pressed and disabled states, a faint copy lights on hover.
-local function skinHeaderArt(st, button, col, size)
+-- On redbutton2x, redbutton-condense (minimize, col 0) sits at ulx ~ 0.004 and redbutton-expand (maximize, col 2)
+-- sits at ulx ~ 0.270. Reads the client's current texCoord so a single toggle button swaps Forever arrows with it.
+local function toggleArtCol(st, button)
+    local function readCoord(texture)
+        if not texture or st.own[texture] or not texture.GetTexCoord then return nil end
+        local ulx = texture:GetTexCoord()
+        if type(ulx) == "number" then return ulx < 0.20 and 0 or 2 end
+    end
+    local normal = button.GetNormalTexture and button:GetNormalTexture()
+    local col = readCoord(normal)
+    if col ~= nil then return col end
+    if button.GetRegions then
+        for _, region in ipairs({ button:GetRegions() }) do
+            if isTexture(region) and not st.own[region] and (not region.IsShown or region:IsShown()) then
+                local path = region.GetTexture and region:GetTexture()
+                if type(path) == "string" and path:lower():find("redbutton2x") then
+                    col = readCoord(region)
+                    if col ~= nil then return col end
+                end
+            end
+        end
+    end
+    return 2
+end
+
+-- A header button with a WoW Forever face (the map's maximize / minimize, or a Nozdor redbutton2x size toggle):
+-- the client's textures go, the button takes the close button's size, the face shows the pressed and disabled
+-- states, a faint copy lights on hover.
+local function skinHeaderArt(st, button, colSpec, size)
     st.arts = st.arts or {}
     local art = st.arts[button]
+    local col = (colSpec == "toggle") and toggleArtCol(st, button) or colSpec
     if not art then
         local face = button:CreateTexture(nil, "ARTWORK")
         face:SetTexture(WINDOW_BUTTONS)
@@ -520,61 +768,158 @@ local function skinHeaderArt(st, button, col, size)
         glow:SetAlpha(0.35)
         glow:SetAllPoints(button)
         st.own[face], st.own[glow] = true, true
+        art = { face = face, glow = glow, col = col, spec = colSpec, size = size, hooked = {} }
         if button.HookScript then
-            button:HookScript("OnMouseDown", function() if st.active then face:SetTexCoord(buttonCell(col, 2)) end end)
-            button:HookScript("OnMouseUp", function() if st.active then face:SetTexCoord(buttonCell(col, 0)) end end)
+            button:HookScript("OnMouseDown", function() if st.active then face:SetTexCoord(buttonCell(art.col, 2)) end end)
+            button:HookScript("OnMouseUp", function() if st.active then face:SetTexCoord(buttonCell(art.col, 0)) end end)
         end
-        art = { face = face, glow = glow }
+        if hooksecurefunc then
+            if button.Enable then hooksecurefunc(button, "Enable", function() if st.active then art.sync() end end) end
+            if button.Disable then hooksecurefunc(button, "Disable", function() if st.active then art.sync() end end) end
+        end
+        art.sync = function()
+            if not st.active then return end
+            if art.spec == "toggle" then art.col = toggleArtCol(st, button) end
+            for _, region in ipairs({ button:GetRegions() }) do
+                if isTexture(region) and not st.own[region] then fade(st, region) end
+            end
+            local on = not button.IsEnabled or button:IsEnabled()
+            art.glow:SetTexCoord(buttonCell(art.col, 0))
+            art.face:SetTexCoord(buttonCell(art.col, (on and on ~= 0) and 0 or 1))
+        end
+        if colSpec == "toggle" then
+            if button.HookScript then
+                button:HookScript("OnClick", function() if st.active then art.sync() end end)
+            end
+            if hooksecurefunc and button.SetNormalTexture then
+                hooksecurefunc(button, "SetNormalTexture", function()
+                    local normal = button.GetNormalTexture and button:GetNormalTexture()
+                    if normal and not st.own[normal] and not art.hooked[normal] and normal.SetTexCoord then
+                        art.hooked[normal] = true
+                        hooksecurefunc(normal, "SetTexCoord", function() if st.active then art.sync() end end)
+                    end
+                    if st.active then art.sync() end
+                end)
+            end
+        end
         st.arts[button] = art
+    else
+        art.col = col
+        art.spec = colSpec
+        art.size = size
     end
-    for _, region in ipairs({ button:GetRegions() }) do
-        if isTexture(region) and not st.own[region] then fade(st, region) end
+    if colSpec == "toggle" and hooksecurefunc then
+        local function hookTex(texture)
+            if texture and not st.own[texture] and not art.hooked[texture] and texture.SetTexCoord then
+                art.hooked[texture] = true
+                hooksecurefunc(texture, "SetTexCoord", function() if st.active then art.sync() end end)
+            end
+        end
+        if button.GetNormalTexture then hookTex(button:GetNormalTexture()) end
+        if button.GetRegions then
+            for _, region in ipairs({ button:GetRegions() }) do
+                local path = isTexture(region) and not st.own[region] and region.GetTexture and region:GetTexture()
+                if type(path) == "string" and path:lower():find("redbutton2x") then
+                    hookTex(region)
+                end
+            end
+        end
     end
     st.sizes = st.sizes or {}
     if not st.sizes[button] then st.sizes[button] = { button:GetWidth(), button:GetHeight() } end
     button:SetWidth(size)
     button:SetHeight(size)
-    local on = not button.IsEnabled or button:IsEnabled()
-    art.face:SetTexCoord(buttonCell(col, (on and on ~= 0) and 0 or 1))
+    art.sync()
     art.face:Show()
     art.glow:Show()
 end
 
--- Item slots: the client's slot frame (char-paperdoll-parts, on the button or as <slot>Frame) is made
--- transparent and the WoW Forever rim goes around the icon. Icon, quality border and labels are not touched.
+-- Item slots: keep stock Blizzard equipment slot frames, tinted warm WoW Forever bronze.
+local function tintSlotRegion(st, region)
+    if not region or not region.SetVertexColor then return end
+    region:SetVertexColor(1.0, 0.72, 0.34)
+    st.slotTints = st.slotTints or {}
+    st.slotTints[region] = true
+end
+
 local function skinSlot(st, button)
-    if not button or not button.CreateTexture then return end
-    local rim = st.rims[button]
-    if not rim then
-        rim = button:CreateTexture(nil, "OVERLAY")
-        rim:SetTexture(SLOT_ART)
-        rim:SetTexCoord(4 / 128, 108 / 128, 4 / 128, 110 / 128)
-        rim:SetPoint("TOPLEFT", button, "TOPLEFT", -SLOT_OUTSET, SLOT_OUTSET)
-        rim:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", SLOT_OUTSET, -SLOT_OUTSET)
-        st.rims[button] = rim
-        st.own[rim] = true
-    end
-    -- A frame around the icon is either char-paperdoll-parts or any texture clearly larger than the button
-    -- (the ammo slot's frame has its own file). Icon, quality border and highlight are button-sized and stay.
-    -- The icon can be larger than the button on this client: the icon region, the quality border and every item
-    -- or empty-slot picture are never touched, whatever their size.
-    local bw, bh = button:GetWidth() or 0, button:GetHeight() or 0
+    if not button then return end
     local name = button.GetName and button:GetName()
-    local keep = {}
-    for _, region in ipairs({ name and _G[name .. "IconTexture"], button.icon, button.Icon, button.IconTexture,
-        button.IconBorder, button.iconBorder }) do
-        if region then keep[region] = true end
-    end
+    if name then tintSlotRegion(st, _G[name .. "Frame"]) end
+    local bw, bh = button:GetWidth() or 0, button:GetHeight() or 0
     for _, region in ipairs({ button:GetRegions() }) do
-        if isTexture(region) and not st.own[region] and not keep[region] then
+        if isTexture(region) and not st.own[region] then
             local path = type(region:GetTexture()) == "string" and region:GetTexture():lower() or ""
             local picture = path:find("interface[\\/]icons[\\/]") or path:find("ui%-paperdoll%-slot")
             local larger = bw > 0 and ((region:GetWidth() or 0) >= bw + SLOT_LARGER or (region:GetHeight() or 0) >= bh + SLOT_LARGER)
-            if not picture and (larger or path:find("paperdoll%-parts")) then fade(st, region) end
+            if not picture and (larger or path:find("paperdoll%-parts")) then tintSlotRegion(st, region) end
         end
     end
-    if name then fade(st, _G[name .. "Frame"]) end
-    rim:Show()
+end
+
+-- Item cells of the guild bank (recipe.guildCells) and the merchant (recipe.merchantCells): the client's cell art
+-- (guild bank columns UI-GuildBankFrame-Slots, the merchant's UI-EmptySlot) and each button's UI-Quickslot2 frame
+-- are made transparent; every cell gets the WoW Forever bag cell and its bronze edge, as in the unified bag
+-- (Bags.lua). Icon, count and highlight are not touched. The edge is button.foreverCellEdge: the merchant paints it
+-- red for an item the character cannot use (Merchant.lua), as the client did with the faded frame.
+local CELL_FILL = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Bag-Slot"
+local CELL_EDGE = "Interface\\AddOns\\ForeverUI\\Art\\Backpack-Chrome"
+local GUILD_COLUMNS, GUILD_ROWS = 7, 14
+local MERCHANT_CELLS = 12 -- 10 items on a page, 12 on the buyback page
+
+local function skinCell(st, button)
+    if not (button and button.CreateTexture) then return end
+    st.cells = st.cells or {}
+    local cell = st.cells[button]
+    if not cell then
+        local fill = button:CreateTexture(nil, "BACKGROUND", nil, -2)
+        fill:SetTexture(CELL_FILL)
+        fill:SetTexCoord(1 / 64, 63 / 64, 1 / 64, 63 / 64)
+        fill:SetPoint("TOPLEFT", button, "TOPLEFT", 2, -2)
+        fill:SetPoint("BOTTOMRIGHT", button, "BOTTOMRIGHT", -2, 2)
+        local edge = button:CreateTexture(nil, "ARTWORK", nil, 2)
+        edge:SetTexture(CELL_EDGE)
+        edge:SetTexCoord(0, 0.25, 0, 0.5)
+        edge:SetAllPoints(button)
+        cell = { fill, edge }
+        st.cells[button] = cell
+        st.own[fill], st.own[edge] = true, true
+        button.foreverCellEdge = edge
+    end
+    local name = button.GetName and button:GetName()
+    fade(st, name and _G[name .. "NormalTexture"])
+    cell[1]:Show()
+    cell[2]:Show()
+end
+
+local function skinGuildCells(st)
+    for c = 1, GUILD_COLUMNS do
+        fade(st, _G["GuildBankColumn" .. c .. "Background"])
+        for b = 1, GUILD_ROWS do skinCell(st, _G["GuildBankColumn" .. c .. "Button" .. b]) end
+    end
+end
+
+-- A row without an item (the client hides its item button) keeps no empty name plate: the plate is faded while
+-- the row is empty and given back when an item comes (page change, buyback tab, MERCHANT_UPDATE).
+local function emptyPlate(st, plate, empty)
+    if not plate or not plate.SetAlpha then return end
+    if empty then
+        fade(st, plate)
+    elseif st.alpha[plate] ~= nil then
+        plate:SetAlpha(st.alpha[plate])
+        st.alpha[plate] = nil
+    end
+end
+
+local function skinMerchantCells(st)
+    for i = 1, MERCHANT_CELLS do
+        fade(st, _G["MerchantItem" .. i .. "SlotTexture"])
+        local button = _G["MerchantItem" .. i .. "ItemButton"]
+        skinCell(st, button)
+        emptyPlate(st, _G["MerchantItem" .. i .. "NameFrame"], button and not button:IsShown())
+    end
+    fade(st, _G["MerchantBuyBackItemSlotTexture"])
+    skinCell(st, _G["MerchantBuyBackItemItemButton"])
 end
 
 -- Slots the recipe does not name (the ammo slot, client additions): any slot-sized (30..80 px) char-paperdoll-parts
@@ -583,21 +928,11 @@ end
 local function skinSlotFrames(st, frame, depth)
     if depth > 6 or frame == st.chrome then return end
     for _, region in ipairs({ frame:GetRegions() }) do
-        if isTexture(region) and not st.own[region] and st.alpha[region] == nil then
+        if isTexture(region) and not st.own[region] then
             local path = region:GetTexture()
             local w, h = region:GetWidth() or 0, region:GetHeight() or 0
             if type(path) == "string" and path:lower():find("paperdoll%-parts") and w >= 30 and w <= 80 and h >= 30 and h <= 80 then
-                fade(st, region)
-                local rim = st.rims[region]
-                if not rim then
-                    rim = region:GetParent():CreateTexture(nil, "OVERLAY")
-                    rim:SetTexture(SLOT_ART)
-                    rim:SetTexCoord(4 / 128, 108 / 128, 4 / 128, 110 / 128)
-                    rim:SetAllPoints(region)
-                    st.rims[region] = rim
-                    st.own[rim] = true
-                end
-                rim:Show()
+                tintSlotRegion(st, region)
             end
         end
     end
@@ -617,15 +952,19 @@ end
 
 -- Stats panel (and any inner panel the recipe names): the client's own textures of the panel (its dark fill and
 -- grey scroll corners) are made transparent; the WoW Forever ground and the bronze inset frame are drawn instead.
--- Child frames (rows, headers, the model) are not touched here.
-local function skinPanel(st, panel)
+-- Child frames (rows, headers, the model) are not touched here. frameOnly: the bronze frame without the ground (a
+-- picture inside stays); match: only the client's textures whose file contains it are made transparent.
+local function skinPanel(st, panel, frameOnly, match)
     if not panel or not panel.CreateTexture then return end
     local art = st.panels[panel]
     if not art then
-        art = { ground = statsTexture(st, panel, "BACKGROUND"), pieces = {} }
-        art.ground:SetPoint("TOPLEFT", panel, "TOPLEFT", 2, -2)
-        art.ground:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -2, 2)
-        statsCoords(art.ground, GROUND_BOX[1], GROUND_BOX[2], GROUND_BOX[3], GROUND_BOX[4])
+        art = { pieces = {} }
+        if not frameOnly then
+            art.ground = statsTexture(st, panel, "BACKGROUND")
+            art.ground:SetPoint("TOPLEFT", panel, "TOPLEFT", 2, -2)
+            art.ground:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -2, 2)
+            statsCoords(art.ground, GROUND_BOX[1], GROUND_BOX[2], GROUND_BOX[3], GROUND_BOX[4])
+        end
         local c = INSET_CORNER
         local cs = c * INSET_SCALE
         local x0, y0, x1, y1 = INSET_X0, INSET_Y0, INSET_X1, INSET_Y1
@@ -656,9 +995,12 @@ local function skinPanel(st, panel)
         st.panels[panel] = art
     end
     for _, region in ipairs({ panel:GetRegions() }) do
-        if isTexture(region) and not st.own[region] then fade(st, region) end
+        if isTexture(region) and not st.own[region] then
+            local path = match and region:GetTexture()
+            if not match or (type(path) == "string" and path:lower():find(match, 1, true)) then fade(st, region) end
+        end
     end
-    art.ground:Show()
+    if art.ground then art.ground:Show() end
     for _, tex in ipairs(art.pieces) do tex:Show() end
 end
 
@@ -823,6 +1165,88 @@ local function skinStats(st)
     end
 end
 
+-- Glyph tab of the talent window on Nozdor (recipe.glyphs; frame dump 2026-12-07): the inner frames take the WoW
+-- Forever look of the character window's stats panel.
+--   * PlayerTalentFrameGlyphWheelPanel: the gold talentsc60 frame round the glyph wheel -> the bronze inset frame
+--     (the wheel picture of GlyphFrame under it stays);
+--   * PlayerTalentFrameGlyphListPanel: the transmog-style frame and ground of the glyph list -> the WoW Forever
+--     ground and bronze inset frame;
+--   * PlayerTalentFrameGlyphBase (the dark ground of the whole tab) stays: without it the frames stood on the bare
+--     rock and the user missed the tab's background (2026-12-07);
+--   * PlayerTalentFrameContentInset2: its thin grey inset border goes (the bronze frame is round the list);
+--   * list headers ("Большие символы", "Малые символы": unnamed buttons up to 26 px tall in ContentInset2 with
+--     the professions plate) -> the WoW Forever plate. Their collapse arrow (ARTWORK) stays. Rows are left as they are.
+-- The list builds its buttons anew on a search or filter: the headers are looked for again then.
+local GLYPH_PLATE = "framegeneral\\professions"
+local function glyphHeaders(frame, depth, found)
+    if depth > 6 then return end
+    for _, child in ipairs({ frame:GetChildren() }) do
+        if child:GetObjectType() == "Button" and (child:GetHeight() or 0) <= 26 then
+            for _, region in ipairs({ child:GetRegions() }) do
+                local path = isTexture(region) and region:GetTexture()
+                if type(path) == "string" and path:lower():find(GLYPH_PLATE, 1, true) then
+                    found[#found + 1] = child
+                    break
+                end
+            end
+        else
+            glyphHeaders(child, depth + 1, found)
+        end
+    end
+end
+
+local glyphHooked = {}
+local function skinGlyphs(st)
+    if not st.recipe.glyphs then return end
+    local wheel = _G.PlayerTalentFrameGlyphWheelPanel
+    if wheel then skinPanel(st, wheel, true, "talentsc60") end
+    local list = _G.PlayerTalentFrameGlyphListPanel
+    if list then skinPanel(st, list) end
+    local inset = _G.PlayerTalentFrameContentInset2
+    if not inset then return end
+    for _, region in ipairs({ inset:GetRegions() }) do
+        local path = isTexture(region) and region:GetTexture()
+        if type(path) == "string" and path:lower():find("ui%-frame") then fade(st, region) end
+    end
+    local found = {}
+    glyphHeaders(inset, 0, found)
+    for _, header in ipairs(found) do
+        skinHeader(st, header)
+        for _, region in ipairs({ header:GetRegions() }) do
+            local path = isTexture(region) and not st.own[region] and region:GetTexture()
+            if type(path) == "string" and path:lower():find(GLYPH_PLATE, 1, true)
+                and region:GetDrawLayer() ~= "ARTWORK" then
+                fade(st, region)
+            end
+        end
+    end
+    -- A search or a filter rebuilds the list: the headers are skinned again right after.
+    local again = function()
+        local skin = skins[st.window]
+        if skin and skin.active then skinGlyphs(skin) end
+    end
+    local search = _G.GlyphFrameSearchBox
+    if search and search.HookScript and not glyphHooked[search] then
+        glyphHooked[search] = true
+        search:HookScript("OnTextChanged", again)
+    end
+    local function hookSizes(frame, depth)
+        if depth > 4 then return end
+        for _, child in ipairs({ frame:GetChildren() }) do
+            if child:GetObjectType() == "ScrollFrame" and child.GetScrollChild then
+                local content = child:GetScrollChild()
+                if content and content.HookScript and not glyphHooked[content] then
+                    glyphHooked[content] = true
+                    content:HookScript("OnSizeChanged", again)
+                end
+            else
+                hookSizes(child, depth + 1)
+            end
+        end
+    end
+    hookSizes(inset, 0)
+end
+
 -- Title: kept from the client, moved up or down so it sits in the middle of the new header.
 local function placeTitle(st, top, s)
     local title = st.metalTitle or (st.window.MetalBorder and st.window.MetalBorder.TitleText)
@@ -870,7 +1294,7 @@ end
 -- ground of the same size, so the client's tiling stays as it is: the warm brown stone of the bank
 -- (bankframebackgroundc60; the Forever marble is near black and looked like the client's grey). The file is
 -- swapped on the region itself and put back when the skin goes.
-local MARBLE = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Window-InsetGround"
+local SLATE_BG = "Interface\\Buttons\\WHITE8X8"
 
 -- Icons swapped for WoW Forever ones: the texture of the client's icon (recognised by its file) on a named button
 -- takes Window-Merchant.tga (merchant.tga, 512 x 256) with the given cell (texture px).
@@ -910,7 +1334,8 @@ local function keepMarble(st, region)
             st.swaps = st.swaps or {}
             st.swaps[self] = path
             marbleSetting = true
-            self:SetTexture(MARBLE)
+            self:SetTexture(SLATE_BG)
+            if self.SetVertexColor then self:SetVertexColor(0.055, 0.06, 0.07, 0.78) end
             marbleSetting = false
         end
     end)
@@ -925,7 +1350,8 @@ local function swapMarble(st, frame, depth)
                 st.swaps = st.swaps or {}
                 if not st.swaps[region] then st.swaps[region] = path end
                 marbleSetting = true
-                region:SetTexture(MARBLE)
+                region:SetTexture(SLATE_BG)
+                if region.SetVertexColor then region:SetVertexColor(0.055, 0.06, 0.07, 0.78) end
                 marbleSetting = false
                 keepMarble(st, region)
             end
@@ -970,6 +1396,48 @@ local function pin(st, region, place)
     end
 end
 
+-- The ring's picture also follows the client's own changes of its file, crop and size: the collections window
+-- shows a square icon on one tab and a piece of an atlas, sized 53x53 by the client, on another. noted(self, method,
+-- a, b) records the client's values first (to put back when the skin goes off), then the picture is placed again.
+local pictureHooked = {}
+local PICTURE_METHODS = { "SetTexture", "SetTexCoord", "SetWidth", "SetHeight", "SetSize" }
+local function pinPicture(st, region, place, noted)
+    pin(st, region, place)
+    st.pictureNoted = st.pictureNoted or {}
+    st.pictureNoted[region] = noted
+    if pictureHooked[region] or not hooksecurefunc then return end
+    pictureHooked[region] = true
+    for _, method in ipairs(PICTURE_METHODS) do
+        if region[method] then
+            hooksecurefunc(region, method, function(self, a, b)
+                local owner = pinned[self]
+                local again = owner and owner.active and owner.pins and owner.pins[self]
+                if pinning or not again then return end
+                pinning = true
+                local note = owner.pictureNoted and owner.pictureNoted[self]
+                if note then note(self, method, a, b) end
+                again()
+                pinning = false
+            end)
+        end
+    end
+end
+
+-- Whether texture coordinates (4 or 8 values of GetTexCoord) show the whole file, not a piece of an atlas.
+local function wholeFile(coords)
+    if not coords or #coords < 4 then return true end
+    local x0, x1, y0, y1
+    if #coords >= 8 then
+        x0 = math.min(coords[1], coords[3], coords[5], coords[7])
+        x1 = math.max(coords[1], coords[3], coords[5], coords[7])
+        y0 = math.min(coords[2], coords[4], coords[6], coords[8])
+        y1 = math.max(coords[2], coords[4], coords[6], coords[8])
+    else
+        x0, x1, y0, y1 = coords[1], coords[2], coords[3], coords[4]
+    end
+    return x0 <= 0.01 and y0 <= 0.01 and x1 >= 0.99 and y1 >= 0.99
+end
+
 local function windowTabs(name, recipe)
     local tabs = {}
     for _, n in ipairs(recipe.tabs or {}) do
@@ -1010,11 +1478,23 @@ local function metalHolder(window)
 end
 
 -- Title of the metal chrome: its TitleText, or the holder's first text.
+-- A TitleText without text loses to a text of the holder that has one: the map's holder (WorldMapFrameBorder)
+-- carries an empty TitleText, its title is WorldMapFrameTitle; the empty one was centred and the real title
+-- stayed 8 px low, on the band's lower line (tree of 2026-11-27).
+local function hasLetters(region)
+    local text = region and region.GetText and region:GetText()
+    return type(text) == "string" and text ~= ""
+end
 local function metalTitle(border)
-    if border.TitleText then return border.TitleText end
+    if hasLetters(border.TitleText) then return border.TitleText end
+    local first
     for _, region in ipairs({ border:GetRegions() }) do
-        if region.GetObjectType and region:GetObjectType() == "FontString" then return region end
+        if region.GetObjectType and region:GetObjectType() == "FontString" then
+            if hasLetters(region) then return region end
+            first = first or region
+        end
     end
+    return border.TitleText or first
 end
 
 -- The texture that shows a portrait: the region itself, or the first texture of a portrait frame.
@@ -1104,6 +1584,211 @@ local function placeOldTitle(st, recipe, name, level, s)
         -(HEADER_CENTER * s + TITLE_NUDGE) + (tonumber(option("foreverWindowTitleY", 0)) or 0))
 end
 
+-- Trade window (recipe.trade). Nozdor's TradeFrame is laid out like the retail one: the partner's portrait sits in
+-- a second ring of the client's metal in the middle of the header, and the names are texts of the metal chrome
+-- (tree of 2026-12-02). The new chrome has one ring only, in its top-left corner, so the partner's ring and
+-- portrait go, and the header holds both names instead, each centred over its own column of items: the stock name
+-- texts (the client keeps them up to date) rise above the chrome; the copies on the client's metal are hidden. The
+-- own name keeps clear of the ring. The client's rock ground on the window itself lay over the warm stone (the dark
+-- band under the header): it goes too. While the trade button is locked the client writes a bare countdown on it
+-- ("3", "2", "1"): the button's label is put in front of it. names: text, item of its column, fallback centre x
+-- from the chrome's left edge (the dump: items at 26 and 195, 153 wide; chrome at 14).
+-- The partner's portrait (unit "NPC" while trading) is as large as the own one in the corner ring (RING_SIZE, the
+-- rim RING_RIM), in the bronze ring of the minimap's day and night disc (Art/Forever/Minimap-DayNight.tga, ring
+-- 0..40 of 128 x 64), at the corner ring's height, over the partner's column the way the own ring sits over the own
+-- column (the user's wish, 2026-12-02): as far right of the partner's items' left edge as the own ring's centre is
+-- right of the own items' left edge. Each name is centred over its column, right of its ring (nameGap from the rim);
+-- the partner's ends before the close button. partner: the entry that gets the ring; left: fallback left edge of
+-- the column's items from the chrome's left (items at 26 and 195, chrome at 14).
+local TRADE = {
+    names = { { "TradeFramePlayerNameText", "TradePlayerItem1", 88.5, left = 12 },
+        { "TradeFrameRecipientNameText", "TradeRecipientItem1", 257.5, left = 181, partner = true } },
+    button = "TradeFrameTradeButton",
+    nameGap = 4,          -- display px between the ring's rim and the own name
+    ringArt = "Interface\\AddOns\\ForeverUI\\Art\\Forever\\Minimap-DayNight",
+    closeGap = 4,         -- display px between the partner's name and the close button
+    -- The day and night ring and the portrait in it, larger than the corner ring's sizes: at 1.0 the partner's
+    -- face looked smaller than the own one (checked in game, 2026-12-02).
+    ringScale = 1.15,
+    unit = "NPC",
+}
+local tradeTexts, countFixing = {}, false
+
+-- Frames holding the partner's ring: beside the client's metal chrome, with a piece of its metal and a portrait.
+local function twinRings(st)
+    local found, seen = {}, {}
+    local function look(parent)
+        if not parent or not parent.GetChildren then return end
+        for _, child in ipairs({ parent:GetChildren() }) do
+            if child ~= st.border and child ~= st.chrome and child ~= st.titleHolder and not seen[child]
+                and child.GetRegions then
+                seen[child] = true
+                local metal, picture = false, false
+                for _, region in ipairs({ child:GetRegions() }) do
+                    if isTexture(region) then
+                        local path = texPath(region)
+                        if path:find("uiframemetal") then metal = true end
+                        if path:find("^portrait%d") then picture = true end
+                    end
+                end
+                if metal and picture then found[#found + 1] = child end
+            end
+        end
+    end
+    if st.border then look(st.border:GetParent()) end
+    look(st.window)
+    return found
+end
+
+local function tradeLabel()
+    return ui.L and ui.L("Обменять", "Trade") or "Trade"
+end
+
+local function skinTrade(st, lift, level, s)
+    local window, chrome, border = st.window, st.chrome, st.border
+    if border then
+        for _, region in ipairs({ border:GetRegions() }) do
+            if region.GetObjectType and region:GetObjectType() == "FontString" and hasLetters(region) then
+                fade(st, region)
+            end
+        end
+    end
+    for _, frame in ipairs(twinRings(st)) do fade(st, frame) end
+    for _, region in ipairs({ window:GetRegions() }) do
+        if isTexture(region) and not st.own[region] and texPath(region):find("ui%-background%-rock") then
+            fade(st, region)
+        end
+    end
+
+    st.titleHolder:SetFrameLevel(level + 1)
+    lift(st.titleHolder, 0)
+    local y = -(HEADER_CENTER * s + TITLE_NUDGE) + (tonumber(option("foreverWindowTitleY", 0)) or 0)
+    local c = CORNERS.TopLeftRing
+    local clear = (st.ring and (RING_X + RING_RIM - c[5]) * s or 0) + TRADE.nameGap
+    local chromeLeft = chrome:GetLeft()
+
+    -- The partner's small ring: a frame of our own above the chrome (it goes with the chrome: st.own).
+    local ring = st.partnerRing
+    if not ring then
+        ring = CreateFrame("Frame", nil, st.titleHolder)
+        ring.portrait = ring:CreateTexture(nil, "ARTWORK")
+        ring.portrait:SetPoint("CENTER", ring, "CENTER")
+        ring.rim = ring:CreateTexture(nil, "OVERLAY")
+        ring.rim:SetTexture(TRADE.ringArt)
+        ring.rim:SetTexCoord(0, 40 / 128, 0, 40 / 64)
+        ring.rim:SetAllPoints(ring)
+        st.partnerRing = ring
+        st.own[ring] = true
+        -- The client fills the window anew for every trade: the partner's portrait follows.
+        if hooksecurefunc and type(TradeFrame_Update) == "function" then
+            hooksecurefunc("TradeFrame_Update", function()
+                if st.active and st.partnerRing and SetPortraitTexture then
+                    SetPortraitTexture(st.partnerRing.portrait, TRADE.unit)
+                end
+            end)
+        end
+    end
+    -- The same sizes and height as the own portrait in the corner ring.
+    local ringSide, pictureSide = 2 * RING_RIM * s * TRADE.ringScale, RING_SIZE * s * TRADE.ringScale
+    local ringY = -(RING_Y - c[6]) * s
+    ring:SetWidth(ringSide)
+    ring:SetHeight(ringSide)
+    ring.portrait:SetWidth(pictureSide)
+    ring.portrait:SetHeight(pictureSide)
+    -- The partner's name ends before the close button (a long name with the large ring would reach it).
+    local chromeW = chrome:GetWidth() or 0
+    local right = chromeW > 0 and (chromeW + CLOSE_X - CLOSE_SIZE * s - TRADE.closeGap) or nil
+    if SetPortraitTexture then SetPortraitTexture(ring.portrait, TRADE.unit) end
+    -- The ring over the partner's column as the corner ring over the own one.
+    local function columnLeft(entry)
+        local item = _G[entry[2]]
+        local l = item and item.GetLeft and item:GetLeft()
+        if l and chromeLeft then return l - chromeLeft end
+        return entry.left
+    end
+    local ownRingX = (RING_X - c[5]) * s
+    local ringX = columnLeft(TRADE.names[2]) + ownRingX - columnLeft(TRADE.names[1])
+    ring:ClearAllPoints()
+    ring:SetPoint("CENTER", chrome, "TOPLEFT", ringX, ringY)
+    ring:Show()
+    lift(ring, 1)
+
+    for _, entry in ipairs(TRADE.names) do
+        local text, item = _G[entry[1]], _G[entry[2]]
+        if text and text.GetNumPoints and text.SetParent then
+            if not st.moved[text] then
+                local points = {}
+                for i = 1, text:GetNumPoints() do points[i] = { text:GetPoint(i) } end
+                st.moved[text] = points
+            end
+            if st.parents[text] == nil then st.parents[text] = text:GetParent() end
+            text:SetParent(st.titleHolder)
+            local alpha = text.GetAlpha and text:GetAlpha() or 1
+            if alpha < 1 then
+                if st.alpha[text] == nil then st.alpha[text] = alpha end
+                text:SetAlpha(1)
+            end
+            local x = entry[3]
+            local l = item and item.GetLeft and item:GetLeft()
+            local r = item and item.GetRight and item:GetRight()
+            if l and r and chromeLeft then x = (l + r) / 2 - chromeLeft end
+            -- The name centred over its column: the own one right of the corner ring, the partner's right of its
+            -- ring and before the close button (the ring wins when both cannot be kept).
+            local function put()
+                local half = (text.GetStringWidth and text:GetStringWidth() or 0) / 2
+                local low = clear + half
+                if entry.partner then low = ringX + ringSide / 2 + TRADE.nameGap + half end
+                local cx = math.max(x, low)
+                if entry.partner and right then cx = math.max(math.min(cx, right - half), low) end
+                text:ClearAllPoints()
+                text:SetPoint("CENTER", chrome, "TOPLEFT", cx, y)
+            end
+            put()
+            pin(st, text, put)
+            -- A longer name (a new partner) could reach under the ring: placed again when the text changes.
+            local hooked = tradeTexts[text] ~= nil
+            tradeTexts[text] = { st = st, put = put }
+            if not hooked and hooksecurefunc and text.SetText then
+                hooksecurefunc(text, "SetText", function(self)
+                    local t = tradeTexts[self]
+                    if t and t.st.active and t.st.pins and t.st.pins[self] then t.put() end
+                end)
+            end
+        end
+    end
+
+    local button = _G[TRADE.button]
+    local label = button and button.GetFontString and button:GetFontString()
+    if not label then return end
+    local function fix()
+        if countFixing or not st.active then return end
+        local t = label:GetText()
+        local n = type(t) == "string" and t:match("^%s*(%d+)%s*$")
+        if n then
+            countFixing = true
+            label:SetText(tradeLabel() .. " (" .. n .. ")")
+            countFixing = false
+        end
+    end
+    if not st.countHooked and hooksecurefunc then
+        st.countHooked = true
+        if label.SetText then hooksecurefunc(label, "SetText", fix) end
+        if button.SetText then hooksecurefunc(button, "SetText", fix) end
+    end
+    fix()
+    -- Skin off: a countdown with the label in front goes back to the bare number the client wrote.
+    st.undo = st.undo or {}
+    st.undo[#st.undo + 1] = function()
+        local t = label:GetText()
+        local n = type(t) == "string" and t:match("%((%d+)%)$")
+        if n then
+            countFixing = true
+            label:SetText(n)
+            countFixing = false
+        end
+    end
+end
+
 -- Strata order: a frame in a lower stratum than the chrome is drawn under it whatever its level (the map's close
 -- and size buttons stay in their stratum when the maximized map moves up).
 local STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6, FULLSCREEN_DIALOG = 7,
@@ -1111,6 +1796,20 @@ local STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULL
 local function belowStratum(frame, chrome)
     if not (frame.GetFrameStrata and chrome.GetFrameStrata) then return false end
     return (STRATA[frame:GetFrameStrata()] or 3) < (STRATA[chrome:GetFrameStrata()] or 3)
+end
+
+-- recipe.under frames in a higher stratum than the chrome (levels alone cannot put the chrome over them): the
+-- chrome goes up to their stratum; the frames lifted above the chrome follow it there (raise()).
+local function underStrata(st)
+    local best = st.window:GetFrameStrata()
+    for _, frameName in ipairs(st.recipe.under or {}) do
+        local frame = _G[frameName]
+        if frame and frame.GetFrameStrata and frame:IsShown() then
+            local strata = frame:GetFrameStrata()
+            if (STRATA[strata] or 3) > (STRATA[best] or 3) then best = strata end
+        end
+    end
+    return best
 end
 
 local function raise(st, frame, above)
@@ -1168,6 +1867,45 @@ local function place(st)
     st.ground:SetWidth(g.w)
     st.ground:SetHeight(g.h)
     st.ground:SetTexCoord(g.l, g.r, g.t, g.b)
+
+    -- recipe.fill: inset frames stretched over the frame's whole inner area (the ground's rect). On Nozdor the
+    -- gossip and quest panels draw their parchment (QuestMapLogAtlas) inside <Panel>Inset; the parchment covered
+    -- only the text column and left a dark band around it (user's request 2026-12-07).
+    for _, n in ipairs(st.active and st.recipe and st.recipe.fill or {}) do
+        local inset = _G[n]
+        if inset and inset.SetPoint and inset.GetNumPoints then
+            if not st.moved[inset] then
+                local points = {}
+                for i = 1, inset:GetNumPoints() do points[i] = { inset:GetPoint(i) } end
+                st.moved[inset] = points
+            end
+            local function stretch()
+                inset:ClearAllPoints()
+                inset:SetPoint("TOPLEFT", chrome, "TOPLEFT", g.x, -g.y)
+                inset:SetPoint("BOTTOMRIGHT", chrome, "TOPLEFT", g.x + g.w, -(g.y + g.h))
+            end
+            stretch()
+            pin(st, inset, stretch)
+            -- The parchment itself is not anchored to the inset (it stayed put when the inset moved, screenshot
+            -- 2026-12-07): it is laid over the whole inset.
+            for _, region in ipairs({ inset:GetRegions() }) do
+                if isTexture(region) and texPath(region):find("questmaplogatlas", 1, true) then
+                    if not st.moved[region] then
+                        local points = {}
+                        for i = 1, region:GetNumPoints() do points[i] = { region:GetPoint(i) } end
+                        st.moved[region] = points
+                    end
+                    local function cover()
+                        region:ClearAllPoints()
+                        region:SetPoint("TOPLEFT", inset, "TOPLEFT", 0, 0)
+                        region:SetPoint("BOTTOMRIGHT", inset, "BOTTOMRIGHT", 0, 0)
+                    end
+                    cover()
+                    pin(st, region, cover)
+                end
+            end
+        end
+    end
 end
 
 local function updatePortrait(st)
@@ -1197,8 +1935,12 @@ local function create(window, recipe)
     -- The rock ground lies under everything of the window (a moved client portrait included).
     st.ground = window:CreateTexture(nil, "BACKGROUND")
     if st.ground.SetDrawLayer then st.ground:SetDrawLayer("BACKGROUND", -8) end
-    -- Every window on the warm brown stone of WoW Forever (the grey rock looked like the client's own ground).
-    st.ground:SetTexture(MARBLE)
+    st.ground:SetTexture(SLATE_BG)
+    if window and window.GetName and (window:GetName() == "ForeverStockInventory" or window:GetName() == "ForeverStockBank") then
+        st.ground:SetVertexColor(0.10, 0.105, 0.115, 0.82)
+    else
+        st.ground:SetVertexColor(0.085, 0.09, 0.10, 0.86)
+    end
     st.own[st.ground] = true
     chrome:Hide()
     st.ground:Hide()
@@ -1229,6 +1971,83 @@ local function hidePortraits(st)
         for _, n in ipairs(recipe.portraits or {}) do keepHidden(st, _G[n]) end
         for _, n in ipairs(recipe.models or {}) do hide(st, _G[n]) end
     end
+end
+
+-- recipe.rightOut = { FrameName = px }: the right edge this much further out while that frame (a tab's page) is
+-- shown.
+local function rightOutFor(recipe)
+    local px = 0
+    for frameName, extra in pairs(recipe.rightOut or {}) do
+        local frame = _G[frameName]
+        if frame and frame.IsShown and frame:IsShown() then px = px + extra end
+    end
+    return px
+end
+
+-- Nozdor's "Руководство" buttons (NozdorGuides...Toggle and its narrow ...ToggleIcon) hang on the header button left
+-- of the close button (the talent window's NozdorGuidesTalentToggle ends where PlayerTalentFrameSizeButton starts).
+-- With recipe.headerNearRing our header buttons go to the ring, and the guide button followed them under it (it was
+-- gone, 2026-12-07). In the talent window the client hangs it on PlayerTalentFrameSizeButton and hides that button
+-- on the glyph tab: the guide stayed where the hidden button was, above the frame (2026-12-07).
+-- Every NozdorGuides...Toggle button of the window (children and grandchildren), wherever it hangs.
+local function guideButtons(window)
+    local found = {}
+    local function search(frame, depth)
+        for _, child in ipairs({ frame:GetChildren() }) do
+            local name = child.GetName and child:GetName()
+            if name and name:find("^NozdorGuides") and name:find("Toggle") then
+                found[#found + 1] = child
+            elseif depth < 1 then
+                search(child, depth + 1)
+            end
+        end
+    end
+    if window.GetChildren then search(window, 0) end
+    return found
+end
+
+-- Guide buttons to hang beside the close button: those the client hangs on one of our header buttons (while we hang
+-- one, the client's anchor is the one saved in st.moved), with recipe.headerNearRing always, otherwise while that
+-- header button is hidden.
+local function strayGuides(st, window, recipe)
+    local ours, found = {}, {}
+    for _, n in ipairs(recipe.headerButtons or {}) do
+        if _G[n] then ours[_G[n]] = true end
+    end
+    for _, child in ipairs(guideButtons(window)) do
+        local rel
+        local saved = st.pins and st.pins[child] and st.moved[child]
+        if saved and saved[1] then
+            rel = saved[1][2]
+        elseif child:GetNumPoints() > 0 then
+            rel = select(2, child:GetPoint(1))
+        end
+        if rel and ours[rel] and ((recipe.headerNearRing and st.ring) or not (rel.IsShown and rel:IsShown())) then
+            found[#found + 1] = child
+        end
+    end
+    return found
+end
+
+-- Each such guide button is hung beside the close button, where it was before our header buttons moved; the client
+-- hanging it on them again puts it back (pin). The client's anchors come back when the skin goes. Returns them (they
+-- are lifted above the frame like our header buttons).
+local function hangGuides(st, window, recipe, close)
+    local guides = close and strayGuides(st, window, recipe) or {}
+    for _, guide in ipairs(guides) do
+        if not st.moved[guide] then
+            local points = {}
+            for i = 1, guide:GetNumPoints() do points[i] = { guide:GetPoint(i) } end
+            st.moved[guide] = points
+        end
+        local function put()
+            guide:ClearAllPoints()
+            guide:SetPoint("RIGHT", close, "LEFT", -4, 0)
+        end
+        put()
+        pin(st, guide, put)
+    end
+    return guides
 end
 
 local function applyWindow(window, recipe)
@@ -1276,7 +2095,7 @@ local function applyWindow(window, recipe)
     chrome:ClearAllPoints()
     -- The header band sat too low over the window content (checked in game): the top edge of every window, the
     -- character window included, goes GENERIC_RAISE px higher.
-    local raiseTop = GENERIC_RAISE
+    local raiseTop = recipe.raise or GENERIC_RAISE
     -- A window with tabs below (not the character window, tuned as it is): the bottom edge sits right on top of the
     -- tabs, wherever the client (or an addon) put them; the merchant's tabs on Nozdor are higher than ElvUI's
     -- measure. Offset from `base`'s bottom, or nil.
@@ -1284,9 +2103,15 @@ local function applyWindow(window, recipe)
         if recipe.topLevel or not name then return nil end
         local baseBottom = base:GetBottom()
         if not baseBottom then return nil end
+        -- Only tabs in the window's lower half hang from the bottom edge. Tabs at the top (the macro window on
+        -- Nozdor: MacroFrameTab1/2 under the header) pulled the bottom edge up to them, and the frame shrank to
+        -- the header band alone.
+        local baseTop = base:GetTop()
+        local middle = baseTop and (baseTop + baseBottom) / 2
         local edge
         for _, tab in ipairs(windowTabs(name, recipe)) do
             local tabTop = tab:IsShown() and tab:GetTop()
+            if tabTop and middle and tabTop > middle then tabTop = nil end
             if tabTop and (not edge or tabTop - baseBottom > edge) then edge = tabTop - baseBottom end
         end
         return edge and edge - (recipe.tabOverlap or TAB_OVERLAP)
@@ -1297,17 +2122,24 @@ local function applyWindow(window, recipe)
         local base = window
         if border and (border:GetWidth() or 0) > 0 and (border:GetHeight() or 0) > 0 then base = border end
         local x = tonumber(option("foreverWindowOutsetX", 1)) or 1
+        st.rightOut = rightOutFor(recipe)
         local bottom = -(tonumber(option("foreverWindowOutsetBottom", 6)) or 6)
         local edge = tabEdge(base)
         if edge then bottom = math.max(edge, bottom) end
         top = (tonumber(option("foreverWindowOutsetTop", 0)) or 0) + raiseTop
-        local left = -x
+        local left = -x - (recipe.leftOut or 0)
         top, left = keepOnScreen(base, top, left, recipe)
+        -- recipe.shift = { dx, dy }: the whole frame moved (display px; negative = left, down). The title follows.
+        local dx, dy = 0, 0
+        if recipe.shift then dx, dy = recipe.shift[1] or 0, recipe.shift[2] or 0 end
+        left, top, x, bottom = left + dx, top + dy, x + dx, bottom + dy
+        -- recipe.extend = { up, down }: the frame taller than the client's metal chrome (display px).
+        if recipe.extend then top, bottom = top + (recipe.extend[1] or 0), bottom - (recipe.extend[2] or 0) end
         chrome:SetPoint("TOPLEFT", base, "TOPLEFT", left, top)
         -- The title is placed from the window's top: a chrome that starts lower moves it down as much.
         local windowTop, baseTop = window:GetTop(), base:GetTop()
         if base ~= window and windowTop and baseTop then top = top - (windowTop - baseTop) end
-        chrome:SetPoint("BOTTOMRIGHT", base, "BOTTOMRIGHT", x, bottom)
+        chrome:SetPoint("BOTTOMRIGHT", base, "BOTTOMRIGHT", x + st.rightOut, bottom)
     else
         -- ElvUI's rect is the edge of its 1 px border; the bronze frame is thicker, so it goes a little wider and
         -- lower to keep the buttons along the edges inside (the tabs below are lifted above it further down).
@@ -1353,6 +2185,8 @@ local function applyWindow(window, recipe)
     for _, tab in ipairs(st.tabs) do
         if tab.GetFrameLevel then st.chromeOffset = math.max(st.chromeOffset, tab:GetFrameLevel() + 1 - windowLevel) end
     end
+    st.chromeOffset = math.max(st.chromeOffset, underOffset(recipe, windowLevel))
+    if recipe.under then chrome:SetFrameStrata(underStrata(st)) end
     local level = windowLevel + st.chromeOffset
     chrome:SetFrameLevel(level)
     -- Frames that stay above the chrome, with their place relative to it (relevel() puts them back there).
@@ -1372,10 +2206,60 @@ local function applyWindow(window, recipe)
     lift(close, 1)
     skinClose(st, close)
     for _, n in ipairs(recipe.above or {}) do lift(_G[n], 0) end
+    -- recipe.nudge = { { name, dy, top = bool, down = px } }: client frames moved up (dy > 0) or down. With `top`
+    -- only the top edge moves (the TOP* points; a frame hung from one point grows by dy), the bottom stays;
+    -- `down` then moves the bottom edge that much lower (BOTTOM* points, or more height).
+    for _, item in ipairs(recipe.nudge or {}) do
+        local frame = _G[item[1]]
+        if frame and frame.GetNumPoints and frame:GetNumPoints() > 0 then
+            if not st.moved[frame] then
+                local points = {}
+                for i = 1, frame:GetNumPoints() do points[i] = { frame:GetPoint(i) } end
+                st.moved[frame] = points
+            end
+            local dy, points = item[2] or 0, st.moved[frame]
+            local bottomPoint = false
+            for _, p in ipairs(points) do
+                if type(p[1]) == "string" and p[1]:find("BOTTOM") then bottomPoint = true end
+            end
+            local down = item.top and item.down or 0
+            if item.top and not bottomPoint and frame.GetHeight then
+                st.sizes = st.sizes or {}
+                if not st.sizes[frame] then st.sizes[frame] = { frame:GetWidth(), frame:GetHeight() } end
+                frame:SetHeight(st.sizes[frame][2] + dy + down)
+            end
+            local function shift()
+                frame:ClearAllPoints()
+                for _, p in ipairs(points) do
+                    local name = type(p[1]) == "string" and p[1] or ""
+                    local offset = 0
+                    if not item.top then
+                        offset = dy
+                    elseif name:find("TOP") then
+                        offset = dy
+                    elseif name:find("BOTTOM") then
+                        offset = -down
+                    end
+                    frame:SetPoint(p[1], p[2], p[3], p[4], (p[5] or 0) + offset)
+                end
+            end
+            shift()
+            pin(st, frame, shift)
+        end
+    end
     if recipe.tabsOver and name then
         for _, tab in ipairs(windowTabs(name, recipe)) do lift(tab, 0) end
     end
     local left = close
+    -- recipe.headerNearRing: the header buttons run left to right from the portrait ring's rim instead, as high as
+    -- beside the close button.
+    local ringRight
+    if recipe.headerNearRing and st.ring then
+        local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
+        ringRight = { (RING_X + RING_RIM - CORNERS.TopLeftRing[5]) * s + RING_BUTTON_GAP,
+            -CLOSE_SIZE * s / 2 + HEADER_BUTTON_Y }
+        left = chrome
+    end
     for _, n in ipairs(recipe.headerButtons or {}) do
         local button = _G[n]
         if button and left then
@@ -1384,11 +2268,20 @@ local function applyWindow(window, recipe)
                 for i = 1, button:GetNumPoints() do points[i] = { button:GetPoint(i) } end
                 st.moved[button] = points
             end
-            button:ClearAllPoints()
-            -- The first one sits HEADER_BUTTON_Y lower than the close button (checked in game), the rest in its row;
-            -- a button with a WoW Forever face is the close button's twin and sits level with it.
             local col = recipe.headerArt and recipe.headerArt[n]
-            button:SetPoint("RIGHT", left, "LEFT", col and -2 or -4, (left == close and not col) and HEADER_BUTTON_Y or 0)
+            local anchorLeft, anchorRing = left, ringRight
+            local function placeHeaderBtn()
+                button:ClearAllPoints()
+                if anchorRing and anchorLeft == chrome then
+                    button:SetPoint("LEFT", chrome, "TOPLEFT", anchorRing[1], anchorRing[2])
+                elseif anchorRing then
+                    button:SetPoint("LEFT", anchorLeft, "RIGHT", 4, 0)
+                else
+                    button:SetPoint("RIGHT", anchorLeft, "LEFT", col and -2 or -4, (anchorLeft == close and not col) and HEADER_BUTTON_Y or 0)
+                end
+            end
+            placeHeaderBtn()
+            if col then pin(st, button, placeHeaderBtn) end
             lift(button, 1)
             if col then
                 local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
@@ -1398,15 +2291,28 @@ local function applyWindow(window, recipe)
             if not recipe.headerShare then left = button end
         end
     end
+    local hung = hangGuides(st, window, recipe, close)
+    if not ringRight then
+        for _, guide in ipairs(hung) do lift(guide, 1) end
+    else
+        -- Every guide button, also the one the client hangs on the close button itself (the character window's
+        -- NozdorGuidesCharacterToggle: its tooltip showed, the button did not, 2026-12-07), goes above the frame.
+        for _, guide in ipairs(guideButtons(window)) do lift(guide, 1) end
+    end
     if recipe.slots and option("foreverWindowSlots", true) ~= false then
         for _, n in ipairs(recipe.slots) do skinSlot(st, _G[n]) end
         skinSlotFrames(st, window, 0)
     end
+    if recipe.guildCells then skinGuildCells(st) end
+    if recipe.merchantCells then skinMerchantCells(st) end
     skinStats(st)
-    local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
+    skinGlyphs(st)
+    local s =(tonumber(option("foreverWindowScale", 50)) or 50) / 100
     if metal then
-        st.metalTitle = metalTitle(border)
-        if recipe.generic and st.metalTitle and st.metalTitle.GetNumPoints then
+        st.metalTitle = (recipe.titleText and _G[recipe.titleText]) or metalTitle(border)
+        if recipe.trade then
+            -- The trade window: no title in the middle, the two names over their columns (skinTrade).
+        elseif recipe.generic and st.metalTitle and st.metalTitle.GetNumPoints then
             -- Other metal windows: the title goes to the very centre of the header band (the map's sat at the
             -- band's bottom, off to one side); the character window keeps its tuned shift.
             local title = st.metalTitle
@@ -1426,6 +2332,13 @@ local function applyWindow(window, recipe)
                 if not st.justify[title] then st.justify[title] = title:GetJustifyH() end
                 title:SetJustifyH("CENTER")
             end
+            -- A title box taller than its text, justified to the bottom, would draw the letters low: the text goes
+            -- to the middle of its box.
+            if title.GetJustifyV and title.SetJustifyV then
+                st.justifyV = st.justifyV or {}
+                if not st.justifyV[title] then st.justifyV[title] = title:GetJustifyV() end
+                title:SetJustifyV("MIDDLE")
+            end
         else
             placeTitle(st, top, s)
         end
@@ -1436,6 +2349,7 @@ local function applyWindow(window, recipe)
 
     for _, n in ipairs(recipe.hide or {}) do hide(st, _G[n]) end
     hidePortraits(st)
+    clearRing(st, recipe.clearRing)
     if option("foreverWindowGround", true) ~= false then
         for _, n in ipairs(recipe.ground or {}) do fade(st, _G[n]) end
         if metal and name then
@@ -1465,6 +2379,8 @@ local function applyWindow(window, recipe)
 
     chrome:Show()
     place(st)
+    -- After the chrome is shown and laid out: the names are centred from the chrome's measured left edge.
+    if recipe.trade then skinTrade(st, lift, level, s) end
     st.lastSize = { window:GetWidth() or 0, window:GetHeight() or 0 }
     st.ownUnit = st.wantPlayer and "player" or nil
     if st.clientPortrait then
@@ -1472,7 +2388,8 @@ local function applyWindow(window, recipe)
         -- portrait frame (shop, collections, map, the finder's eye) keeps its place: its picture texture itself is
         -- moved, since the picture covers only part of the frame (the shop's coin sat small and low). Other
         -- textures of such a frame (its own rim) are hidden. A square item or spell icon (Interface\Icons, not a
-        -- portrait icon) would stick out of the round hole: it is set smaller, inside the circle.
+        -- portrait icon) or a piece of an atlas would stick out of the round hole: it is set smaller, inside the
+        -- circle. The choice is made again whenever the client changes the picture (another tab).
         local holder = st.clientPortrait
         local portrait = portraitTexture(holder) or holder
         -- portraitWhole: the whole portrait frame goes into the ring, scaled, with whatever picture the client
@@ -1483,7 +2400,11 @@ local function applyWindow(window, recipe)
                 if isTexture(region) and region ~= portrait then fade(st, region) end
             end
         end
-        local path = texPath(portrait)
+        -- The client's texture coordinates, kept up to date by the picture's hooks (put back when the skin goes off).
+        st.coords = st.coords or {}
+        if not st.coords[portrait] and portrait.GetTexCoord and portrait.SetTexCoord then
+            st.coords[portrait] = { portrait:GetTexCoord() }
+        end
         -- The frame drawing the picture keeps up with the chrome's stratum: the maximized map moves to a higher
         -- one and its portrait frame stayed behind, under the rock ground (the ring showed empty).
         local pictureFrame = portrait.GetParent and portrait:GetParent()
@@ -1516,30 +2437,59 @@ local function applyWindow(window, recipe)
             end
         end
         local function placePicture()
+            local client = st.coords[portrait]
+            local crop = false
             portrait:ClearAllPoints()
             if portrait == holder and recipe.portraitWhole then
                 portrait:SetPoint("CENTER", st.portrait, "CENTER", shiftX, shiftY)
-            elseif path:find("icons[\\/]") then
+            elseif texPath(portrait):find("icons[\\/]") and wholeFile(client) then
                 portrait:SetPoint("CENTER", st.portrait, "CENTER")
                 portrait:SetWidth(hole * SQUARE_IN_RING)
                 portrait:SetHeight(hole * SQUARE_IN_RING)
-                if portrait.GetTexCoord and portrait.SetTexCoord then
-                    st.coords = st.coords or {}
-                    if not st.coords[portrait] then st.coords[portrait] = { portrait:GetTexCoord() } end
-                    portrait:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
-                end
+                crop = true
             elseif recipe.portraitScale then
                 -- A picture with wide transparent margins (the shop's coin, the PvP emblem) is enlarged so its
                 -- drawing fills the hole; the ring covers what spills over.
                 portrait:SetPoint("CENTER", st.portrait, "CENTER")
                 portrait:SetWidth(hole * recipe.portraitScale)
                 portrait:SetHeight(hole * recipe.portraitScale)
+            elseif not wholeFile(client) then
+                -- A piece of an atlas (the collections' transmog tab) or an icon the client crops itself: square,
+                -- with the client's crop, inside the circle.
+                portrait:SetPoint("CENTER", st.portrait, "CENTER")
+                portrait:SetWidth(hole * SQUARE_IN_RING)
+                portrait:SetHeight(hole * SQUARE_IN_RING)
             else
                 portrait:SetAllPoints(st.portrait)
             end
+            if client and #client >= 4 and portrait.SetTexCoord then
+                if crop then
+                    portrait:SetTexCoord(ICON_CROP, 1 - ICON_CROP, ICON_CROP, 1 - ICON_CROP)
+                else
+                    portrait:SetTexCoord(unpack(client))
+                end
+            end
+        end
+        -- The client's own changes: its crop (not ours, which SetTexture may leave in place) and its size.
+        local function noted(region, method, a, b)
+            if method == "SetTexCoord" or method == "SetTexture" then
+                local now = { region:GetTexCoord() }
+                local ours = #now >= 4 and math.abs(now[1] - ICON_CROP) < 0.001
+                    and math.abs((#now >= 8 and now[5] or now[2]) - (1 - ICON_CROP)) < 0.001
+                if method == "SetTexCoord" or not ours then st.coords[region] = now end
+            elseif st.sizes and st.sizes[region] then
+                local size = st.sizes[region]
+                if method == "SetWidth" then size[1] = a
+                elseif method == "SetHeight" then size[2] = a
+                elseif method == "SetSize" then size[1], size[2] = a, b or a end
+            end
         end
         placePicture()
-        pin(st, portrait, placePicture)
+        if portrait.SetTexCoord then
+            pinPicture(st, portrait, placePicture, noted)
+        else
+            pin(st, portrait, placePicture)
+        end
         st.portrait:Hide()
     end
     updatePortrait(st)
@@ -1594,6 +2544,10 @@ local function needsRepair(st)
     if size and (math.abs((window:GetWidth() or 0) - size[1]) > 0.5 or math.abs((window:GetHeight() or 0) - size[2]) > 0.5) then
         return "move"
     end
+    -- The client put a frame back under the ring (the map's navigation bar after a mode switch): laid again.
+    if ringCovers(st) then return "move" end
+    -- Another tab with its own right edge (rightOut): laid again.
+    if st.rightOut and st.rightOut ~= rightOutFor(st.recipe) then return "move" end
     -- A client portrait hidden, faded or blanked on a tab switch, or our own ring portrait hidden: lay again.
     if st.clientPortrait and not showsPicture(st.clientPortrait) then return "move" end
     if st.ring and not st.clientPortrait and not st.portrait:IsShown() then return "move" end
@@ -1605,6 +2559,29 @@ local function needsRepair(st)
     local anchors = { [close or false] = true }
     for _, n in ipairs(st.recipe.headerButtons or {}) do
         if _G[n] then anchors[_G[n]] = true end
+    end
+    if close then
+        -- A guide button the client made (or hung on our header buttons, or whose header button it hangs on the
+        -- client hid) after the window was laid: laid again. One we hung whose header button is back: the same, so
+        -- the client's place comes back (the talent window's glyph tab and back).
+        local stray = {}
+        for _, guide in ipairs(strayGuides(st, window, st.recipe)) do
+            stray[guide] = true
+            local _, rel = guide:GetPoint(1)
+            if rel ~= close then return "move" end
+        end
+        for _, guide in ipairs(guideButtons(window)) do
+            if st.pins and st.pins[guide] and not stray[guide] then return "move" end
+        end
+    end
+    if st.recipe.headerNearRing then
+        anchors[chrome] = true
+        -- A guide button made after the window was laid (not lifted yet) and left under the frame: laid again.
+        for _, guide in ipairs(guideButtons(window)) do
+            if guide:IsShown() and (guide:GetFrameLevel() <= chrome:GetFrameLevel() or belowStratum(guide, chrome)) then
+                return "move"
+            end
+        end
     end
     for _, n in ipairs(st.recipe.headerButtons or {}) do
         local button = _G[n]
@@ -1619,6 +2596,8 @@ local function needsRepair(st)
     for _, tab in ipairs(st.tabs or {}) do
         if tab:GetFrameLevel() >= level then return "level" end
     end
+    if underOffset(st.recipe, window:GetFrameLevel()) > level - window:GetFrameLevel() then return "level" end
+    if st.recipe.under and chrome:GetFrameStrata() ~= underStrata(st) then return "level" end
     for _, entry in ipairs(st.lifts or {}) do
         local frame = entry[1]
         if frame:GetFrameLevel() <= level + entry[2] or belowStratum(frame, chrome) then return "level" end
@@ -1634,6 +2613,9 @@ local function relevel(st)
         local need = tab:GetFrameLevel() + 1 - windowLevel
         if need > (st.chromeOffset or 1) then st.chromeOffset = need end
     end
+    local under = underOffset(st.recipe, windowLevel)
+    if under > (st.chromeOffset or 1) then st.chromeOffset = under end
+    if st.recipe.under then st.chrome:SetFrameStrata(underStrata(st)) end
     local level = windowLevel + (st.chromeOffset or 1)
     st.chrome:SetFrameLevel(level)
     for _, entry in ipairs(st.lifts or {}) do raise(st, entry[1], level + entry[2]) end
@@ -1707,8 +2689,11 @@ local function buildTree(window, maxLines)
             elseif kind == "FontString" then
                 local text = region:GetText()
                 if text and text ~= "" then
-                    lines[#lines + 1] = string.format("%s  text %s \"%s\"", pad, tostring(region:GetName() or "-"),
-                        tostring(text):gsub("[\r\n\"\\]", " "))
+                    -- The centre of the text, from the window's top-left (a title placed wrong shows here).
+                    local cx, cy = region:GetCenter()
+                    local at = (cx and cy) and string.format(" centre %.0f,%.0f", cx - wl, wt - cy) or ""
+                    lines[#lines + 1] = string.format("%s  text %s \"%s\"%s %s", pad, tostring(region:GetName() or "-"),
+                        (tostring(text):gsub("[\r\n\"\\]", " ")), at, region:IsShown() and "shown" or "hidden")
                 end
             end
         end
@@ -1727,14 +2712,37 @@ end
 
 -- /fuiframe tree writes ForeverStockUIDB.frameDump; the automatic dump of each listed window goes to
 -- ForeverStockUIDB.frameDumps[<window name>] (at most 1500 lines per window).
-local function saveTree(window, perWindow)
+-- A dump at another size of the window (the maximized map) goes to frameDumps["<window>@<w>x<h>"].
+local function saveTree(window, perWindow, sizeKey)
     local ok, result = pcall(buildTree, window, perWindow and 1500 or 4000)
     local lines = ok and result or { "error " .. tostring(result) }
+    -- What the skin chose: the client's metal holder, the title it centres and where the new chrome lies.
+    local st = skins[window]
+    if ok and st and st.active then
+        local wl, wt = window:GetLeft() or 0, window:GetTop() or 0
+        local title = st.metalTitle
+        local holder = st.border
+        local cl, ct = st.chrome:GetLeft(), st.chrome:GetTop()
+        -- The title's box against its text (a box taller than the text, justified to the bottom, draws it low).
+        local box = ""
+        if title then
+            local _, size = title.GetFont and title:GetFont()
+            box = string.format(" (box h %s, text h %s, justify %s/%s, font %s)",
+                tostring(title.GetHeight and title:GetHeight()), tostring(title.GetStringHeight and title:GetStringHeight()),
+                tostring(title.GetJustifyH and title:GetJustifyH()), tostring(title.GetJustifyV and title:GetJustifyV()),
+                tostring(size))
+        end
+        table.insert(lines, 1, string.format("skin: holder %s, title %s%s, chrome %s at %s,%s",
+            tostring(holder and holder.GetName and holder:GetName() or (holder and "?" or "none")),
+            title and ("\"" .. tostring(title.GetText and title:GetText() or ""):gsub("[\r\n\"\\]", " ") .. "\"") or "none",
+            box, string.format("%.0fx%.0f", st.chrome:GetWidth() or 0, st.chrome:GetHeight() or 0),
+            cl and string.format("%.0f", cl - wl) or "?", ct and string.format("%.0f", wt - ct) or "?"))
+    end
     local db = settings()
     if perWindow then
         local name = window.GetName and window:GetName() or "?"
         db.frameDumps = type(db.frameDumps) == "table" and db.frameDumps or {}
-        db.frameDumps[name] = lines
+        db.frameDumps[sizeKey and (name .. "@" .. sizeKey) or name] = lines
     else
         db.frameDump = lines
     end
@@ -1753,6 +2761,39 @@ local function dump(name)
         local count, ok = saveTree(window)
         return out(ok and (count .. " lines saved; type /reload to write them to SavedVariables")
             or "dump failed, the error is saved in SavedVariables")
+    end
+    local layersOf = name:match("^layers%s*(.*)$")
+    if layersOf then
+        -- /fuiframe layers [window]: strata and levels of the window, the new chrome and the frames kept under it.
+        local window = _G[(layersOf ~= "" and layersOf) or "PlayerTalentFrame"]
+        if not window then return out("no such frame") end
+        local function line(label, frame)
+            if not frame then return out(label .. ": none") end
+            local parent = frame:GetParent()
+            out(label .. ": " .. tostring(frame:GetFrameStrata()) .. " lvl " .. tostring(frame:GetFrameLevel())
+                .. (frame.IsShown and (frame:IsShown() and " shown" or " hidden") or "")
+                .. " parent " .. tostring(parent and parent.GetName and parent:GetName() or parent)
+                .. " top " .. tostring(topLevel(frame, {}, 0, frame:GetFrameLevel(), 3)))
+        end
+        line("window", window)
+        local st = skins[window]
+        line("chrome", st and st.chrome)
+        line("close", st and st.closeButton)
+        for _, frameName in ipairs(st and st.recipe.under or { "GlyphFrame" }) do line(frameName, _G[frameName]) end
+        -- Nozdor's guide buttons hung beside the close button (headerNearRing), with where they ended up.
+        if st and st.recipe.headerNearRing then
+            for _, guide in ipairs(guideButtons(window)) do
+                line(guide:GetName() or "guide", guide)
+                out("  " .. describe(guide) .. string.format(" left %s top %s",
+                    tostring(guide:GetLeft() and math.floor(guide:GetLeft() - (window:GetLeft() or 0))),
+                    tostring(guide:GetTop() and math.floor((window:GetTop() or 0) - guide:GetTop()))))
+            end
+            if st.closeButton then
+                out("  close: " .. describe(st.closeButton) .. string.format(" left %s",
+                    tostring(st.closeButton:GetLeft() and math.floor(st.closeButton:GetLeft() - (window:GetLeft() or 0)))))
+            end
+        end
+        return
     end
     if name == "mouse" then
         -- /fuiframe mouse: the frame under the cursor and its parent, with every texture.
@@ -1804,7 +2845,10 @@ end
 
 -- The first opening of each window in a session saves its tree (1 s after showing, when the client has built
 -- it), so the next /reload or logout writes it to SavedVariables without any command.
-local treeWait, treeDone = {}, {}
+-- A window that opens at another size later in the session (the map maximized: the client lays it out anew) saves
+-- its tree once more per new size, to frameDumps["<window>@<w>x<h>"] (at most TREE_SIZES sizes per window).
+local TREE_SIZES = 3
+local treeWait, treeDone, treeSizes, treeKey = {}, {}, {}, {}
 local treeTimer = CreateFrame("Frame")
 treeTimer:Hide()
 treeTimer:SetScript("OnUpdate", function(self, elapsed)
@@ -1813,7 +2857,8 @@ treeTimer:SetScript("OnUpdate", function(self, elapsed)
         wait = wait - elapsed
         if wait <= 0 then
             treeWait[window] = nil
-            saveTree(window, true)
+            saveTree(window, true, treeKey[window])
+            treeKey[window] = nil
         else
             treeWait[window] = wait
             left = true
@@ -1821,9 +2866,24 @@ treeTimer:SetScript("OnUpdate", function(self, elapsed)
     end
     if not left then self:Hide() end
 end)
+local function sizeKey(window)
+    return string.format("%.0fx%.0f", window:GetWidth() or 0, window:GetHeight() or 0)
+end
 local function treeOnShow(window)
     if treeDone[window] then return end
     treeDone[window] = true
+    treeSizes[window] = { [sizeKey(window)] = true, count = 1 }
+    treeWait[window] = 1
+    treeTimer:Show()
+end
+local function treeOnSize(window)
+    local sizes = treeSizes[window]
+    if not sizes or not window:IsShown() or treeWait[window] then return end
+    local key = sizeKey(window)
+    if sizes[key] or sizes.count >= TREE_SIZES then return end
+    sizes[key] = true
+    sizes.count = sizes.count + 1
+    treeKey[window] = key
     treeWait[window] = 1
     treeTimer:Show()
 end
@@ -1839,7 +2899,9 @@ local function refreshHandler(name)
             local st = win and skins[win]
             if not (st and st.active) then return end
             skinStats(st)
+            skinGlyphs(st)
             hidePortraits(st)
+            if st.recipe.merchantCells then skinMerchantCells(st) end
             if win:IsShown() then
                 local need = needsRepair(st)
                 if need == "move" then
@@ -1863,6 +2925,7 @@ local function hookWindows()
             hookedWindows[window] = true
             window:HookScript("OnShow", onShow)
             window:HookScript("OnShow", treeOnShow)
+            window:HookScript("OnSizeChanged", treeOnSize)
             if window:IsShown() then
                 onShow(window)
                 treeOnShow(window)
@@ -1894,11 +2957,13 @@ end
 -- per session in frameDumps, so it can be added to WINDOWS with its real name.
 local SPY_SKIP = { "ForeverStock", "ForeverUI", "Chat", "Minimap", "Nameplate", "Cell", "DBM", "WeakAuras", "Bagnon",
     "ActionBar", "MainMenuBar", "Tooltip", "PlayerFrame", "TargetFrame", "FocusFrame", "Compact", "Party", "Raid",
-    "Container", "WorldStateAlways", "UIParent", "Recount", "Skada", "Details" }
+    "Container", "WorldStateAlways", "UIParent", "Recount", "Skada", "Details",
+    "DBT", "Boss", "Range", "HudMap", "Keystone", "Mythic", "SpecialWarning", "RaidWarning" }
 local listed = {}
 for _, name in ipairs(ORDER) do listed[name] = true end
 local spied = {}
 local function spyFrame(frame)
+    if InCombatLockdown and InCombatLockdown() then return end
     local name = frame.GetName and frame:GetName()
     if not name or listed[name] or spied[name] or not frame:IsShown() then return end
     if (frame:GetWidth() or 0) < 300 or (frame:GetHeight() or 0) < 250 then return end
@@ -1922,6 +2987,7 @@ lateTimer:SetScript("OnUpdate", function(self, elapsed)
     lateWait = lateWait + elapsed
     if lateWait < 2 then return end
     lateWait = 0
+    if InCombatLockdown and InCombatLockdown() then return end
     hookWindows()
     spyChildren(UIParent:GetChildren())
 end)
@@ -1948,11 +3014,17 @@ events:SetScript("OnEvent", function(self, event, unit)
         for _, fn in ipairs({ "MetalFrame2X_Decorate", "MetalFrame2X_Rebuild" }) do
             if type(_G[fn]) == "function" then hooksecurefunc(fn, onRebuild) end
         end
-        -- The client re-dresses close buttons (new red textures): the Forever button is put back over them.
+        -- The client re-dresses close and size buttons (new red textures): the Forever button is put back over them.
         if type(_G.CloseButton2X_Apply) == "function" then
             hooksecurefunc("CloseButton2X_Apply", function(button)
                 for _, st in pairs(skins) do
-                    if st.active and st.closeButton == button then skinClose(st, button) end
+                    if st.active then
+                        if st.closeButton == button then
+                            skinClose(st, button)
+                        elseif st.arts and st.arts[button] then
+                            skinHeaderArt(st, button, st.arts[button].spec, st.arts[button].size)
+                        end
+                    end
                 end
             end)
         end

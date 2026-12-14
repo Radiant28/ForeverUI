@@ -12,10 +12,13 @@ end
 
 ui.RegisterOptions("healermana", {
     title = L("Мана хила", "Healer mana"),
-    description = L("Баннер, когда у хила группы мало маны. Хил с ForeverUI сообщает о себе сам (сообщение аддона), "
-        .. "хилы без аддона проверяются по мане вашей подгруппы. Самому хилу оповещение не показывается.",
+    description = L("Баннер, когда у хила группы мало маны. Хил с ForeverUI сообщает о себе сам (сообщение аддона). "
+        .. "Хилы без аддона проверяются по мане вашей подгруппы, только если роль лекаря им назначил клиент (поиск "
+        .. "группы): по классу и мане хилы не угадываются. Самому хилу оповещение не показывается.",
         "A banner when a healer of the group runs low on mana. A healer with ForeverUI reports itself (addon "
-        .. "message), healers without it are checked by the mana of your subgroup. The healer never sees its own alert."),
+        .. "message). Healers without it are checked by the mana of your subgroup only when the client assigned them "
+        .. "the healer role (dungeon finder): healers are not guessed from the class or the mana. The healer never "
+        .. "sees its own alert."),
     icon = "Interface\\Icons\\INV_Drink_18",
     group = "combat", order = 25,
     enable = "hmEnabled",
