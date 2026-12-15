@@ -805,9 +805,9 @@ local function buildChrome(window)
     ground:SetPoint("TOPLEFT", 4, -4)
     ground:SetPoint("BOTTOMRIGHT", -4, 4)
 
-    local portrait = chrome:CreateTexture(nil, "BACKGROUND")
-    portrait:SetTexture(0, 0, 0, 0)
-    portrait:Hide()
+    local portraitBg = chrome:CreateTexture(nil, "BACKGROUND")
+    portraitBg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+    local portrait = chrome:CreateTexture(nil, "BORDER")
     window.portrait = portrait
     local layout = ui.WindowSkin and ui.WindowSkin.Layout
     if not layout then
@@ -815,11 +815,13 @@ local function buildChrome(window)
         ground:SetAllPoints(window)
         portrait:SetSize(46, 46)
         portrait:SetPoint("TOPLEFT", 6, -4)
+        portraitBg:SetSize(50, 50)
+        portraitBg:SetPoint("CENTER", portrait, "CENTER", 0, 0)
         return
     end
     local pieces, extra = layout(WIDTH, HEIGHT, CHROME_SCALE, true)
     for _, p in ipairs(pieces) do
-        local tex = chrome:CreateTexture(nil, "BORDER")
+        local tex = chrome:CreateTexture(nil, "ARTWORK")
         tex:SetTexture(p.file)
         tex:SetTexCoord(p.l, p.r, p.t, p.b)
         tex:SetPoint("TOPLEFT", chrome, "TOPLEFT", p.x, -p.y)
@@ -834,6 +836,8 @@ local function buildChrome(window)
     portrait:SetPoint("TOPLEFT", chrome, "TOPLEFT", p.x, -p.y)
     portrait:SetWidth(p.w)
     portrait:SetHeight(p.h)
+    portraitBg:SetSize(p.w + 4, p.h + 4)
+    portraitBg:SetPoint("CENTER", portrait, "CENTER", 0, 0)
 end
 
 local function buildCloseButton(window)
@@ -954,6 +958,7 @@ showStep = function()
     local icon = ICONS[id]
     if id == "role" then icon = (Layouts.roleInfo[session.draft.role] or {}).icon or ICONS.welcome end
     if SetPortraitToTexture then SetPortraitToTexture(frame.portrait, icon) else frame.portrait:SetTexture(icon) end
+    frame.portrait:Show()
     frame.title:SetText(session.mode == "spec" and L("Новый набор талантов", "New talent set")
         or L("Установка ForeverUI", "ForeverUI setup"))
     frame.subtitle:SetText((L("Шаг %d из %d — %s", "Step %d of %d — %s")):format(session.index, #list, TITLES[id] or ""))
