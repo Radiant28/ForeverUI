@@ -720,6 +720,11 @@ local function createTab(spec)
     tab.dot:SetPoint("RIGHT", -8, 0)
     tab:SetScript("OnClick", function()
         PlaySound("igMainMenuOptionCheckBoxOn")
+        if type(spec.openExternal) == "function" then
+            if window and window.Hide then window:Hide() end
+            spec.openExternal()
+            return
+        end
         selectModule(spec.id)
     end)
     tabs[spec.id] = tab

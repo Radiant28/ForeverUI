@@ -304,9 +304,9 @@ function W.BuildBronzeChrome(window, scale, ring, noGround)
     local chrome = CreateFrame("Frame", nil, window)
     chrome:SetAllPoints(window)
     chrome:SetFrameLevel(window:GetFrameLevel() + 6)
-    local portraitBg = chrome:CreateTexture(nil, "BACKGROUND", nil, -2)
+    local portraitBg = chrome:CreateTexture(nil, "BACKGROUND")
     portraitBg:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
-    local portrait = chrome:CreateTexture(nil, "BACKGROUND", nil, 0)
+    local portrait = chrome:CreateTexture(nil, "BORDER")
     local obj = {
         chrome = chrome, ground = ground, portraitBg = portraitBg, portrait = portrait, tex = {},
         headerY = -(CHROME.headerCenter * s + CHROME.titleNudge),
@@ -332,7 +332,7 @@ function W.BuildBronzeChrome(window, scale, ring, noGround)
         for i, p in ipairs(pieces) do
             local tex = self.tex[i]
             if not tex then
-                tex = chrome:CreateTexture(nil, "BORDER")
+                tex = chrome:CreateTexture(nil, "ARTWORK")
                 self.tex[i] = tex
             end
             tex:SetTexture(p.file)
@@ -1326,9 +1326,16 @@ local function buildList()
         text:SetPoint("RIGHT", -8, 0)
         text:SetHeight(LIST_ROW_HEIGHT)
         row.text = text
+        local swatchBg = row:CreateTexture(nil, "BORDER")
+        swatchBg:SetTexture(white)
+        swatchBg:SetVertexColor(0, 0, 0, 0.9)
+        swatchBg:Hide()
+        row.swatchBg = swatchBg
         local swatch = row:CreateTexture(nil, "ARTWORK")
-        swatch:SetSize(72, 10)
+        swatch:SetSize(76, 12)
         swatch:SetPoint("RIGHT", -8, 0)
+        swatchBg:SetPoint("TOPLEFT", swatch, "TOPLEFT", -1, 1)
+        swatchBg:SetPoint("BOTTOMRIGHT", swatch, "BOTTOMRIGHT", 1, -1)
         row.swatch = swatch
         row:SetScript("OnClick", function(self)
             if not self.item then return end
@@ -1382,9 +1389,11 @@ local function buildList()
                     row.swatch:SetTexture(item.texture)
                     row.swatch:SetVertexColor(1, 1, 1, 1)
                     row.swatch:Show()
-                    row.text:SetPoint("RIGHT", -86, 0)
+                    if row.swatchBg then row.swatchBg:Show() end
+                    row.text:SetPoint("RIGHT", -90, 0)
                 else
                     row.swatch:Hide()
+                    if row.swatchBg then row.swatchBg:Hide() end
                     row.text:SetPoint("RIGHT", -8, 0)
                 end
                 row:Show()
@@ -1513,9 +1522,15 @@ function W.Select(parent, opt, access, width)
     text:SetPoint("RIGHT", blizz and -6 or -24, 0)
     if blizz and text.SetJustifyH then text:SetJustifyH("CENTER") end
     text:SetHeight(20)
+    local swatchBg = box:CreateTexture(nil, "BORDER")
+    swatchBg:SetTexture(white)
+    swatchBg:SetVertexColor(0, 0, 0, 0.9)
+    swatchBg:Hide()
     local swatch = box:CreateTexture(nil, "ARTWORK")
-    swatch:SetSize(56, 8)
-    swatch:SetPoint("RIGHT", -22, 0)
+    swatch:SetSize(56, 10)
+    swatch:SetPoint("RIGHT", blizz and -8 or -22, 0)
+    swatchBg:SetPoint("TOPLEFT", swatch, "TOPLEFT", -1, 1)
+    swatchBg:SetPoint("BOTTOMRIGHT", swatch, "BOTTOMRIGHT", 1, -1)
     swatch:Hide()
     local arrow = box:CreateTexture(nil, "OVERLAY")
     applyUV(arrow, UV.ddArrow)
@@ -1620,11 +1635,14 @@ function W.Select(parent, opt, access, width)
         text:SetText(shown or tostring(value or ""))
         if preview and preview.texture then
             swatch:SetTexture(preview.texture)
+            swatch:SetVertexColor(1, 1, 1, 1)
             swatch:Show()
-            text:SetPoint("RIGHT", -84, 0)
+            swatchBg:Show()
+            text:SetPoint("RIGHT", blizz and -70 or -84, 0)
         else
             swatch:Hide()
-            text:SetPoint("RIGHT", -24, 0)
+            swatchBg:Hide()
+            text:SetPoint("RIGHT", blizz and -6 or -24, 0)
         end
         paintBox()
         updateReset(self)

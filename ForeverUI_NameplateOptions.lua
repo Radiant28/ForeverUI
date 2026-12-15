@@ -633,6 +633,9 @@ local function RegisterSchema(applyCVars, defaults)
         description = L("Полосы над головами в стиле WoW: Forever. Команда: /wfn.", "WoW: Forever nameplates. Command: /wfn."),
         icon = "Interface\\Icons\\Ability_Hunter_SniperShot",
         group = "combat", order = 10,
+        openExternal = function()
+            if ui.NameplateDesigner and ui.NameplateDesigner.Open then ui.NameplateDesigner.Open() end
+        end,
         layout = "list",
         db = function() return wfn.db end,
         apply = function() wfn.Changed() end,
@@ -927,6 +930,10 @@ function wfn.CreateOptions(applyCVars, defaults)
 end
 
 function wfn.OpenOptions()
+    if ui.NameplateDesigner and ui.NameplateDesigner.Open then
+        ui.NameplateDesigner.Open()
+        return
+    end
     if not panel and ui.OpenOptions then
         ui.OpenOptions("nameplates")
         return

@@ -66,22 +66,28 @@ function E.BuildTarget()
     local health = CreateFrame("StatusBar", nil, frame)
     health:SetAllPoints(frame)
     health:SetMinMaxValues(0, 1)
+    health:SetStatusBarTexture([[Interface\Buttons\WHITE8X8]])
+    local healthBg = health:CreateTexture(nil, "BACKGROUND")
+    healthBg:SetAllPoints(health)
+    healthBg:SetTexture(0.08, 0.08, 0.08, 1)
     local top = CreateFrame("Frame", nil, frame)
     top:SetAllPoints(frame)
-    top:SetFrameLevel(health:GetFrameLevel() + 2)
-    frame.health, frame.top = health, top
-    frame.rim = wfn.MakeRim(top, health, "bar")
+    top:SetFrameLevel(health:GetFrameLevel() + 4)
+    frame.health, frame.healthBg, frame.top = health, healthBg, top
+    frame.chrome = wfn.MakeRim(top, health, "bar")
+    frame.rim = frame.chrome
     frame.name = top:CreateFontString(nil, "OVERLAY")
+    frame.name:SetFont(STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]], 12, "OUTLINE")
     frame.name:SetWordWrap(false)
     frame.raid = top:CreateTexture(nil, "OVERLAY")
     frame.raid:SetTexture(E.RAID)
     frame.raid:SetPoint("RIGHT", frame, "LEFT", -3, 0)
-    -- The plates' boxes (level and the boxes of other addons), drawn by wfn.DrawBoxes as on a plate.
     frame.boxRow = CreateFrame("Frame", nil, top)
     frame.boxRow:SetAllPoints(frame)
     frame.boxRow:SetFrameLevel(top:GetFrameLevel() + 1)
     frame.boxes = {}
     frame.cast = wfn.MakeCast(frame)
+    if wfn.Theme and wfn.Theme.InitView then wfn.Theme.InitView(frame) end
     -- Debuffs of the target under the bar (under the cast while it runs); slots are made as needed.
     frame.debuffRow = CreateFrame("Frame", nil, frame)
     frame.debuffRow:SetSize(1, 1)
@@ -190,21 +196,39 @@ function E.PlaceTarget(x, scale, barTop, snap)
         return false
     end
     local friendly = UnitIsFriend("player", "target") and true or false
-    local width = friendly and db.widthFriend or db.widthEnemy
-    local height = friendly and db.heightFriend or db.heightEnemy
+    local isPlayer = UnitIsPlayer and UnitIsPlayer("target") and true or false
+    local tw, th
+    if wfn.Theme and wfn.Theme.GetUnitSize then tw, th = wfn.Theme.GetUnitSize(friendly, isPlayer) end
+    local width = tw or (friendly and db.widthFriend or db.widthEnemy)
+    local height = th or (friendly and db.heightFriend or db.heightEnemy)
     local pixel = pixelSize(scale)
-    local nameSize = friendly and db.nameSizeFriend or db.nameSizeEnemy
-    if frame.scale ~= scale or frame.width ~= width or frame.height ~= height or frame.revision ~= wfn.revision then
+    local nameSize = (friendly and db.nameSizeFriend or db.nameSizeEnemy) or 12
+    local profile = wfn.Data and wfn.Data.GetProfile and wfn.Data.GetProfile(wfn.db)
+    local barTex = (profile and profile.style and profile.style.barTexture) or db.barTexture
+    local bStyle = (profile and profile.style and profile.style.borderStyle) or "classic"
+    local pad = (bStyle == "classic") and 2 or 0
+    if frame.scale ~= scale or frame.width ~= width or frame.height ~= height or frame.revision ~= wfn.revision
+        or frame._pad ~= pad or frame._barTex ~= barTex or frame._bStyle ~= bStyle then
         frame.scale, frame.width, frame.height, frame.pixel, frame.revision = scale, width, height, pixel, wfn.revision
+        frame._pad, frame._barTex, frame._bStyle = pad, barTex, bStyle
         frame.spotX, frame.spotY, snap = nil, nil, true
         frame:SetScale(scale / worldScale)
         frame:SetSize(width, height)
+        frame.health:ClearAllPoints()
+        frame.health:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -pad)
+        frame.health:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, pad)
         frame.chromeWidth = width
-        wfn.LayoutRim(frame.rim, frame, width, height, pixel)
-        frame.health:SetStatusBarTexture(db.barTexture)
+        if bStyle == "classic" then wfn.LayoutRim(frame.rim, frame, width, height, pixel) end
+        frame.health:SetStatusBarTexture(barTex)
+        if frame.theme and frame.theme.targetOverlay then
+            local bTex = frame.health.GetStatusBarTexture and frame.health:GetStatusBarTexture()
+            frame.theme.targetOverlay:SetAllPoints(bTex or frame.health)
+        end
         frame.chromeHeight = height
         frame.raid:SetSize(wfn.RAID_ICON_SIZE, wfn.RAID_ICON_SIZE)
-        E.StyleName(frame, db, nameSize, width)
+        if not (wfn.Theme and wfn.Theme.StyleName) then
+            E.StyleName(frame, db, nameSize, width)
+        end
     end
     frame.friendly = friendly
     -- Pinned under the edge: the name (and its gap) over the bar must stay on screen too. Offsets are in the
@@ -213,7 +237,9 @@ function E.PlaceTarget(x, scale, barTop, snap)
     -- The bar stands where the real bar stood last (it was clamped under the edge there, auras included), never
     -- higher than the name allows.
     local top = (WorldFrame:GetTop() or 0) * worldScale
-    local highest = top - E.MARGIN - (nameSize + 2 + (db.nameLift or 0)) * scale
+    local inside = wfn.Theme and wfn.Theme.IsNameInside and wfn.Theme.IsNameInside(friendly, isPlayer)
+    local topGap = inside and (4 * scale) or ((nameSize + 4 + (db.nameLift or 0)) * scale)
+    local highest = top - E.MARGIN - topGap
     local bar = barTop and math.min(barTop, highest) or highest
     frame.point, frame.screenX = "TOP", x
     frame.goalX, frame.goalY = (x - left) / scale, (bar - top) / scale
@@ -280,7 +306,35 @@ function E.FillTarget(now)
     local frame = E.target
     if not frame or not UnitExists("target") then return end
     local db = wfn.db
-    wfn.StyleRim(frame.rim, true, frame.friendly)
+    local isPlayer = UnitIsPlayer and UnitIsPlayer("target") and true or false
+    local _, class = isPlayer and UnitClass and UnitClass("target") or nil, nil
+    local threat = UnitAffectingCombat("player") and UnitThreatSituation("player", "target") or nil
+    local classification = UnitClassification("target")
+    local boss = (classification == "worldboss")
+    local elite = (classification == "elite" or classification == "rareelite" or boss)
+    local profile = wfn.Data and wfn.Data.GetProfile and wfn.Data.GetProfile(wfn.db)
+    local bStyle = (profile and profile.style and profile.style.borderStyle) or "classic"
+    local barTex = (profile and profile.style and profile.style.barTexture) or db.barTexture
+    if frame._bStyle ~= bStyle or frame._barTex ~= barTex or frame.revision ~= wfn.revision then
+        frame._bStyle, frame._barTex, frame.revision = bStyle, barTex, wfn.revision
+        local pad = (bStyle == "classic") and 2 or 0
+        local tw, th
+        if wfn.Theme and wfn.Theme.GetUnitSize then tw, th = wfn.Theme.GetUnitSize(frame.friendly, isPlayer) end
+        local width = tw or (frame.friendly and db.widthFriend or db.widthEnemy) or frame.width or 186
+        local height = th or (frame.friendly and db.heightFriend or db.heightEnemy) or frame.height or 17
+        frame.width, frame.height, frame.chromeWidth, frame.chromeHeight, frame._pad = width, height, width, height, pad
+        frame:SetSize(width, height)
+        frame.health:ClearAllPoints()
+        frame.health:SetPoint("TOPLEFT", frame, "TOPLEFT", pad, -pad)
+        frame.health:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -pad, pad)
+        frame.health:SetStatusBarTexture(barTex)
+        if frame.theme and frame.theme.targetOverlay then
+            local bTex = frame.health.GetStatusBarTexture and frame.health:GetStatusBarTexture()
+            frame.theme.targetOverlay:SetAllPoints(bTex or frame.health)
+        end
+        if bStyle == "classic" then wfn.LayoutRim(frame.rim, frame, width, height, frame.pixel or 1) end
+    end
+    if bStyle == "classic" then wfn.StyleRim(frame.rim, true, frame.friendly) end
     -- Health as on the plates (2026-12-06): a loss drains smoothly through the plates' own drain (wfn.SetHealth),
     -- a gain or a new range is drawn at once.
     local maxHealth = UnitHealthMax("target") or 0
@@ -299,10 +353,26 @@ function E.FillTarget(now)
             frame.health:SetValue(value)
         end
     end
-    frame.health:SetStatusBarColor(E.BarColour(db))
+    local r, g, b = E.BarColour(db)
+    if wfn.Theme and wfn.Theme.ResolveHealthColor then
+        r, g, b = wfn.Theme.ResolveHealthColor(frame, "target", r, g, b, frame.friendly, isPlayer, class, threat, boss)
+    end
+    if frame._er ~= r or frame._eg ~= g or frame._eb ~= b then
+        frame._er, frame._eg, frame._eb = r, g, b
+        frame.health:SetStatusBarColor(r, g, b)
+    end
+    local casting = wfn.DrawCast(frame, "target", frame.friendly, now)
+    if wfn.Theme and wfn.Theme.StyleName then
+        wfn.Theme.StyleName(frame, frame.friendly, isPlayer, class, nil, false)
+    else
+        frame.name:SetTextColor(E.NameColour(db))
+        E.PlaceName(frame, db, casting and db.namePlace == "undercast")
+    end
     local cut = wfn.CutLetters and wfn.CutLetters(UnitName("target") or "", db.nameMaxLetters) or UnitName("target")
-    frame.name:SetText(cut or "")
-    frame.name:SetTextColor(E.NameColour(db))
+    if frame._eName ~= cut then
+        frame._eName = cut
+        frame.name:SetText(cut or "")
+    end
     local mark = GetRaidTargetIndex("target")
     if mark and SetRaidTargetIconTexture then
         if frame.mark ~= mark then
@@ -314,16 +384,15 @@ function E.FillTarget(now)
         frame.mark = nil
         frame.raid:Hide()
     end
-    local casting = wfn.DrawCast(frame, "target", frame.friendly, now)
-    E.PlaceName(frame, db, casting and db.namePlace == "undercast")
-    -- Boxes: the level box hides the player's own level unless the target is elite, as on the plates.
-    local classification = UnitClassification("target")
     frame.displayLevel = UnitLevel("target")
     frame.playerLevel = UnitLevel("player")
-    frame.eliteShown = db.showEliteDragon and (classification == "elite" or classification == "rareelite"
-        or classification == "worldboss") or false
+    frame.eliteShown = db.showEliteDragon and elite or false
     frame.auraRow, frame.nameUnder = frame.name, frame.namePlaced == "under"
-    if wfn.DrawBoxes then wfn.DrawBoxes(frame, nil, "target", true, frame.friendly, now) end
+    if wfn.Theme and wfn.Theme.UpdatePlate then
+        wfn.Theme.UpdatePlate(frame, "target", frame.friendly, isPlayer, true, false, now, 0, high, value, class, boss, elite)
+    elseif wfn.DrawBoxes then
+        wfn.DrawBoxes(frame, nil, "target", true, frame.friendly, now)
+    end
     -- Read again on UNIT_AURA, when the cast starts or ends (the row moves) and when a plate setting changed.
     if E.auraDirty or casting ~= frame.casting or frame.auraRevision ~= wfn.revision then
         frame.casting, frame.auraRevision = casting, wfn.revision
@@ -377,7 +446,8 @@ function E.HideTarget(instant)
         return
     end
     frame:Hide()
-    frame.leaving, frame.drawX, frame.drawY, frame.value = nil, nil, nil, nil
+    frame.leaving, frame.drawX, frame.drawY, frame.value, frame._eName, frame._er = nil, nil, nil, nil, nil, nil
+    if wfn.Theme and wfn.Theme.ClearView then wfn.Theme.ClearView(frame) end
     if wfn.ResetHealth then wfn.ResetHealth(frame) end
     E.WatchAuras(false)
 end
@@ -393,15 +463,14 @@ function E.DebuffSlot(frame, i)
     local slot = frame.debuffs[i]
     if slot then return slot end
     slot = CreateFrame("Frame", nil, frame.debuffRow)
-    slot.icon = slot:CreateTexture(nil, "BACKGROUND")
-    slot.icon:SetPoint("TOPLEFT", slot, "TOPLEFT", 1, -1)
-    slot.icon:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", -1, 1)
-    slot.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
-    -- The aura frame of the plates (Nameplate-Chrome, the same cell as MakeAuraSlot).
-    slot.chrome = slot:CreateTexture(nil, "ARTWORK")
-    slot.chrome:SetTexture(E.CHROME)
-    slot.chrome:SetTexCoord(56 / 512, 88 / 512, 40 / 128, 72 / 128)
-    slot.chrome:SetAllPoints(slot)
+    local bg = slot:CreateTexture(nil, "BACKGROUND")
+    bg:SetTexture([[Interface\Buttons\WHITE8X8]])
+    bg:SetVertexColor(0, 0, 0, 1)
+    bg:SetPoint("TOPLEFT", slot, "TOPLEFT", -1, 1)
+    bg:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", 1, -1)
+    slot.icon = slot:CreateTexture(nil, "ARTWORK")
+    slot.icon:SetAllPoints(slot)
+    slot.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     -- The time running out as a dark sweep over the icon (the stock cooldown spiral), numbers above it.
     slot.cooldown = CreateFrame("Cooldown", nil, slot)
     slot.cooldown:SetAllPoints(slot.icon)
@@ -410,8 +479,10 @@ function E.DebuffSlot(frame, i)
     numbers:SetAllPoints(slot)
     numbers:SetFrameLevel(slot.cooldown:GetFrameLevel() + 2)
     slot.time = numbers:CreateFontString(nil, "OVERLAY")
+    slot.time:SetFont(STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]], 9, "OUTLINE")
     slot.time:SetPoint("CENTER", slot, "CENTER", 0, 0)
     slot.count = numbers:CreateFontString(nil, "OVERLAY")
+    slot.count:SetFont(STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]], 9, "OUTLINE")
     slot.count:SetPoint("BOTTOMRIGHT", slot, "BOTTOMRIGHT", -1, 1)
     slot:Hide()
     frame.debuffs[i] = slot
@@ -420,14 +491,17 @@ end
 
 function E.ScanDebuffs(frame, now)
     local db = wfn.db
-    local size, gap = db.auraSize or 16, db.auraGap or 2
+    local aw = db.auraWidth or db.auraSize or 21
+    local ah = db.auraHeight or db.auraSize or 19
+    local minS = math.min(aw, ah)
+    local gap = db.auraGap or 2
     local limit = math.max(1, math.min(16, math.floor(tonumber(db.auraCount) or 16)))
     local width = frame.width or db.widthEnemy
-    local perRow = math.max(1, math.floor((width + gap) / (size + gap)))
+    local perRow = math.max(1, math.floor((width + gap) / (aw + gap)))
     local outline = db.auraTimerOutline
     local flags = outline == "thick" and "THICKOUTLINE" or outline == "none" and "" or "OUTLINE"
     local font = wfn.Font(db.auraTimerFont)
-    local timerSize = (db.auraTimerSize or 0) > 0 and db.auraTimerSize or math.max(7, math.floor(size * 11 / 16 + 0.5))
+    local timerSize = (db.auraTimerSize or 0) > 0 and db.auraTimerSize or math.max(7, math.floor(minS * 11 / 16 + 0.5))
     local tint = db.auraTimerColour or { 1, 1, 1 }
     local allowed = wfn.AuraAllowed
     -- "Timer animation": no animation and the expiry pulse alone draw no sweep; every other one does (the radial
@@ -439,18 +513,20 @@ function E.ScanDebuffs(frame, now)
         local harmful = pass == 1
         local read, index = harmful and UnitDebuff or UnitBuff, 1
         while used < limit and ((harmful and db.auraDebuffs) or (not harmful and db.auraBuffs)) do
-            local name, _, icon, count, _, duration, expires, caster = read("target", index)
+            local name, _, icon, count, _, duration, expires, caster, _, _, spellId = read("target", index)
             if not name then break end
             index = index + 1
-            if icon and (not expires or expires == 0 or expires > now) and (not allowed or allowed(harmful, name, caster)) then
+            local filter = wfn.Theme and wfn.Theme.FilterAura and wfn.Theme.FilterAura(harmful, name, spellId, caster)
+            local isAllowed = (filter ~= nil) and filter or (not allowed or allowed(harmful, name, caster))
+            if icon and (not expires or expires == 0 or expires > now) and isAllowed then
                 used = used + 1
                 local slot = E.DebuffSlot(frame, used)
-                if slot.size ~= size or slot.revision ~= wfn.revision then
-                    slot.size, slot.revision = size, wfn.revision
-                    slot:SetSize(size, size)
+                if slot.w ~= aw or slot.h ~= ah or slot.revision ~= wfn.revision then
+                    slot.w, slot.h, slot.revision = aw, ah, wfn.revision
+                    slot:SetSize(aw, ah)
                     slot.time:SetFont(font, timerSize, flags)
                     slot.time:SetTextColor(tint[1], tint[2], tint[3])
-                    slot.count:SetFont(font, math.max(6, math.floor(size / 2 + 0.5)), flags)
+                    slot.count:SetFont(font, math.max(6, math.floor(minS / 2 + 0.5)), flags)
                 end
                 slot.icon:SetTexture(icon)
                 slot.count:SetText(count and count > 1 and count or "")
@@ -468,7 +544,7 @@ function E.ScanDebuffs(frame, now)
                 end
                 local column, row = (used - 1) % perRow, math.floor((used - 1) / perRow)
                 slot:ClearAllPoints()
-                slot:SetPoint("TOPLEFT", frame.debuffRow, "TOPLEFT", column * (size + gap), -row * (size + gap))
+                slot:SetPoint("TOPLEFT", frame.debuffRow, "TOPLEFT", column * (aw + gap), -row * (ah + gap))
                 slot:Show()
             end
         end
@@ -495,6 +571,9 @@ function E.DebuffTimers(frame, now)
             if left > 0 then
                 local seconds = math.ceil(left)
                 text = seconds >= 60 and (math.ceil(seconds / 60) .. "m") or tostring(seconds)
+                if wfn.Theme and wfn.Theme.StyleAuraTimer then
+                    wfn.Theme.StyleAuraTimer(slot, left, slot.duration)
+                end
             end
         end
         if slot.shownText ~= text then
@@ -536,6 +615,7 @@ function E.BuildMarker()
     marker.raid:SetSize(12, 12)
     marker.raid:SetPoint("LEFT", marker.arrow, "RIGHT", 1, 0)
     marker.text = marker:CreateFontString(nil, "OVERLAY")
+    marker.text:SetFont(STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]], 11, "OUTLINE")
     marker.text:SetPoint("LEFT", marker.raid, "RIGHT", 2, 0)
     marker.text:SetTextColor(1, 0.3, 0.25)
     marker.text:SetWordWrap(false)
@@ -729,7 +809,7 @@ function E.TickTarget(now, top)
         last.goneSince = last.goneSince or now
         if not shown and now - last.goneSince < E.APPEAR then return end
         local x, barTop = last.x, last.barTop
-        if turned then x, barTop = E.MiddleX(), nil end
+        if turned then x, barTop = E.TurnedSpot() end
         if shown then
             -- After a turn it eases to the middle (E.Animate).
             E.PlaceTarget(x, E.TargetScale(), barTop)
@@ -769,11 +849,12 @@ function E.TickTarget(now, top)
             return
         end
         local scale = E.TargetScale()
+        local tx, ty = E.TurnedSpot()
         if shown then
-            E.PlaceTarget(E.MiddleX(), scale)
+            E.PlaceTarget(tx, scale, ty)
         else
             -- Never seen: nothing to take over, it fades in.
-            E.DrawTarget(now, E.MiddleX(), scale, nil, true)
+            E.DrawTarget(now, tx, scale, ty, true)
         end
         return
     end
@@ -793,6 +874,103 @@ function E.MiddleX()
     local offset = wfn.db and wfn.db.plateOffsetX or 0
     return ((WorldFrame:GetLeft() or 0) + WorldFrame:GetWidth() / 2 + offset) * WorldFrame:GetEffectiveScale()
 end
+
+---------------------------------------------------------------------------------------------------
+-- Edit Mode Anchor & Preview for Turned / Off-Screen Target Plate
+---------------------------------------------------------------------------------------------------
+function E.EnsureAnchor()
+    if E.anchor then return E.anchor end
+    local anchor = CreateFrame("Frame", "ForeverStockUINameplateEdgeAnchor", UIParent)
+    anchor:SetSize(186, 17)
+    anchor:SetPoint("TOP", UIParent, "TOP", 0, -24)
+    anchor:SetFrameStrata("LOW")
+    anchor:EnableMouse(false)
+
+    local preview = CreateFrame("StatusBar", nil, anchor)
+    preview:SetAllPoints(anchor)
+    preview:SetMinMaxValues(0, 100)
+    preview:SetValue(72)
+    preview:SetStatusBarTexture([[Interface\Buttons\WHITE8X8]])
+    preview:SetStatusBarColor(0.82, 0.07, 0.05)
+
+    local pBg = preview:CreateTexture(nil, "BACKGROUND")
+    pBg:SetAllPoints(preview)
+    pBg:SetTexture([[Interface\Buttons\WHITE8X8]])
+    pBg:SetVertexColor(0.17, 0.17, 0.17, 0.92)
+
+    local pBorder = preview:CreateTexture(nil, "BORDER")
+    pBorder:SetTexture([[Interface\Buttons\WHITE8X8]])
+    pBorder:SetVertexColor(0.68, 0.56, 0.36, 1)
+    pBorder:SetPoint("TOPLEFT", preview, "TOPLEFT", -1.5, 1.5)
+    pBorder:SetPoint("BOTTOMRIGHT", preview, "BOTTOMRIGHT", 1.5, -1.5)
+
+    local pName = preview:CreateFontString(nil, "OVERLAY")
+    pName:SetFont(STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]], 12, "OUTLINE")
+    pName:SetPoint("LEFT", preview, "LEFT", 4, 0)
+    pName:SetText(L("Цель за экраном", "Off-screen Target"))
+
+    local pHp = preview:CreateFontString(nil, "OVERLAY")
+    pHp:SetFont(STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]], 12, "OUTLINE")
+    pHp:SetPoint("RIGHT", preview, "RIGHT", -4, 0)
+    pHp:SetText("72%")
+
+    preview:Hide()
+    anchor.preview = preview
+    anchor.previewBorder = pBorder
+    E.anchor = anchor
+    return anchor
+end
+
+function E.SetEditPreview(on)
+    local anchor = E.EnsureAnchor()
+    local tw, th
+    if wfn.Theme and wfn.Theme.GetUnitSize then tw, th = wfn.Theme.GetUnitSize(false, false) end
+    anchor:SetSize(tw or 186, th or 17)
+    local enabled = not wfn.db or wfn.db.edgeTarget ~= false
+    if on and enabled then
+        local profile = wfn.Data and wfn.Data.GetProfile and wfn.Data.GetProfile(wfn.db)
+        local barTex = (profile and profile.style and profile.style.barTexture) or [[Interface\Buttons\WHITE8X8]]
+        anchor.preview:SetStatusBarTexture(barTex)
+        anchor.preview:Show()
+    else
+        anchor.preview:Hide()
+    end
+end
+
+function E.TurnedSpot()
+    local anchor = E.anchor
+    if anchor and anchor.GetCenter and anchor.GetTop and anchor.GetEffectiveScale then
+        local cx = anchor:GetCenter()
+        local topY = anchor:GetTop()
+        local ascale = anchor:GetEffectiveScale()
+        if cx and topY and ascale and ascale > 0 then
+            return cx * ascale, topY * ascale
+        end
+    end
+    return E.MiddleX(), nil
+end
+
+function E.InitEditAnchor()
+    local anchor = E.EnsureAnchor()
+    if ui.RegisterEditFrame then
+        ui.RegisterEditFrame(anchor, L("Неймплейт цели (край)", "Edge Target Plate"), "nameplates")
+    end
+    if ui.EditMode and ui.EditMode.SetEntryHidden and wfn.db and wfn.db.edgeTarget == false then
+        ui.EditMode.SetEntryHidden("ForeverStockUINameplateEdgeAnchor", true)
+    end
+    if ForeverStockUIEditMode and ForeverStockUIEditMode.HookScript and not E.editHooked then
+        E.editHooked = true
+        ForeverStockUIEditMode:HookScript("OnShow", function() E.SetEditPreview(true) end)
+        ForeverStockUIEditMode:HookScript("OnHide", function() E.SetEditPreview(false) end)
+    end
+end
+
+local editInit = CreateFrame("Frame")
+editInit:RegisterEvent("PLAYER_LOGIN")
+editInit:SetScript("OnEvent", function(self)
+    self:UnregisterEvent("PLAYER_LOGIN")
+    E.InitEditAnchor()
+end)
 
 -- How many shown plates carry this name (the target may be on screen after all), and how many of them are bright
 -- (alpha 1, as the target's) but stamped with another unit's GUID: those the scan does not take as the target for

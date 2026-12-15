@@ -243,6 +243,7 @@ local CHECKLIST = {
         { label = L("Цель и фокус", "Target and Focus"), frames = { "TargetFrame", "FocusFrame" } },
         { label = L("Питомец", "Pet Frame"), frames = { "PetFrame" } },
         { label = L("Рейд и группа", "Party / Raid Frames"), frames = { "ForeverStockUIRaidAnchor" } },
+        { label = L("Неймплейт цели (край)", "Edge Target Plate"), edgeTarget = true, frames = { "ForeverStockUINameplateEdgeAnchor" } },
     } },
     { heading = L("Бой", "Combat"), items = {
         { label = L("Бафы и дебафы", "Buffs and Debuffs"), frames = { "ConsolidatedBuffs", "DebuffButton1" } },
@@ -520,6 +521,10 @@ function EditModeUI.Build(editor)
             row = W.Toggle(expandPanel, { label = item.label }, {
                 get = function()
                     if item.key then return db()[item.key] and true or false end
+                    if item.edgeTarget then
+                        local on = not (ui.wfn and ui.wfn.db and ui.wfn.db.edgeTarget == false)
+                        return on and not EM().IsEntryHidden("ForeverStockUINameplateEdgeAnchor")
+                    end
                     if item.clickHints then
                         if ui.ClickCast and ui.ClickCast.Data then
                             local d = ui.ClickCast.Data()
@@ -544,6 +549,16 @@ function EditModeUI.Build(editor)
                     if item.key then
                         db()[item.key] = v
                         if ui.ActionBars and ui.ActionBars.Apply then ui.ActionBars.Apply() end
+                        EM().MarkDirty()
+                    elseif item.edgeTarget then
+                        if ui.wfn and ui.wfn.db then ui.wfn.db.edgeTarget = v and true or false end
+                        if ui.wfn and ui.wfn.topEdge then
+                            if not v and ui.wfn.topEdge.HideTarget then ui.wfn.topEdge.HideTarget(true) end
+                            if ui.wfn.topEdge.SetEditPreview then ui.wfn.topEdge.SetEditPreview(v) end
+                        end
+                        if EM().Entry("ForeverStockUINameplateEdgeAnchor") then
+                            EM().SetEntryHidden("ForeverStockUINameplateEdgeAnchor", not v)
+                        end
                         EM().MarkDirty()
                     elseif item.clickHints then
                         if ui.ClickCast and ui.ClickCast.Data then

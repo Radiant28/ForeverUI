@@ -230,7 +230,12 @@ local function applyScale(delay)
     local scale = Setup.ScaleOf({ scaleMode = draft.scaleMode, scale = draft.scale })
     if not scale then return end
     session.scaleChanged = true
-    scaleTimer.left = delay or 0
+    if not delay or delay <= 0 then
+        scaleTimer:SetScript("OnUpdate", nil)
+        Setup.SetScale(scale)
+        return
+    end
+    scaleTimer.left = delay
     -- The window scales with UIParent: the change waits until the slider rests.
     scaleTimer:SetScript("OnUpdate", function(self, elapsed)
         self.left = self.left - elapsed
@@ -458,6 +463,7 @@ function builders.welcome(page)
     quick = card(page, INNER, 52, "Interface\\Icons\\Ability_Rogue_Sprint", L("Быстрая установка", "Quick setup"),
         L("Выбрать роль — остальное по рекомендации.", "Pick a role, the rest as recommended."), function()
             session.quick = true
+            session.draft.chat.place = false
             goTo(QUICK, 2)
         end)
     quick:SetPoint("TOPLEFT", 0, -44)
@@ -465,6 +471,7 @@ function builders.welcome(page)
         L("Стиль, масштаб, раскладка, модули и чат по шагам.", "Style, scale, layout, modules and chat step by step."),
         function()
             session.quick = nil
+            session.draft.chat.place = true
             goTo(FULL, 2)
         end)
     detailed:SetPoint("TOPLEFT", quick, "BOTTOMLEFT", 0, -8)
