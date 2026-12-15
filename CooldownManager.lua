@@ -1912,6 +1912,10 @@ local function loadAllowed(group)
     local load = group.load or {}
     local when = load.when or "always"
     if when == "combat" and not inCombat then return false end
+    if when == "combat_or_hostile" and not inCombat
+        and not (UnitExists("target") and UnitCanAttack("player", "target")) then
+        return false
+    end
     if when == "ooc" and inCombat then return false end
     if when == "target" and not UnitExists("target") then return false end
     if when == "hostile" and not (UnitExists("target") and UnitCanAttack("player", "target")) then return false end

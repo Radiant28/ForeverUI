@@ -340,6 +340,15 @@ local function buildSchema(entry)
                 set = function(v) group.showTimer = v; rebuildCDM() end,
             }
             controls[#controls + 1] = {
+                kind = "toggle", label = L("Скрывать вне боя", "Hide Out of Combat"),
+                get = function() return group.load and (group.load.when == "combat_or_hostile" or group.load.when == "combat") or false end,
+                set = function(v)
+                    group.load = group.load or {}
+                    group.load.when = v and "combat_or_hostile" or "always"
+                    rebuildCDM()
+                end,
+            }
+            controls[#controls + 1] = {
                 kind = "toggle", label = L("Скрыть панель", "Hide Panel"),
                 get = function() return entry.config.hidden == true or group.enabled == false end,
                 set = function(v)
