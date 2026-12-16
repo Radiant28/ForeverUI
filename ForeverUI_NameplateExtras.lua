@@ -371,7 +371,9 @@ function Extras.InitView(view)
     local factionIcon = top:CreateTexture(nil, "OVERLAY"); factionIcon:Hide()
     local combatIcon  = top:CreateTexture(nil, "OVERLAY"); combatIcon:Hide()
     local pvpIcon     = top:CreateTexture(nil, "OVERLAY"); pvpIcon:Hide()
-    local groupIcon   = top:CreateTexture(nil, "OVERLAY"); groupIcon:Hide()
+    local np = view.name and view.name.GetParent and view.name:GetParent()
+    local nameParent = (np and np.CreateTexture and np) or (view.CreateTexture and view) or top
+    local groupIcon   = nameParent:CreateTexture(nil, "OVERLAY"); groupIcon:Hide()
     local serviceIcon = top:CreateTexture(nil, "OVERLAY"); serviceIcon:Hide()
     local petIcon     = top:CreateTexture(nil, "OVERLAY"); petIcon:Hide()
 
@@ -430,6 +432,54 @@ end
 -- ---------------------------------------------------------------------------
 -- Plate Update
 -- ---------------------------------------------------------------------------
+
+function Extras.UpdateSocialIcon(view, unit, name, friendly, isPlayer, headline)
+    local e = Extras.InitView(view)
+    local Data = wfn.Data
+    if not (e and e.groupIcon and Data and Data.ICONS and Data.ICONS.social) then return end
+    local profile = Data.GetProfile(wfn.db)
+    local uCfg = profile and profile.units and profile.units[unitKey(friendly, isPlayer)]
+    local gi = uCfg and uCfg.groupIcon
+    if not (gi and gi.enabled and friendly and isPlayer) then
+        e.groupIcon:Hide()
+        return
+    end
+    local shortName = type(name) == "string" and (name:match("^[^%-]+") or name) or nil
+    local key
+    if (unit and UnitInParty and (UnitInParty(unit) or (UnitInRaid and UnitInRaid(unit))))
+        or (shortName and wfn.groupRoster and wfn.groupRoster[shortName] ~= nil) then
+        key = "group"
+    elseif IsInGuild and IsInGuild() and GetGuildInfo then
+        local myGuild = GetGuildInfo("player")
+        if myGuild and ((unit and GetGuildInfo(unit) == myGuild)
+            or (shortName and wfn.guildByName and wfn.guildByName[shortName] == ("<" .. myGuild .. ">"))) then
+            key = "guild"
+        end
+    end
+    local path = key and Data.ICONS.social[key]
+    if not path then
+        e.groupIcon:Hide()
+        return
+    end
+    e.groupIcon:SetTexture(path)
+    e.groupIcon:SetSize(gi.size or 14, gi.size or 14)
+    local setAnchor = wfn.Theme and wfn.Theme.SetAnchor
+    if headline then
+        local tw = (view.name and view.name.GetStringWidth and view.name:GetStringWidth()) or 0
+        e.groupIcon:ClearAllPoints()
+        if tw > 0 then
+            e.groupIcon:SetPoint("RIGHT", view.name, "CENTER", -(tw / 2) - 4, 0)
+        else
+            e.groupIcon:SetPoint("RIGHT", view.name or view, "LEFT", -4, 0)
+        end
+    elseif setAnchor and gi.anchor then
+        setAnchor(e.groupIcon, gi.anchor, view.health)
+    else
+        e.groupIcon:ClearAllPoints()
+        e.groupIcon:SetPoint("RIGHT", view.health, "LEFT", -4, 0)
+    end
+    e.groupIcon:Show()
+end
 
 function Extras.UpdatePlate(view, unit, friendly, isPlayer, boss, level, now, isTarget)
     local e = Extras.InitView(view)
@@ -617,20 +667,7 @@ function Extras.UpdatePlate(view, unit, friendly, isPlayer, boss, level, now, is
     else e.pvpIcon:Hide() end
 
     -- 7. Group / Guild / Friend Social Icon
-    local gi = uCfg.groupIcon
-    if gi and gi.enabled and friendly and isPlayer and unit then
-        local key
-        if UnitInParty and (UnitInParty(unit) or (UnitInRaid and UnitInRaid(unit))) then key = "group"
-        elseif IsInGuild and IsInGuild() and GetGuildInfo and GetGuildInfo("player") and GetGuildInfo(unit) == GetGuildInfo("player") then key = "guild" end
-        local path = key and Data.ICONS.social[key]
-        if path then
-            e.groupIcon:SetTexture(path)
-            e.groupIcon:SetSize(gi.size or 14, gi.size or 14)
-            if setAnchor and gi.anchor then setAnchor(e.groupIcon, gi.anchor, view.health)
-            else e.groupIcon:ClearAllPoints(); e.groupIcon:SetPoint("RIGHT", view.health, "LEFT", -4, 0) end
-            e.groupIcon:Show()
-        else e.groupIcon:Hide() end
-    else e.groupIcon:Hide() end
+    Extras.UpdateSocialIcon(view, unit, view.fullName, friendly, isPlayer, false)
 
     -- 8. NPC Service Icon
     local si = uCfg.serviceIcon

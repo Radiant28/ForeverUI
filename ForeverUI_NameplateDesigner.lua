@@ -388,6 +388,10 @@ local function buildPreviewStage(parent)
 
     local nameText = top:CreateFontString(nil, "OVERLAY")
     nameText:SetFont(FONT, 12, "OUTLINE")
+    local guildText = top:CreateFontString(nil, "OVERLAY")
+    guildText:SetFont(FONT, 10, "OUTLINE")
+    guildText:SetTextColor(0.86, 0.86, 0.86)
+    guildText:Hide()
     local hpText = top:CreateFontString(nil, "OVERLAY")
     hpText:SetFont(FONT, 12, "OUTLINE")
 
@@ -603,7 +607,7 @@ local function buildPreviewStage(parent)
         room = room, plate = plate, health = health, hBg = hBg, grad = grad,
         targetOverlay = targetOverlay, targetGlow = targetGlow, focusTex = focusTex,
         classicRim = classicRim, pixelBorder = pixelBorder, roundRing = roundRing, execLine = execLine,
-        leftMark = leftMark, rightMark = rightMark, nameText = nameText, hpText = hpText,
+        leftMark = leftMark, rightMark = rightMark, nameText = nameText, guildText = guildText, hpText = hpText,
         lvlBox = lvlBox, lvlText = lvlText, raidMark = raidMark, classIcon = classIcon, execIcon = execIcon,
         typeIcon = typeIcon, eliteIcon = eliteIcon, factionIcon = factionIcon, combatIcon = combatIcon, pvpIcon = pvpIcon,
         groupIcon = groupIcon, serviceIcon = serviceIcon, petIcon = petIcon,
@@ -771,6 +775,25 @@ function Designer.RefreshPreview()
     end
     W.SetVisible(previewScene.nameText, u.name.enabled ~= false)
 
+    if previewScene.guildText then
+        local showGuild = u.guild and u.guild.enabled and (nameOnly or not pv.isCasting)
+        if showGuild then
+            local gLabel = (state.unit == "friendlyplayer" or state.unit == "enemyplayer")
+                and L("<Гильдия>", "<Guild>") or L("<Торговец товарами>", "<General Goods>")
+            previewScene.guildText:SetFont(FONT, u.guild.size or 10, "OUTLINE")
+            previewScene.guildText:SetText(gLabel)
+            previewScene.guildText:ClearAllPoints()
+            if nameOnly then
+                previewScene.guildText:SetPoint("TOP", previewScene.nameText, "BOTTOM", 0, -1)
+            else
+                previewScene.guildText:SetPoint("TOP", previewScene.health, "BOTTOM", 0, -2)
+            end
+            previewScene.guildText:Show()
+        else
+            previewScene.guildText:Hide()
+        end
+    end
+
     if not nameOnly and u.healthText.enabled then
         local txt = pv.isExecute and "15%" or "72%"
         if u.healthText.showValue and u.healthText.showPercent then
@@ -914,7 +937,21 @@ function Designer.RefreshPreview()
     placePreviewIcon(previewScene.factionIcon, u.factionIcon, Data and Data.ICONS.faction.Horde, "RIGHT", -24, 0)
     placePreviewIcon(previewScene.combatIcon, u.combatIcon, Data and Data.ICONS.misc.combat, "LEFT", 4, 0)
     placePreviewIcon(previewScene.pvpIcon, u.pvpIcon, Data and Data.ICONS.misc.pvpIcon, "LEFT", 22, 0)
-    placePreviewIcon(previewScene.groupIcon, u.groupIcon, Data and Data.ICONS.social.group, "BOTTOMLEFT", 0, 2)
+    if nameOnly and u.groupIcon and u.groupIcon.enabled and Data and Data.ICONS and Data.ICONS.social then
+        local gsz = u.groupIcon.size or 14
+        previewScene.groupIcon:SetTexture(Data.ICONS.social.group)
+        previewScene.groupIcon:SetSize(gsz, gsz)
+        local tw = (previewScene.nameText and previewScene.nameText.GetStringWidth and previewScene.nameText:GetStringWidth()) or 0
+        previewScene.groupIcon:ClearAllPoints()
+        if tw > 0 then
+            previewScene.groupIcon:SetPoint("RIGHT", previewScene.nameText, "CENTER", -(tw / 2) - 4, 0)
+        else
+            previewScene.groupIcon:SetPoint("RIGHT", previewScene.nameText, "LEFT", -4, 0)
+        end
+        previewScene.groupIcon:Show()
+    else
+        placePreviewIcon(previewScene.groupIcon, u.groupIcon, Data and Data.ICONS.social.group, "BOTTOMLEFT", 0, 2)
+    end
     placePreviewIcon(previewScene.serviceIcon, u.serviceIcon, Data and Data.ICONS.service.vendor, "BOTTOM", 0, 16)
     placePreviewIcon(previewScene.petIcon, u.petTarget, Data and Data.ICONS.pet[(u.petTarget and u.petTarget.style) or "a"], "BOTTOM", 0, 16)
 
@@ -1111,9 +1148,9 @@ function Designer.RebuildInspector()
     end
 
     if part == "health" then
-        defs[#defs + 1] = { kind = "select", label = L("Режим", "Mode"),
-            values = { { "full", L("Полоса + имя", "Full plate") }, { "nameonly", L("Только имя", "Name only") } },
-            get = function() return u.mode end, set = function(v) u.mode = v end, default = "full" }
+        defs[#defs + 1] = { kind = "toggle", label = L("Показывать полосу здоровья", "Show health bar"),
+            get = function() return u.mode ~= "nameonly" end,
+            set = function(v) u.mode = v and "full" or "nameonly" end, default = (state.unit == "enemynpc" or state.unit == "enemyplayer") }
         defs[#defs + 1] = { kind = "range", label = L("Ширина полосы", "Health width"), min = 60, max = 260, step = 1,
             get = function() return u.healthWidth end, set = function(v) u.healthWidth = v end, default = 186 }
         defs[#defs + 1] = { kind = "range", label = L("Высота полосы", "Health height"), min = 6, max = 36, step = 1,
@@ -1138,8 +1175,14 @@ function Designer.RebuildInspector()
             get = function() return u.name.enabled end, set = function(v) u.name.enabled = v end, default = true }
         defs[#defs + 1] = { kind = "select", label = L("Привязка", "Anchor"), values = anchorValues,
             get = function() return u.name.anchor.side or 10 end, set = function(v) u.name.anchor.side = v end, default = 10 }
-        defs[#defs + 1] = { kind = "range", label = L("Размер шрифта", "Font size"), min = 8, max = 22, step = 1,
+        defs[#defs + 1] = { kind = "range", label = L("Размер шрифта", "Font size"), min = 8, max = 28, step = 1,
             get = function() return u.name.size end, set = function(v) u.name.size = v end, default = 12 }
+        defs[#defs + 1] = { kind = "toggle", label = L("Показывать гильдию / титул", "Show guild / title"),
+            get = function() return u.guild and u.guild.enabled end,
+            set = function(v) u.guild = u.guild or { size = 10, anchor = { side = 4, x = 0, y = -2 } }; u.guild.enabled = v end, default = true }
+        defs[#defs + 1] = { kind = "range", label = L("Размер шрифта гильдии / титула", "Guild / title font size"), min = 6, max = 22, step = 1,
+            get = function() return (u.guild and u.guild.size) or 10 end,
+            set = function(v) u.guild = u.guild or { enabled = true, anchor = { side = 4, x = 0, y = -2 } }; u.guild.size = v end, default = 10 }
         defs[#defs + 1] = { kind = "range", label = L("Смещение X", "Offset X"), min = -80, max = 80, step = 1,
             get = function() return u.name.anchor.x end, set = function(v) u.name.anchor.x = v end, default = 4 }
         defs[#defs + 1] = { kind = "range", label = L("Смещение Y", "Offset Y"), min = -40, max = 40, step = 1,
@@ -1475,15 +1518,21 @@ local function buildWindow()
         local list = p.colors.debuffColors.list or {}
         local defs = {
             { kind = "header", label = L("Цвета полосы здоровья", "Health Bar Colors") },
-            { kind = "toggle", label = L("Подсветка кастеров (розовый)", "Highlight casters (pink)"),
-                get = function() return p.colors.caster.enabled end, set = function(v) p.colors.caster.enabled = v end, default = false },
-            { kind = "color", label = L("Цвет кастеров", "Caster color"),
-                get = function() return p.colors.caster.color end, set = function(v) p.colors.caster.color = v end },
-            { kind = "toggle", label = L("Подсветка квестовых мобов", "Highlight quest mobs"),
-                get = function() return p.colors.quest.enabled end, set = function(v) p.colors.quest.enabled = v end, default = false },
-            { kind = "color", label = L("Цвет квестовых мобов", "Quest color"),
-                get = function() return p.colors.quest.color end, set = function(v) p.colors.quest.color = v end },
-            { kind = "toggle", label = L("Окраска по угрозе", "Threat coloring"),
+            { kind = "toggle", label = L("Окраска боссов", "Color bosses"),
+                get = function() return p.colors.boss and p.colors.boss.enabled ~= false end,
+                set = function(v) p.colors.boss = p.colors.boss or { color = { 0.64, 0.21, 0.93, 1 } }; p.colors.boss.enabled = v end, default = true },
+            { kind = "toggle", label = L("Окраска мини-боссов", "Color minibosses"),
+                get = function() return p.colors.miniboss and p.colors.miniboss.enabled ~= false end,
+                set = function(v) p.colors.miniboss = p.colors.miniboss or { color = { 0.16, 0.72, 0.96, 1 } }; p.colors.miniboss.enabled = v end, default = true },
+            { kind = "toggle", label = L("Окраска элитных мобов", "Color elite mobs"),
+                get = function() return p.colors.elite and p.colors.elite.enabled ~= false end,
+                set = function(v) p.colors.elite = p.colors.elite or { color = { 0.96, 0.62, 0.14, 1 } }; p.colors.elite.enabled = v end, default = true },
+            { kind = "toggle", label = L("Окраска кастеров", "Color casters"),
+                get = function() return p.colors.caster.enabled end, set = function(v) p.colors.caster.enabled = v end, default = true },
+            { kind = "toggle", label = L("Окраска квестовых мобов", "Color quest mobs"),
+                get = function() return p.colors.quest.enabled end, set = function(v) p.colors.quest.enabled = v end, default = true },
+            { kind = "toggle", label = L("Окраска по угрозе (есть / нет угрозы)", "Threat coloring (aggro / no aggro)"),
+                tooltip = L("В бою: зелёный — угрозы на вас нет, жёлтый/оранжевый — угроза растёт, красный — агро на вас.", "In combat: green = no aggro on you, yellow/orange = rising threat, red = aggro on you."),
                 get = function() return p.colors.threat.enabled end, set = function(v) p.colors.threat.enabled = v end, default = true },
             { kind = "header", label = L("Окраска полосы по своим дебаффам (до 5)", "Color Bar by Own Debuffs (up to 5)") },
             { kind = "toggle", label = L("Включить окраску по дебаффам", "Enable debuff bar coloring"),
@@ -1553,6 +1602,28 @@ local function buildWindow()
                 get = function() return p.behaviour.raidNameGlow ~= false end, set = function(v) p.behaviour.raidNameGlow = v end, default = true },
             { kind = "range", label = L("Яркость подсветки имён", "Name glow strength"), min = 0, max = 1, step = 0.05,
                 get = function() return p.behaviour.groupNameGlowStrength or 0.8 end, set = function(v) p.behaviour.groupNameGlowStrength = v end, default = 0.8 },
+            { kind = "header", label = L("Союзные неймплейты и шрифты", "Friendly Nameplates & Fonts") },
+            { kind = "toggle", label = L("Показывать полосу здоровья у союзных игроков", "Show health bar for friendly players"),
+                get = function() return p.units.friendlyplayer.mode ~= "nameonly" end,
+                set = function(v) p.units.friendlyplayer.mode = v and "full" or "nameonly" end, default = false },
+            { kind = "toggle", label = L("Показывать полосу здоровья у союзных NPC", "Show health bar for friendly NPCs"),
+                get = function() return p.units.friendlynpc.mode ~= "nameonly" end,
+                set = function(v) p.units.friendlynpc.mode = v and "full" or "nameonly" end, default = false },
+            { kind = "toggle", label = L("Иконка группы / гильдии у союзных игроков", "Group / guild icon for friendly players"),
+                get = function() return p.units.friendlyplayer.groupIcon and p.units.friendlyplayer.groupIcon.enabled end,
+                set = function(v) p.units.friendlyplayer.groupIcon = p.units.friendlyplayer.groupIcon or { size = 14, anchor = { side = 2, x = -4, y = 0 } }; p.units.friendlyplayer.groupIcon.enabled = v end, default = true },
+            { kind = "range", label = L("Размер шрифта имени союзных игроков", "Friendly player name size"), min = 8, max = 28, step = 1,
+                get = function() return p.units.friendlyplayer.name.size or 16 end,
+                set = function(v) p.units.friendlyplayer.name.size = v end, default = 16 },
+            { kind = "range", label = L("Размер шрифта гильдии союзных игроков", "Friendly player guild size"), min = 6, max = 22, step = 1,
+                get = function() return (p.units.friendlyplayer.guild and p.units.friendlyplayer.guild.size) or 10 end,
+                set = function(v) p.units.friendlyplayer.guild = p.units.friendlyplayer.guild or { enabled = true }; p.units.friendlyplayer.guild.size = v end, default = 10 },
+            { kind = "range", label = L("Размер шрифта имени союзных NPC", "Friendly NPC name size"), min = 8, max = 28, step = 1,
+                get = function() return p.units.friendlynpc.name.size or 12 end,
+                set = function(v) p.units.friendlynpc.name.size = v end, default = 12 },
+            { kind = "range", label = L("Размер шрифта титула союзных NPC", "Friendly NPC title size"), min = 6, max = 22, step = 1,
+                get = function() return (p.units.friendlynpc.guild and p.units.friendlynpc.guild.size) or 10 end,
+                set = function(v) p.units.friendlynpc.guild = p.units.friendlynpc.guild or { enabled = true }; p.units.friendlynpc.guild.size = v end, default = 10 },
         })
     end)
 

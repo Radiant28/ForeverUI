@@ -3,6 +3,12 @@
 Каждая версия перечисляет то, что изменилось по сравнению с предыдущей. Номер версии совпадает с `## Version` в `ForeverUI.toc`.
 Новые изменения записываются в верхнюю версию; при выпуске она получает дату, а `## Version` в `.toc` поднимается.
 
+## 1.5.3 — 2026-12-16
+
+### Неймплейты: драконы элиты и доработки Дизайнера / Темы (`ForeverUI_NameplateData.lua`, `ForeverUI_NameplateDesigner.lua`, `ForeverUI_NameplateExtras.lua`, `ForeverUI_NameplateTheme.lua`, `ForeverUI_Nameplates.lua`, 2026-12-16)
+- **Текстуры драконов элиты (`Art/Nameplates/Theme/elite-gold.tga`, `elite-silver.tga`):** добавлены отдельные текстуры золотого и серебряного дракона для элитных/редких целей.
+- **Данные, тема и Дизайнер неймплейтов:** обновлены профили и настройки в `ForeverUI_NameplateData.lua`, рендер в `ForeverUI_NameplateTheme.lua`, индикаторы в `ForeverUI_NameplateExtras.lua` и предпросмотр/инспектор в `ForeverUI_NameplateDesigner.lua`.
+
 ## 1.5.2 — 2026-12-16
 
 ### Отключение линии добивания, оправа бокса уровня и переработка `NameplateEdge` (`ForeverUI_NameplateData.lua`, `ForeverUI_NameplateTheme.lua`, `ForeverUI_NameplateExtras.lua`, `ForeverUI_Nameplates.lua`, `ForeverUI_NameplateDesigner.lua`, `ForeverUI_NameplateEdge.lua`, 2026-12-15)

@@ -290,6 +290,14 @@ function Theme.GetUnitSize(friendly, isPlayer)
     if u then return u.healthWidth, u.healthHeight end
 end
 
+function Theme.GetSubtitleConfig(friendly, isPlayer)
+    local p = getProfile()
+    local u = p and p.units and p.units[unitKey(friendly, isPlayer)]
+    local g = u and u.guild
+    if not g then return true, nil end
+    return g.enabled ~= false, g.size
+end
+
 function Theme.IsNameInside(friendly, isPlayer)
     local p = getProfile()
     local u = p and p.units and p.units[unitKey(friendly, isPlayer)]
@@ -761,7 +769,7 @@ end
 -- Health Color Resolution
 -- ---------------------------------------------------------------------------
 
-function Theme.ResolveHealthColor(view, unit, r, g, b, friendly, isPlayer, class, threat, boss)
+function Theme.ResolveHealthColor(view, unit, r, g, b, friendly, isPlayer, class, threat, boss, elite, level, playerLevel, inCombatEngaged)
     local profile = getProfile()
     if not profile then return r, g, b end
     local colors = profile.colors or {}
@@ -792,9 +800,18 @@ function Theme.ResolveHealthColor(view, unit, r, g, b, friendly, isPlayer, class
         end
     end
 
-    -- 2. Threat color
-    if not friendly and colors.threat and colors.threat.enabled and threat and threat >= 1 then
-        local tc = threat == 1 and colors.threat.low or colors.threat.high
+    -- 2. Universal threat color (all roles: green = no aggro on you, yellow/orange = rising, red = aggro on you)
+    if not friendly and not isPlayer and colors.threat and colors.threat.enabled then
+        local tc
+        if threat and threat >= 3 then
+            tc = colors.threat.aggro or colors.threat.high
+        elseif threat and threat == 2 then
+            tc = colors.threat.high
+        elseif threat and threat == 1 then
+            tc = colors.threat.low
+        elseif inCombatEngaged then
+            tc = colors.threat.none
+        end
         if tc then return tc[1], tc[2], tc[3] end
     end
 
@@ -804,26 +821,44 @@ function Theme.ResolveHealthColor(view, unit, r, g, b, friendly, isPlayer, class
         return cc.r, cc.g, cc.b
     end
 
-    -- 4. Caster highlight (enemy NPCs that cast or have mana, excluding bosses)
-    if not friendly and not isPlayer and not boss and colors.caster and colors.caster.enabled then
-        local key = (view and (view.guid or view.fullName))
-        local isCaster = (key and knownCasters[key]) or (view and view.castShown)
-        if not isCaster and unit and UnitPowerType and UnitPowerMax then
-            if UnitPowerType(unit) == 0 and (UnitPowerMax(unit) or 0) > 0 then
-                isCaster = true
+    -- 4. Boss / Miniboss / Caster / Elite / Quest (enemy NPCs)
+    if not friendly and not isPlayer then
+        local cls = view and view.classification
+        local isBoss = boss or cls == "worldboss" or (level and level < 0)
+        local pLvl = playerLevel or (UnitLevel and UnitLevel("player")) or 80
+        local isElite = elite or cls == "elite" or cls == "rareelite"
+        local isMiniboss = (not isBoss) and (cls == "rareelite" or (isElite and level and level >= pLvl + 2))
+
+        if isBoss and colors.boss and colors.boss.enabled and colors.boss.color then
+            local bc = colors.boss.color
+            return bc[1], bc[2], bc[3]
+        end
+        if isMiniboss and colors.miniboss and colors.miniboss.enabled and colors.miniboss.color then
+            local mc = colors.miniboss.color
+            return mc[1], mc[2], mc[3]
+        end
+        if not isBoss and colors.caster and colors.caster.enabled then
+            local key = (view and (view.guid or view.fullName))
+            local isCaster = (key and knownCasters[key]) or (view and view.castShown)
+            if not isCaster and unit and UnitPowerType and UnitPowerMax then
+                if UnitPowerType(unit) == 0 and (UnitPowerMax(unit) or 0) > 0 then
+                    isCaster = true
+                end
+            end
+            if isCaster then
+                if key then knownCasters[key] = true end
+                local cc = colors.caster.color
+                if cc then return cc[1], cc[2], cc[3] end
             end
         end
-        if isCaster then
-            if key then knownCasters[key] = true end
-            local cc = colors.caster.color
-            if cc then return cc[1], cc[2], cc[3] end
+        if isElite and colors.elite and colors.elite.enabled and colors.elite.color then
+            local ec = colors.elite.color
+            return ec[1], ec[2], ec[3]
         end
-    end
-
-    -- 5. Quest mob color
-    if not friendly and not isPlayer and colors.quest and colors.quest.enabled and view and view.isQuest then
-        local qc = colors.quest.color
-        if qc then return qc[1], qc[2], qc[3] end
+        if colors.quest and colors.quest.enabled and view and view.isQuest then
+            local qc = colors.quest.color
+            if qc then return qc[1], qc[2], qc[3] end
+        end
     end
 
     -- 6. Profile reaction colors

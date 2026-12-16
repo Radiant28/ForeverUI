@@ -303,6 +303,8 @@ function Data.MakeDefaults()
                 mode = "nameonly",
                 useClassColor = true,
                 name = { enabled = true, size = 16, outline = "OUTLINE", color = { 1, 1, 1, 1 }, useClassColor = true, anchor = { side = 9, x = 0, y = 0 } },
+                guild = { enabled = true, size = 10, outline = "OUTLINE", color = { 0.86, 0.86, 0.86, 1 }, anchor = { side = 4, x = 0, y = -2 } },
+                groupIcon = { enabled = true, size = 14, anchor = { side = 2, x = -4, y = 0 } },
                 classIcon = { enabled = true, size = 18, anchor = { side = 2, x = -4, y = 0 } },
                 raidMark = { enabled = true, size = 20, anchor = { side = 8, x = 0, y = 14 } },
             }),
@@ -348,8 +350,17 @@ function Data.MakeDefaults()
             friendly = { 0.024, 0.824, 0.024, 1 },
             tapped   = { 0.74, 0.74, 0.74, 1 },
             caster   = { enabled = true, color = { 1, 0, 0.839, 1 } },
+            boss     = { enabled = true, color = { 0.64, 0.21, 0.93, 1 } },
+            miniboss = { enabled = true, color = { 0.16, 0.72, 0.96, 1 } },
+            elite    = { enabled = true, color = { 0.96, 0.62, 0.14, 1 } },
             quest    = { enabled = true, color = { 1, 0.369, 0, 1 } },
-            threat   = { enabled = true, low = { 1, 0.8, 0, 1 }, high = { 1, 0.11, 0, 1 } },
+            threat   = {
+                enabled = true,
+                none  = { 0.14, 0.76, 0.38, 1 },
+                low   = { 1.0,  0.84, 0.0,  1 },
+                high  = { 1.0,  0.46, 0.0,  1 },
+                aggro = { 0.96, 0.08, 0.08, 1 },
+            },
             cast     = { open = { 1, 0.729, 0, 1 }, busy = { 1, 0.553, 0, 1 }, shut = { 0.631, 0.631, 0.631, 1 }, kickReady = { 0.118, 1, 0, 1 } },
             debuffColors = { enabled = false, list = {} },
         },
@@ -544,9 +555,16 @@ function Data.SyncLegacyConfig(profile, db)
         db.nameSizeFriend = uFriend.name and uFriend.name.size or 16
         db.classColourFriend = uFriend.useClassColor
         db.friendlyNameOnly = (uFriend.mode == "nameonly")
+        if uFriend.guild and uFriend.guild.enabled ~= nil then db.playerGuilds = uFriend.guild.enabled end
     end
     if uFriendNpc then
         db.friendlyNPCNameOnly = (uFriendNpc.mode == "nameonly")
+        if uFriendNpc.guild and uFriendNpc.guild.enabled ~= nil then db.npcTitles = uFriendNpc.guild.enabled end
+    end
+    if uFriend and uFriend.guild and uFriend.guild.size then
+        db.subtitleSize = uFriend.guild.size
+    elseif uFriendNpc and uFriendNpc.guild and uFriendNpc.guild.size then
+        db.subtitleSize = uFriendNpc.guild.size
     end
     db.castIcon = st.castShowIcon and true or false
     if profile.auras then
@@ -631,6 +649,8 @@ function Data.InitDB(db)
         db.themeEliteArtV2 = true
         db.themeEliteSizeV3 = true
         db.themeElitePosV4 = true
+        db.themeThreatColorsV1 = true
+        db.themeFriendlyGroupIconV1 = true
         db.themeFriendlyClickboxV1 = true
         Data.SyncLegacyConfig(db.profiles.Default, db)
         return db.profiles.Default
@@ -795,6 +815,28 @@ function Data.InitDB(db)
             end
         end
     end
+    if not db.themeThreatColorsV1 then
+        db.themeThreatColorsV1 = true
+        for _, prof in pairs(db.profiles) do
+            local th = type(prof) == "table" and type(prof.colors) == "table" and prof.colors.threat
+            if th then
+                th.none  = th.none  or { 0.14, 0.76, 0.38, 1 }
+                th.low   = th.low   or { 1.0,  0.84, 0.0,  1 }
+                th.high  = { 1.0, 0.46, 0.0, 1 }
+                th.aggro = th.aggro or { 0.96, 0.08, 0.08, 1 }
+            end
+        end
+    end
+    if not db.themeFriendlyGroupIconV1 then
+        db.themeFriendlyGroupIconV1 = true
+        for _, prof in pairs(db.profiles) do
+            local fp = type(prof) == "table" and type(prof.units) == "table" and prof.units.friendlyplayer
+            if fp then
+                fp.groupIcon = fp.groupIcon or { size = 14, anchor = { side = 2, x = -4, y = 0 } }
+                fp.groupIcon.enabled = true
+            end
+        end
+    end
     return db.profiles[name]
 end
 
@@ -905,6 +947,28 @@ function Data.SetProfile(db, name)
             end
         end
     end
+    if not db.themeThreatColorsV1 then
+        db.themeThreatColorsV1 = true
+        for _, prof in pairs(db.profiles) do
+            local th = type(prof) == "table" and type(prof.colors) == "table" and prof.colors.threat
+            if th then
+                th.none  = th.none  or { 0.14, 0.76, 0.38, 1 }
+                th.low   = th.low   or { 1.0,  0.84, 0.0,  1 }
+                th.high  = { 1.0, 0.46, 0.0, 1 }
+                th.aggro = th.aggro or { 0.96, 0.08, 0.08, 1 }
+            end
+        end
+    end
+    if not db.themeFriendlyGroupIconV1 then
+        db.themeFriendlyGroupIconV1 = true
+        for _, prof in pairs(db.profiles) do
+            local fp = type(prof) == "table" and type(prof.units) == "table" and prof.units.friendlyplayer
+            if fp then
+                fp.groupIcon = fp.groupIcon or { size = 14, anchor = { side = 2, x = -4, y = 0 } }
+                fp.groupIcon.enabled = true
+            end
+        end
+    end
     return db.profiles[name]
 end
 
@@ -996,6 +1060,28 @@ function Data.CreateProfile(db, name, copyFrom)
                         el.anchor = { side = 7, x = 11, y = -11 }
                     end
                 end
+            end
+        end
+    end
+    if not db.themeThreatColorsV1 then
+        db.themeThreatColorsV1 = true
+        for _, prof in pairs(db.profiles) do
+            local th = type(prof) == "table" and type(prof.colors) == "table" and prof.colors.threat
+            if th then
+                th.none  = th.none  or { 0.14, 0.76, 0.38, 1 }
+                th.low   = th.low   or { 1.0,  0.84, 0.0,  1 }
+                th.high  = { 1.0, 0.46, 0.0, 1 }
+                th.aggro = th.aggro or { 0.96, 0.08, 0.08, 1 }
+            end
+        end
+    end
+    if not db.themeFriendlyGroupIconV1 then
+        db.themeFriendlyGroupIconV1 = true
+        for _, prof in pairs(db.profiles) do
+            local fp = type(prof) == "table" and type(prof.units) == "table" and prof.units.friendlyplayer
+            if fp then
+                fp.groupIcon = fp.groupIcon or { size = 14, anchor = { side = 2, x = -4, y = 0 } }
+                fp.groupIcon.enabled = true
             end
         end
     end
@@ -1099,6 +1185,28 @@ function Data.ResetProfile(db)
                         el.anchor = { side = 7, x = 11, y = -11 }
                     end
                 end
+            end
+        end
+    end
+    if not db.themeThreatColorsV1 then
+        db.themeThreatColorsV1 = true
+        for _, prof in pairs(db.profiles) do
+            local th = type(prof) == "table" and type(prof.colors) == "table" and prof.colors.threat
+            if th then
+                th.none  = th.none  or { 0.14, 0.76, 0.38, 1 }
+                th.low   = th.low   or { 1.0,  0.84, 0.0,  1 }
+                th.high  = { 1.0, 0.46, 0.0, 1 }
+                th.aggro = th.aggro or { 0.96, 0.08, 0.08, 1 }
+            end
+        end
+    end
+    if not db.themeFriendlyGroupIconV1 then
+        db.themeFriendlyGroupIconV1 = true
+        for _, prof in pairs(db.profiles) do
+            local fp = type(prof) == "table" and type(prof.units) == "table" and prof.units.friendlyplayer
+            if fp then
+                fp.groupIcon = fp.groupIcon or { size = 14, anchor = { side = 2, x = -4, y = 0 } }
+                fp.groupIcon.enabled = true
             end
         end
     end

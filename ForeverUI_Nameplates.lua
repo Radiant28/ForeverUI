@@ -482,7 +482,7 @@ local function ReadThreat(view, unit, inCombat, now)
     if status == nil and native:IsShown() then
         local r, g, b = native:GetVertexColor()
         -- WotLK paints the first region yellow, orange or red as threat rises.
-        if r > 0.5 and b < 0.5 then status = g >= 0.9 and 1 or 2 else status = 0 end
+        if r > 0.5 and b < 0.5 then status = g >= 0.9 and 1 or (g >= 0.35 and 2 or 3) else status = 0 end
     end
     if status ~= nil then
         view.lastThreat = status
@@ -1393,6 +1393,7 @@ end
 -- Player guilds by name ("<Guild>"), saved between sessions as cfg.guildCache. Only a found guild is
 -- stored: GetGuildInfo returns nothing until the client has the data, so "no guild" is never cached.
 local guildByName = {}
+wfn.guildByName = guildByName
 
 local function LearnGuild(name, guild)
     if type(name) ~= "string" or type(guild) ~= "string" or guild == "" then return end
@@ -1756,15 +1757,21 @@ local function Subtitle(view, unit, kind, now)
     return title
 end
 
-local function DrawSubtitle(view, title, headline, castShown)
+local function DrawSubtitle(view, title, headline, castShown, friendly, isPlayer)
     local subtitle = view.subtitle
-    if not title or title == "" or castShown then
+    local subEnabled, subSize = true, cfg.subtitleSize
+    if wfn.Theme and wfn.Theme.GetSubtitleConfig then
+        local en, sz = wfn.Theme.GetSubtitleConfig(friendly, isPlayer)
+        subEnabled = en
+        if sz then subSize = sz end
+    end
+    if not subEnabled or not title or title == "" or castShown then
         if subtitle:IsShown() then subtitle:Hide() end
         return
     end
-    if view.subtitleRevision ~= wfn.revision or view.subtitleHeadline ~= headline then
-        view.subtitleRevision, view.subtitleHeadline = wfn.revision, headline
-        subtitle:SetFont(view.nameFont or font, cfg.subtitleSize, view.nameFlags or "OUTLINE")
+    if view.subtitleRevision ~= wfn.revision or view.subtitleHeadline ~= headline or view.subtitleSize ~= subSize then
+        view.subtitleRevision, view.subtitleHeadline, view.subtitleSize = wfn.revision, headline, subSize
+        subtitle:SetFont(view.nameFont or font, subSize, view.nameFlags or "OUTLINE")
         subtitle:ClearAllPoints()
         -- Under the name when only the name shows, otherwise under the bar.
         if headline then
@@ -2150,7 +2157,7 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     end
     -- Party and raid members' names glow (ForeverUI_NameplateGroup.lua); totems, pets and NPCs never do.
     wfn.DrawGroupGlow(view, name, kind == "player" or blue or kind == "unknown")
-    DrawSubtitle(view, Subtitle(view, unit, kind, now), headline, castShown)
+    DrawSubtitle(view, Subtitle(view, unit, kind, now), headline, castShown, friendly, kind == "player" or blue)
     -- What hangs below the bar, for the plate list (StackPlates): the WoW Forever cast row with its text
     -- (and the name, when it goes under the cast), or the subtitle.
     local below = 0
@@ -2167,6 +2174,9 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     if headline then
         UpdateBorderGlow(view)
         if wfn.Theme then wfn.Theme.ClearView(view) end
+        if wfn.Extras and wfn.Extras.UpdateSocialIcon then
+            wfn.Extras.UpdateSocialIcon(view, unit, name, friendly, kind == "player" or blue, true)
+        end
         if wfn.Extras and wfn.Extras.UpdateTotem then wfn.Extras.UpdateTotem(view, kind == "totem", name, friendly, true, target, hovered) end
         view:Show()
         return
@@ -2184,8 +2194,10 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         view.health:SetStatusBarTexture(cfg.barTexture)
         view.barTexture, view.r = cfg.barTexture, nil
     end
+    local boss = view.nativeBoss:IsShown()
+    local level = unit and UnitLevel(unit) or (not boss and tonumber(view.nativeLevel:GetText()) or -1)
     if wfn.Theme then
-        r, g, b = wfn.Theme.ResolveHealthColor(view, unit, r, g, b, friendly, kind == "player", class, threat, view.nativeBoss:IsShown())
+        r, g, b = wfn.Theme.ResolveHealthColor(view, unit, r, g, b, friendly, kind == "player", class, threat, boss, elite, level, playerLevel, (inCombat or wfn.groupCombat) and Engaged(view, unit, threat, value, high) or false)
     else
         local classColour = class and cfg[friendly and "classColourFriend" or "classColourEnemy"] and RAID_CLASS_COLORS[class]
         if classColour then r, g, b = classColour.r, classColour.g, classColour.b end
@@ -2197,9 +2209,6 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         if r == 1 and g == 0 and b == 0 then r, g, b = 0.82, 0.07, 0.05 end
         view.health:SetStatusBarColor(r, g, b)
     end
-
-    local boss = view.nativeBoss:IsShown()
-    local level = unit and UnitLevel(unit) or (not boss and tonumber(view.nativeLevel:GetText()) or -1)
     if level ~= view.levelNumber or playerLevel ~= view.playerLevel then
         view.levelNumber, view.playerLevel, view.boxAt = level, playerLevel, nil
     end
