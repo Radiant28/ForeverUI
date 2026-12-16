@@ -184,6 +184,10 @@ Data.ICONS = {
         execSquare   = THEME_ART .. "execglow-square",
         designerRoom = THEME_ART .. "designer-room",
     },
+    elite = {
+        gold   = THEME_ART .. "elite-gold",
+        silver = THEME_ART .. "elite-silver",
+    },
 }
 
 -- ---------------------------------------------------------------------------
@@ -257,7 +261,7 @@ local function makeUnitDefaults(overrides)
         castOnYou = { enabled = false, color = { 1, 0.18, 0.12, 1 }, pulse = true },
         raidMark = { enabled = true, size = 20, anchor = { side = 7, x = 0, y = 4 } },
         questIcon = { enabled = true, size = 18, anchor = { side = 6, x = 4, y = 0 } },
-        eliteIcon = { enabled = false, showRare = true, flip = false, size = 24, anchor = { side = 6, x = -16, y = 0 } },
+        eliteIcon = { enabled = false, showRare = true, flip = false, size = 22, anchor = { side = 7, x = 11, y = -11 } },
         typeIcon = { enabled = false, size = 16, anchor = { side = 2, x = -4, y = 0 } },
         classIcon = { enabled = false, size = 20, anchor = { side = 2, x = -4, y = 0 } },
         factionIcon = { enabled = false, size = 16, anchor = { side = 2, x = -26, y = 0 } },
@@ -319,7 +323,7 @@ function Data.MakeDefaults()
             castBgColor    = { 0.16, 0.16, 0.16, 1 },
             borderStyle    = "pixel",
             borderSize     = 1.5,
-            borderColor    = { 0.68, 0.56, 0.36, 1 },
+            borderColor    = { 0, 0, 0, 1 },
             roundRadius    = 5,
             castBorderSize = 1.0,
             castShowIcon   = false,
@@ -366,7 +370,12 @@ function Data.MakeDefaults()
             outOfCombatAlpha       = 0.85,
             targetAlpha            = 1.0,
             castHighlight          = true,
-            hideFriendsInCombat    = true,
+            hideFriendsInCombat    = false,
+            friendlyShrinkClickboxInCombat = true,
+            groupNameGlow          = true,
+            partyNameGlow          = true,
+            raidNameGlow           = true,
+            groupNameGlowStrength  = 0.8,
             hideFriendlyInDungeons = true,
             onlyShowCombatMobs     = true,
             hideTotems             = false,
@@ -379,6 +388,7 @@ function Data.MakeDefaults()
             targetScale     = 1.15,
             nonTargetScale  = 0.95,
             stacking        = true,
+            stackFriends    = false,
             stackForever    = true,
             verticalSpacing = 1.05,
             clickWidth      = 190,
@@ -439,8 +449,8 @@ local function makePresetBlock(presetKey)
             u.raidMark.anchor = { side = 7, x = 0, y = 4 }
             u.raidMark.size = 18
             u.eliteIcon.enabled = true
-            u.eliteIcon.size = 30
-            u.eliteIcon.anchor = { side = 6, x = 1, y = -1 }
+            u.eliteIcon.size = 22
+            u.eliteIcon.anchor = { side = 7, x = 11, y = -11 }
             u.castName.anchor = { side = 10, x = 4, y = 0 }
             u.castName.size = 9
         end
@@ -557,6 +567,7 @@ function Data.SyncLegacyConfig(profile, db)
     if sz.targetScale then db.targetScale = sz.targetScale end
     if sz.nonTargetScale then db.nonTargetScale = sz.nonTargetScale end
     if sz.stacking ~= nil then db.stacking = sz.stacking end
+    if sz.stackFriends ~= nil then db.stackFriends = sz.stackFriends end
     if sz.stackForever ~= nil then db.stackForever = sz.stackForever end
     if sz.verticalSpacing then db.verticalSpacing = sz.verticalSpacing end
     if sz.clickWidth then db.clickWidth = sz.clickWidth end
@@ -564,6 +575,13 @@ function Data.SyncLegacyConfig(profile, db)
     if bh.nonTargetAlpha then db.nonTargetAlpha = bh.nonTargetAlpha end
     if bh.outOfCombatAlpha then db.outOfCombatAlpha = bh.outOfCombatAlpha end
     if bh.hideFriendsInCombat ~= nil then db.hideFriendsInCombat = bh.hideFriendsInCombat end
+    if bh.friendlyShrinkClickboxInCombat ~= nil then db.friendlyShrinkClickboxInCombat = bh.friendlyShrinkClickboxInCombat end
+    if bh.partyNameGlow ~= nil then db.partyNameGlow = bh.partyNameGlow end
+    if bh.raidNameGlow ~= nil then db.raidNameGlow = bh.raidNameGlow end
+    if bh.groupNameGlow ~= nil or bh.partyNameGlow ~= nil or bh.raidNameGlow ~= nil then
+        db.groupNameGlow = (bh.groupNameGlow ~= false) and ((bh.partyNameGlow ~= false) or (bh.raidNameGlow ~= false))
+    end
+    if bh.groupNameGlowStrength ~= nil then db.groupNameGlowStrength = bh.groupNameGlowStrength end
     if bh.hideFriendlyInDungeons ~= nil then db.hideFriendlyInDungeons = bh.hideFriendlyInDungeons end
 end
 
@@ -580,9 +598,15 @@ local function seedFromFlat(profile, db)
     if type(db.nonTargetAlpha) == "number" then profile.behaviour.nonTargetAlpha = db.nonTargetAlpha end
     if type(db.outOfCombatAlpha) == "number" then profile.behaviour.outOfCombatAlpha = db.outOfCombatAlpha end
     if db.hideFriendsInCombat ~= nil then profile.behaviour.hideFriendsInCombat = db.hideFriendsInCombat end
+    if db.friendlyShrinkClickboxInCombat ~= nil then profile.behaviour.friendlyShrinkClickboxInCombat = db.friendlyShrinkClickboxInCombat end
+    if db.groupNameGlow ~= nil then profile.behaviour.groupNameGlow = db.groupNameGlow end
+    if db.partyNameGlow ~= nil then profile.behaviour.partyNameGlow = db.partyNameGlow end
+    if db.raidNameGlow ~= nil then profile.behaviour.raidNameGlow = db.raidNameGlow end
+    if type(db.groupNameGlowStrength) == "number" then profile.behaviour.groupNameGlowStrength = db.groupNameGlowStrength end
     if db.hideFriendlyInDungeons ~= nil then profile.behaviour.hideFriendlyInDungeons = db.hideFriendlyInDungeons end
     if db.friendlyNameOnly ~= nil then profile.units.friendlyplayer.mode = db.friendlyNameOnly and "nameonly" or "full" end
     if db.friendlyNPCNameOnly ~= nil then profile.units.friendlynpc.mode = db.friendlyNPCNameOnly and "nameonly" or "full" end
+    if db.stackFriends ~= nil then profile.sizing.stackFriends = db.stackFriends end
 end
 
 function Data.InitDB(db)
@@ -599,10 +623,15 @@ function Data.InitDB(db)
         db.themeRaidMarkPosV1 = true
         db.themeStackForeverV1 = true
         db.themeBorderColorV1 = true
+        db.themeBorderBlackV1 = true
         db.themeClassicLayoutRestoreV1 = true
         db.themeServicePosV1 = true
         db.themeCombatFilterV1 = true
         db.themeElitePosV1 = true
+        db.themeEliteArtV2 = true
+        db.themeEliteSizeV3 = true
+        db.themeElitePosV4 = true
+        db.themeFriendlyClickboxV1 = true
         Data.SyncLegacyConfig(db.profiles.Default, db)
         return db.profiles.Default
     end
@@ -645,11 +674,17 @@ function Data.InitDB(db)
     end
     if not db.themeBorderColorV1 then
         db.themeBorderColorV1 = true
+    end
+    if not db.themeBorderBlackV1 then
+        db.themeBorderBlackV1 = true
         for _, prof in pairs(db.profiles) do
             local st = type(prof) == "table" and prof.style
             local bc = st and st.borderColor
-            if type(bc) == "table" and (bc[1] or 0) == 0 and (bc[2] or 0) == 0 and (bc[3] or 0) == 0 then
-                st.borderColor = { 0.68, 0.56, 0.36, 1 }
+            if type(bc) == "table"
+                and math.abs((bc[1] or 0) - 0.68) < 0.02
+                and math.abs((bc[2] or 0) - 0.56) < 0.02
+                and math.abs((bc[3] or 0) - 0.36) < 0.02 then
+                st.borderColor = { 0, 0, 0, 1 }
             end
         end
     end
@@ -701,6 +736,60 @@ function Data.InitDB(db)
                         elseif el.anchor.side == 6 and el.anchor.x == 22 and el.anchor.y == 0 then
                             el.anchor.x = 1; el.anchor.y = -1; el.size = 30
                         end
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeEliteArtV2 then
+        db.themeEliteArtV2 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and el.anchor then
+                        if el.anchor.side == 6 and el.anchor.x == -16 and el.anchor.y == 0 and el.size == 24 then
+                            el.anchor.x = -10; el.anchor.y = 7; el.size = 20
+                        elseif el.anchor.side == 6 and el.anchor.x == 1 and el.anchor.y == -1 and el.size == 30 then
+                            el.anchor.x = 14; el.anchor.y = 8; el.size = 22
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeEliteSizeV3 then
+        db.themeEliteSizeV3 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 20 or el.size == 22 or el.size == 24) then
+                        el.size = 28
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeFriendlyClickboxV1 then
+        db.themeFriendlyClickboxV1 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.behaviour) == "table" then
+                prof.behaviour.hideFriendsInCombat = false
+                prof.behaviour.friendlyShrinkClickboxInCombat = true
+            end
+        end
+        Data.SyncLegacyConfig(db.profiles[name], db)
+    end
+    if not db.themeElitePosV4 then
+        db.themeElitePosV4 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 28 or (el.anchor and el.anchor.side == 6)) then
+                        el.size = 22
+                        el.anchor = { side = 7, x = 11, y = -11 }
                     end
                 end
             end
@@ -762,6 +851,60 @@ function Data.SetProfile(db, name)
             end
         end
     end
+    if not db.themeEliteArtV2 then
+        db.themeEliteArtV2 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and el.anchor then
+                        if el.anchor.side == 6 and el.anchor.x == -16 and el.anchor.y == 0 and el.size == 24 then
+                            el.anchor.x = -10; el.anchor.y = 7; el.size = 20
+                        elseif el.anchor.side == 6 and el.anchor.x == 1 and el.anchor.y == -1 and el.size == 30 then
+                            el.anchor.x = 14; el.anchor.y = 8; el.size = 22
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeEliteSizeV3 then
+        db.themeEliteSizeV3 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 20 or el.size == 22 or el.size == 24) then
+                        el.size = 28
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeFriendlyClickboxV1 then
+        db.themeFriendlyClickboxV1 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.behaviour) == "table" then
+                prof.behaviour.hideFriendsInCombat = false
+                prof.behaviour.friendlyShrinkClickboxInCombat = true
+            end
+        end
+        Data.SyncLegacyConfig(db.profiles[name], db)
+    end
+    if not db.themeElitePosV4 then
+        db.themeElitePosV4 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 28 or (el.anchor and el.anchor.side == 6)) then
+                        el.size = 22
+                        el.anchor = { side = 7, x = 11, y = -11 }
+                    end
+                end
+            end
+        end
+    end
     return db.profiles[name]
 end
 
@@ -797,6 +940,60 @@ function Data.CreateProfile(db, name, copyFrom)
                         elseif el.anchor.side == 6 and el.anchor.x == 22 and el.anchor.y == 0 then
                             el.anchor.x = 1; el.anchor.y = -1; el.size = 30
                         end
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeEliteArtV2 then
+        db.themeEliteArtV2 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and el.anchor then
+                        if el.anchor.side == 6 and el.anchor.x == -16 and el.anchor.y == 0 and el.size == 24 then
+                            el.anchor.x = -10; el.anchor.y = 7; el.size = 20
+                        elseif el.anchor.side == 6 and el.anchor.x == 1 and el.anchor.y == -1 and el.size == 30 then
+                            el.anchor.x = 14; el.anchor.y = 8; el.size = 22
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeEliteSizeV3 then
+        db.themeEliteSizeV3 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 20 or el.size == 22 or el.size == 24) then
+                        el.size = 28
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeFriendlyClickboxV1 then
+        db.themeFriendlyClickboxV1 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.behaviour) == "table" then
+                prof.behaviour.hideFriendsInCombat = false
+                prof.behaviour.friendlyShrinkClickboxInCombat = true
+            end
+        end
+        Data.SyncLegacyConfig(db.profiles[name], db)
+    end
+    if not db.themeElitePosV4 then
+        db.themeElitePosV4 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 28 or (el.anchor and el.anchor.side == 6)) then
+                        el.size = 22
+                        el.anchor = { side = 7, x = 11, y = -11 }
                     end
                 end
             end
@@ -846,6 +1043,60 @@ function Data.ResetProfile(db)
                         elseif el.anchor.side == 6 and el.anchor.x == 22 and el.anchor.y == 0 then
                             el.anchor.x = 1; el.anchor.y = -1; el.size = 30
                         end
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeEliteArtV2 then
+        db.themeEliteArtV2 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and el.anchor then
+                        if el.anchor.side == 6 and el.anchor.x == -16 and el.anchor.y == 0 and el.size == 24 then
+                            el.anchor.x = -10; el.anchor.y = 7; el.size = 20
+                        elseif el.anchor.side == 6 and el.anchor.x == 1 and el.anchor.y == -1 and el.size == 30 then
+                            el.anchor.x = 14; el.anchor.y = 8; el.size = 22
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeEliteSizeV3 then
+        db.themeEliteSizeV3 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 20 or el.size == 22 or el.size == 24) then
+                        el.size = 28
+                    end
+                end
+            end
+        end
+    end
+    if not db.themeFriendlyClickboxV1 then
+        db.themeFriendlyClickboxV1 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.behaviour) == "table" then
+                prof.behaviour.hideFriendsInCombat = false
+                prof.behaviour.friendlyShrinkClickboxInCombat = true
+            end
+        end
+        Data.SyncLegacyConfig(db.profiles[name], db)
+    end
+    if not db.themeElitePosV4 then
+        db.themeElitePosV4 = true
+        for _, prof in pairs(db.profiles) do
+            if type(prof) == "table" and type(prof.units) == "table" then
+                for _, u in pairs(prof.units) do
+                    local el = type(u) == "table" and u.eliteIcon
+                    if el and (el.size == 28 or (el.anchor and el.anchor.side == 6)) then
+                        el.size = 22
+                        el.anchor = { side = 7, x = 11, y = -11 }
                     end
                 end
             end

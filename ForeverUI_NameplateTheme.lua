@@ -12,7 +12,8 @@ ui.NameplateTheme = Theme
 local WHITE = [[Interface\Buttons\WHITE8X8]]
 local FONT  = [[Fonts\FRIZQT__.TTF]]
 local THEME_ART = [[Interface\AddOns\ForeverUI\Art\Nameplates\Theme\]]
-local ELITE_DRAGON = [[Interface\Tooltips\EliteNameplateIcon]]
+local ELITE_GOLD   = THEME_ART .. "elite-gold"
+local ELITE_SILVER = THEME_ART .. "elite-silver"
 
 local knownCasters = {}
 
@@ -254,8 +255,8 @@ function Theme.LayoutPlateIcons(view, uCfg, ind, barW, barH)
     n = pushItem(n, t.classIcon, uCfg.classIcon and uCfg.classIcon.anchor or DEF_ANCHOR_CLASS, false)
     n = pushItem(n, t.typeIcon, uCfg.typeIcon and uCfg.typeIcon.anchor or DEF_ANCHOR_TYPE, false)
     if uCfg.eliteIcon then
-        local esz = uCfg.eliteIcon.size or 20
-        n = pushItem(n, t.eliteIcon, uCfg.eliteIcon.anchor or DEF_ANCHOR_TYPE, false, esz * 1.25, esz)
+        local esz = uCfg.eliteIcon.size or 22
+        n = pushItem(n, t.eliteIcon, uCfg.eliteIcon.anchor or DEF_ANCHOR_TYPE, false, esz, esz)
     end
 
     -- Dynamic / pop-up icons
@@ -301,6 +302,7 @@ local DEF_ANCHOR_RAID  = { side = 8, x = 0, y = 18 }
 local DEF_ANCHOR_CLASS = { side = 2, x = -4, y = 0 }
 local DEF_ANCHOR_TYPE  = { side = 6, x = 4, y = 0 }
 local DEF_ANCHOR_EXEC  = { side = 6, x = 6, y = 0 }
+local DEF_ANCHOR_ELITE = { side = 7, x = 11, y = -11 }
 
 function Theme.CreateRing8(parent, layer)
     local r = {}
@@ -570,7 +572,10 @@ function Theme.InitView(view)
     classIcon:Hide()
     local typeIcon = top:CreateTexture(nil, "OVERLAY")
     typeIcon:Hide()
-    local eliteIcon = top:CreateTexture(nil, "OVERLAY")
+    local eliteLayer = CreateFrame("Frame", nil, top)
+    eliteLayer:SetAllPoints(top)
+    eliteLayer:SetFrameLevel((top:GetFrameLevel() or 4) + 4)
+    local eliteIcon = eliteLayer:CreateTexture(nil, "OVERLAY")
     eliteIcon:Hide()
     local executeIcon = top:CreateTexture(nil, "OVERLAY")
     executeIcon:Hide()
@@ -590,6 +595,7 @@ function Theme.InitView(view)
         hpText = hpText,
         classIcon = classIcon,
         typeIcon = typeIcon,
+        eliteLayer = eliteLayer,
         eliteIcon = eliteIcon,
         executeIcon = executeIcon,
     }
@@ -675,7 +681,7 @@ function Theme.ApplyBorderStyle(view, profile, isTarget, isFocus)
         t.gradient:Hide()
     end
 
-    local bc = st.borderColor or { 0.68, 0.56, 0.36, 1 }
+    local bc = st.borderColor or { 0, 0, 0, 1 }
     local bSize = st.borderSize or 1.5
     if tOn and ind.targetBorder and ind.targetBorder.enabled then
         bc = ind.targetBorder.color or bc
@@ -687,9 +693,9 @@ function Theme.ApplyBorderStyle(view, profile, isTarget, isFocus)
 
     if mode == "classic" then
         if view.chrome then
-            if view.chrome.rim then view.chrome.rim:SetAlpha(1) end
-            if view.chrome.outline then view.chrome.outline:SetAlpha(1) end
-            if view.chrome.fill then view.chrome.fill:SetAlpha(1) end
+            if view.chrome.rim then view.chrome.rim:SetAlpha(1); view.chrome.rim:Show() end
+            if view.chrome.outline then view.chrome.outline:SetAlpha(1); view.chrome.outline:Show() end
+            if view.chrome.fill then view.chrome.fill:SetAlpha(1); view.chrome.fill:Show() end
         end
         if view.healthBg then view.healthBg:Show() end
         t.bg:Hide()
@@ -702,9 +708,9 @@ function Theme.ApplyBorderStyle(view, profile, isTarget, isFocus)
         end
     else
         if view.chrome then
-            if view.chrome.rim then view.chrome.rim:SetAlpha(0) end
-            if view.chrome.outline then view.chrome.outline:SetAlpha(0) end
-            if view.chrome.fill then view.chrome.fill:SetAlpha(0) end
+            if view.chrome.rim then view.chrome.rim:SetAlpha(0); view.chrome.rim:Hide() end
+            if view.chrome.outline then view.chrome.outline:SetAlpha(0); view.chrome.outline:Hide() end
+            if view.chrome.fill then view.chrome.fill:SetAlpha(0); view.chrome.fill:Hide() end
             if view.chrome.halo then view.chrome.halo:Hide() end
         end
         if view.threatGlow then view.threatGlow:Hide() end
@@ -715,6 +721,9 @@ function Theme.ApplyBorderStyle(view, profile, isTarget, isFocus)
 
         if tOn and ind.targetOverlay and ind.targetOverlay.enabled then
             local oc = ind.targetOverlay.color or { 1, 1, 1, 0.14 }
+            local bTex = view.health.GetStatusBarTexture and view.health:GetStatusBarTexture()
+            t.targetOverlay:ClearAllPoints()
+            t.targetOverlay:SetAllPoints(bTex or view.health)
             t.targetOverlay:SetVertexColor(oc[1] or 1, oc[2] or 1, oc[3] or 1, oc[4] or 0.14)
             t.targetOverlay:Show()
         else
@@ -1188,7 +1197,11 @@ function Theme.UpdatePlate(view, unit, friendly, isPlayer, target, hovered, now,
         t.typeIcon:Hide()
     end
 
-    -- Elite / Rare dragon icon
+    if wfn.Extras and wfn.Extras.UpdatePlate then
+        wfn.Extras.UpdatePlate(view, unit, friendly, isPlayer, boss, view.displayLevel, now, target)
+    end
+
+    -- Elite / Rare dragon icon (above levelBox; anchored to levelBox TOPRIGHT in Classic, health TOPRIGHT otherwise)
     local el = uCfg and uCfg.eliteIcon
     if not friendly and not isPlayer and el and el.enabled then
         local cls = view.classification
@@ -1196,24 +1209,27 @@ function Theme.UpdatePlate(view, unit, friendly, isPlayer, target, hovered, now,
         local show = boss or elite or rare
         if show and not (cls == "rare" and el.showRare == false) then
             local isSilver = rare and (el.showRare ~= false) and true or false
-            local elKey = rev .. ":" .. uKey .. ":" .. (isSilver and "S" or "G") .. ":" .. (el.flip and "F" or "N")
+            local st = profile.style or {}
+            local ex = view.extras
+            local useLvlBox = (st.borderStyle == "classic") and uCfg and uCfg.level and uCfg.level.enabled and uCfg.level.box and ex and ex.levelBox and ex.levelBox:IsShown()
+            local anchorTo = useLvlBox and ex.levelBox or view.health
+            local elKey = rev .. ":" .. uKey .. ":" .. (isSilver and "S" or "G") .. ":" .. (el.flip and "F" or "N") .. ":" .. (useLvlBox and "L" or "H")
             if t._elKey ~= elKey then
                 t._elKey = elKey
-                local sz = el.size or 20
-                t.eliteIcon:SetTexture(ELITE_DRAGON)
+                local sz = el.size or 22
+                local tex = isSilver
+                    and ((Data and Data.ICONS.elite and Data.ICONS.elite.silver) or ELITE_SILVER)
+                    or  ((Data and Data.ICONS.elite and Data.ICONS.elite.gold)   or ELITE_GOLD)
+                t.eliteIcon:SetTexture(tex)
                 if el.flip then
-                    t.eliteIcon:SetTexCoord(0.578125, 0, 0, 0.84375)
+                    t.eliteIcon:SetTexCoord(1, 0, 0, 1)
                 else
-                    t.eliteIcon:SetTexCoord(0, 0.578125, 0, 0.84375)
+                    t.eliteIcon:SetTexCoord(0, 1, 0, 1)
                 end
-                if t.eliteIcon.SetDesaturated then t.eliteIcon:SetDesaturated(isSilver) end
-                if isSilver then
-                    t.eliteIcon:SetVertexColor(0.82, 0.90, 1, 1)
-                else
-                    t.eliteIcon:SetVertexColor(1, 1, 1, 1)
-                end
-                t.eliteIcon:SetSize(sz * 1.25, sz)
-                Theme.SetAnchor(t.eliteIcon, el.anchor or DEF_ANCHOR_TYPE, view.health)
+                if t.eliteIcon.SetDesaturated then t.eliteIcon:SetDesaturated(false) end
+                t.eliteIcon:SetVertexColor(1, 1, 1, 1)
+                t.eliteIcon:SetSize(sz, sz)
+                Theme.SetAnchor(t.eliteIcon, el.anchor or DEF_ANCHOR_ELITE, anchorTo)
             end
             if not t.eliteIcon:IsShown() then t.eliteIcon:Show() end
         elseif t.eliteIcon:IsShown() then
@@ -1243,8 +1259,5 @@ function Theme.UpdatePlate(view, unit, friendly, isPlayer, target, hovered, now,
         t.executeIcon:Hide()
     end
 
-    if wfn.Extras and wfn.Extras.UpdatePlate then
-        wfn.Extras.UpdatePlate(view, unit, friendly, isPlayer, boss, view.displayLevel, now, target)
-    end
     Theme.LayoutPlateIcons(view, uCfg, ind, view.chromeWidth or 186, view.chromeHeight or 17)
 end

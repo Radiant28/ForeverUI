@@ -437,8 +437,11 @@ local function buildPreviewStage(parent)
     local execIcon = top:CreateTexture(nil, "OVERLAY")
     execIcon:SetTexture(THEME_ART .. "execglow-ring"); execIcon:Hide()
     local typeIcon = top:CreateTexture(nil, "OVERLAY"); typeIcon:Hide()
-    local eliteIcon = top:CreateTexture(nil, "OVERLAY")
-    eliteIcon:SetTexture([[Interface\Tooltips\EliteNameplateIcon]]); eliteIcon:Hide()
+    local eliteLayer = CreateFrame("Frame", nil, top)
+    eliteLayer:SetAllPoints(top)
+    eliteLayer:SetFrameLevel((top:GetFrameLevel() or 4) + 4)
+    local eliteIcon = eliteLayer:CreateTexture(nil, "OVERLAY")
+    eliteIcon:SetTexture(THEME_ART .. "elite-gold"); eliteIcon:Hide()
     local factionIcon = top:CreateTexture(nil, "OVERLAY"); factionIcon:Hide()
     local combatIcon = top:CreateTexture(nil, "OVERLAY"); combatIcon:Hide()
     local pvpIcon = top:CreateTexture(nil, "OVERLAY"); pvpIcon:Hide()
@@ -665,7 +668,7 @@ function Designer.RefreshPreview()
         else
             previewScene.grad:Hide()
         end
-        local bc = st.borderColor or { 0.68, 0.56, 0.36, 1 }
+        local bc = st.borderColor or { 0, 0, 0, 1 }
         local bSize = st.borderSize or 1.5
         if pv.isTarget and ind.targetBorder and ind.targetBorder.enabled then
             bc, bSize = ind.targetBorder.color or bc, ind.targetBorder.size or bSize
@@ -880,17 +883,21 @@ function Designer.RefreshPreview()
     placePreviewIcon(previewScene.classIcon, u.classIcon, clsTex, "RIGHT", -4, 0)
     placePreviewIcon(previewScene.typeIcon, u.typeIcon, Data and Data.ICONS.type.caster, "RIGHT", -4, 0)
     if u.eliteIcon and u.eliteIcon.enabled then
-        local esz = u.eliteIcon.size or 20
-        previewScene.eliteIcon:SetSize(esz * 1.25, esz)
+        local esz = u.eliteIcon.size or 22
+        previewScene.eliteIcon:SetTexture((Data and Data.ICONS.elite and Data.ICONS.elite.gold) or (THEME_ART .. "elite-gold"))
+        previewScene.eliteIcon:SetSize(esz, esz)
+        previewScene.eliteIcon:SetVertexColor(1, 1, 1, 1)
         if u.eliteIcon.flip then
-            previewScene.eliteIcon:SetTexCoord(0.578125, 0, 0, 0.84375)
+            previewScene.eliteIcon:SetTexCoord(1, 0, 0, 1)
         else
-            previewScene.eliteIcon:SetTexCoord(0, 0.578125, 0, 0.84375)
+            previewScene.eliteIcon:SetTexCoord(0, 1, 0, 1)
         end
+        local useLvlBox = (st.borderStyle == "classic") and u.level and u.level.enabled and u.level.box and previewScene.lvlBox and previewScene.lvlBox:IsShown()
+        local eliteAnchorTo = useLvlBox and previewScene.lvlBox or previewScene.health
         if setAnchor and u.eliteIcon.anchor then
-            setAnchor(previewScene.eliteIcon, u.eliteIcon.anchor, previewScene.health)
+            setAnchor(previewScene.eliteIcon, u.eliteIcon.anchor, eliteAnchorTo)
         else
-            previewScene.eliteIcon:ClearAllPoints(); previewScene.eliteIcon:SetPoint("LEFT", previewScene.health, "RIGHT", 4, 0)
+            previewScene.eliteIcon:ClearAllPoints(); previewScene.eliteIcon:SetPoint("CENTER", eliteAnchorTo, "TOPRIGHT", 0, 0)
         end
         previewScene.eliteIcon:Show()
     else previewScene.eliteIcon:Hide() end
@@ -1042,8 +1049,8 @@ function Designer.RefreshPreview()
         addPv(ps.classIcon, u.classIcon and u.classIcon.anchor, false)
         addPv(ps.typeIcon, u.typeIcon and u.typeIcon.anchor, false)
         if u.eliteIcon then
-            local esz = u.eliteIcon.size or 20
-            addPv(ps.eliteIcon, u.eliteIcon.anchor, false, esz * 1.25, esz)
+            local esz = u.eliteIcon.size or 22
+            addPv(ps.eliteIcon, u.eliteIcon.anchor, false, esz, esz)
         end
         addPv(ps.factionIcon, u.factionIcon and u.factionIcon.anchor, false)
         addPv(ps.groupIcon, u.groupIcon and u.groupIcon.anchor, false)
@@ -1214,16 +1221,16 @@ function Designer.RebuildInspector()
         defs[#defs + 1] = { kind = "toggle", label = L("Отразить дракона элиты", "Flip elite dragon"),
             get = function() return u.eliteIcon.flip == true end, set = function(v) u.eliteIcon.flip = v end, default = false }
         defs[#defs + 1] = { kind = "range", label = L("Размер дракона элиты", "Elite dragon size"), min = 12, max = 48, step = 1,
-            get = function() return u.eliteIcon.size or 24 end, set = function(v) u.eliteIcon.size = v end, default = 24 }
+            get = function() return u.eliteIcon.size or 22 end, set = function(v) u.eliteIcon.size = v end, default = 22 }
         defs[#defs + 1] = { kind = "select", label = L("Привязка дракона", "Dragon anchor"), values = anchorValues,
-            get = function() return (u.eliteIcon.anchor and u.eliteIcon.anchor.side) or 6 end,
-            set = function(v) u.eliteIcon.anchor = u.eliteIcon.anchor or {}; u.eliteIcon.anchor.side = v end, default = 6 }
+            get = function() return (u.eliteIcon.anchor and u.eliteIcon.anchor.side) or 7 end,
+            set = function(v) u.eliteIcon.anchor = u.eliteIcon.anchor or {}; u.eliteIcon.anchor.side = v end, default = 7 }
         defs[#defs + 1] = { kind = "range", label = L("Дракон X", "Dragon X"), min = -80, max = 80, step = 1,
-            get = function() return (u.eliteIcon.anchor and u.eliteIcon.anchor.x) or -16 end,
-            set = function(v) u.eliteIcon.anchor = u.eliteIcon.anchor or {}; u.eliteIcon.anchor.x = v end, default = -16 }
+            get = function() return (u.eliteIcon.anchor and u.eliteIcon.anchor.x) or 11 end,
+            set = function(v) u.eliteIcon.anchor = u.eliteIcon.anchor or {}; u.eliteIcon.anchor.x = v end, default = 11 }
         defs[#defs + 1] = { kind = "range", label = L("Дракон Y", "Dragon Y"), min = -40, max = 40, step = 1,
-            get = function() return (u.eliteIcon.anchor and u.eliteIcon.anchor.y) or 0 end,
-            set = function(v) u.eliteIcon.anchor = u.eliteIcon.anchor or {}; u.eliteIcon.anchor.y = v end, default = 0 }
+            get = function() return (u.eliteIcon.anchor and u.eliteIcon.anchor.y) or -11 end,
+            set = function(v) u.eliteIcon.anchor = u.eliteIcon.anchor or {}; u.eliteIcon.anchor.y = v end, default = -11 }
         defs[#defs + 1] = { kind = "toggle", label = L("Иконка добивания", "Execute icon"),
             get = function() return u.executeIcon.enabled end, set = function(v) u.executeIcon.enabled = v end, default = false }
         defs[#defs + 1] = { kind = "range", label = L("Порог добивания (%)", "Execute threshold (%)"), min = 5, max = 35, step = 1,
@@ -1531,11 +1538,21 @@ local function buildWindow()
             { kind = "range", label = L("Прозрачность вне боя", "Out-of-combat alpha"), min = 0.1, max = 1.0, step = 0.05,
                 get = function() return p.behaviour.outOfCombatAlpha end, set = function(v) p.behaviour.outOfCombatAlpha = v end, default = 0.85 },
             { kind = "toggle", label = L("Скрывать союзников в бою", "Hide friendly in combat"),
-                get = function() return p.behaviour.hideFriendsInCombat end, set = function(v) p.behaviour.hideFriendsInCombat = v end, default = true },
+                get = function() return p.behaviour.hideFriendsInCombat end, set = function(v) p.behaviour.hideFriendsInCombat = v end, default = false },
+            { kind = "toggle", label = L("Уменьшать клик-зону союзников в бою до минимума", "Shrink ally clickbox to minimum in combat"),
+                tooltip = L("Неймплейты союзников остаются видимыми в бою, но их кликабельная область сжимается до минимума, чтобы не мешать кликать по врагам.", "Keeps ally nameplates visible in combat while shrinking their clickable area to minimum so they never block enemy clicks."),
+                get = function() return p.behaviour.friendlyShrinkClickboxInCombat ~= false end, set = function(v) p.behaviour.friendlyShrinkClickboxInCombat = v end, default = true },
             { kind = "toggle", label = L("Полная яркость при наведении", "Full alpha on mouseover"),
                 get = function() return p.behaviour.mouseoverFullAlpha end, set = function(v) p.behaviour.mouseoverFullAlpha = v end, default = true },
             { kind = "toggle", label = L("В бою скрывать NPC не в бою (враг. игроки всегда)", "In combat, hide unengaged NPCs (enemy players always)"),
                 get = function() return p.behaviour.onlyShowCombatMobs ~= false end, set = function(v) p.behaviour.onlyShowCombatMobs = v end, default = true },
+            { kind = "header", label = L("Подсветка имён группы и рейда", "Party & Raid Name Glow") },
+            { kind = "toggle", label = L("Подсвечивать имена согруппников", "Highlight party member names"),
+                get = function() return p.behaviour.partyNameGlow ~= false end, set = function(v) p.behaviour.partyNameGlow = v end, default = true },
+            { kind = "toggle", label = L("Подсвечивать имена сорейдеров", "Highlight raid member names"),
+                get = function() return p.behaviour.raidNameGlow ~= false end, set = function(v) p.behaviour.raidNameGlow = v end, default = true },
+            { kind = "range", label = L("Яркость подсветки имён", "Name glow strength"), min = 0, max = 1, step = 0.05,
+                get = function() return p.behaviour.groupNameGlowStrength or 0.8 end, set = function(v) p.behaviour.groupNameGlowStrength = v end, default = 0.8 },
         })
     end)
 
@@ -1547,6 +1564,9 @@ local function buildWindow()
                 get = function() return p.sizing.targetScale end, set = function(v) p.sizing.targetScale = v end, default = 1.05 },
             { kind = "range", label = L("Масштаб не-цели", "Non-target scale"), min = 0.6, max = 1.2, step = 0.05,
                 get = function() return p.sizing.nonTargetScale end, set = function(v) p.sizing.nonTargetScale = v end, default = 0.92 },
+            { kind = "toggle", label = L("Стекинг союзных неймплейтов и имён", "Stack friendly nameplates & names"),
+                tooltip = L("Если выключено (по умолчанию), союзные неймплейты и имена не участвуют в стекинге и не смешиваются в одну колонку с вражескими.", "When off (default), friendly nameplates and names do not stack and will not mix into the enemy stacking column."),
+                get = function() return p.sizing.stackFriends == true end, set = function(v) p.sizing.stackFriends = v end, default = false },
             { kind = "toggle", label = L("Стекинг неймплейтов (ёлочка)", "Stacking (prevent overlap)"),
                 get = function() return p.sizing.stacking end, set = function(v) p.sizing.stacking = v end, default = true },
             { kind = "toggle", label = L("Отключить нативный стекинг (стекинг ForeverUI)", "Disable native stacking (ForeverUI column)"),

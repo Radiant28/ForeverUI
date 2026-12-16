@@ -54,7 +54,13 @@ wfn.GroupColour = Colour
 -- pet). The glow sits on the plate frame itself, under the health bar, so only the part around the name shows.
 function wfn.DrawGroupGlow(view, name, player)
     local db = wfn.db
-    local tag = player and db.groupNameGlow and roster[name]
+    local rawTag = player and db.groupNameGlow ~= false and roster[name]
+    local tag = nil
+    if rawTag == "PARTY" and db.partyNameGlow ~= false then
+        tag = "PARTY"
+    elseif rawTag == "RAID" and db.raidNameGlow ~= false then
+        tag = "RAID"
+    end
     local glow = view.groupGlow
     if not tag then
         if glow and glow:IsShown() then glow:Hide() end
