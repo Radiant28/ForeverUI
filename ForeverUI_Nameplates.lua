@@ -130,9 +130,11 @@ local defaults = {
     classColourEnemy = true, classColourFriend = true, friendlyNameOnly = true, friendlyNPCNameOnly = true, clickFollowsPlate = true,
     npcTitles = true, playerGuilds = true, subtitleSize = 10, nameReactionColour = true,
     clickWidth = 160, clickHeight = 20, clickShowZone = false, clickExtendDown = 40,
-    hideFriendsInCombat = true,
+    hideFriendsInCombat = false,
+    friendlyShrinkClickboxInCombat = true,
+    stackFriends = false,
     hoverGlow = true, hoverGlowStrength = 0.45, hoverGlowColour = {1, 1, 1}, hoverAlpha = 1, hoverScale = 1.08,
-    groupNameGlow = true, groupNameGlowStrength = 0.8,
+    groupNameGlow = true, partyNameGlow = true, raidNameGlow = true, groupNameGlowStrength = 0.8,
 }
 
 local function Clamp(value, low, high, fallback)
@@ -480,7 +482,7 @@ local function ReadThreat(view, unit, inCombat, now)
     if status == nil and native:IsShown() then
         local r, g, b = native:GetVertexColor()
         -- WotLK paints the first region yellow, orange or red as threat rises.
-        if r > 0.5 and b < 0.5 then status = g >= 0.9 and 1 or 2 else status = 0 end
+        if r > 0.5 and b < 0.5 then status = g >= 0.9 and 1 or (g >= 0.35 and 2 or 3) else status = 0 end
     end
     if status ~= nil then
         view.lastThreat = status
@@ -1126,7 +1128,7 @@ end
 wfn.friends = {}
 
 function wfn.friends.Fallback()
-    return cfg.hideFriendsInCombat and GetCVar("nameplateShowFriends") == nil
+    return cfg.friendlyShrinkClickboxInCombat or (cfg.hideFriendsInCombat and GetCVar("nameplateShowFriends") == nil)
 end
 
 function wfn.friends.Hide()
@@ -1391,6 +1393,7 @@ end
 -- Player guilds by name ("<Guild>"), saved between sessions as cfg.guildCache. Only a found guild is
 -- stored: GetGuildInfo returns nothing until the client has the data, so "no guild" is never cached.
 local guildByName = {}
+wfn.guildByName = guildByName
 
 local function LearnGuild(name, guild)
     if type(name) ~= "string" or type(guild) ~= "string" or guild == "" then return end
@@ -1754,15 +1757,21 @@ local function Subtitle(view, unit, kind, now)
     return title
 end
 
-local function DrawSubtitle(view, title, headline, castShown)
+local function DrawSubtitle(view, title, headline, castShown, friendly, isPlayer)
     local subtitle = view.subtitle
-    if not title or title == "" or castShown then
+    local subEnabled, subSize = true, cfg.subtitleSize
+    if wfn.Theme and wfn.Theme.GetSubtitleConfig then
+        local en, sz = wfn.Theme.GetSubtitleConfig(friendly, isPlayer)
+        subEnabled = en
+        if sz then subSize = sz end
+    end
+    if not subEnabled or not title or title == "" or castShown then
         if subtitle:IsShown() then subtitle:Hide() end
         return
     end
-    if view.subtitleRevision ~= wfn.revision or view.subtitleHeadline ~= headline then
-        view.subtitleRevision, view.subtitleHeadline = wfn.revision, headline
-        subtitle:SetFont(view.nameFont or font, cfg.subtitleSize, view.nameFlags or "OUTLINE")
+    if view.subtitleRevision ~= wfn.revision or view.subtitleHeadline ~= headline or view.subtitleSize ~= subSize then
+        view.subtitleRevision, view.subtitleHeadline, view.subtitleSize = wfn.revision, headline, subSize
+        subtitle:SetFont(view.nameFont or font, subSize, view.nameFlags or "OUTLINE")
         subtitle:ClearAllPoints()
         -- Under the name when only the name shows, otherwise under the bar.
         if headline then
@@ -1908,7 +1917,12 @@ local function SetBarMode(view, full)
     if view.fullBar == full then return end
     view.fullBar = full
     SetVisible(view.health, full)
-    SetVisible(view.chrome.rim, full)
+    local showRim = full
+    if full and wfn.Theme and wfn.Data and wfn.Data.GetProfile then
+        local p = wfn.Data.GetProfile(wfn.db)
+        if p and p.style and p.style.borderStyle ~= "classic" then showRim = false end
+    end
+    SetVisible(view.chrome.rim, showRim)
     SetVisible(view.boxRow, full)
     SetVisible(view.auraRow, full)
     if not full then view.dragon:Hide(); view.raid:Hide(); view.cast:Hide(); view.boxAt = nil end
@@ -2143,7 +2157,7 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     end
     -- Party and raid members' names glow (ForeverUI_NameplateGroup.lua); totems, pets and NPCs never do.
     wfn.DrawGroupGlow(view, name, kind == "player" or blue or kind == "unknown")
-    DrawSubtitle(view, Subtitle(view, unit, kind, now), headline, castShown)
+    DrawSubtitle(view, Subtitle(view, unit, kind, now), headline, castShown, friendly, kind == "player" or blue)
     -- What hangs below the bar, for the plate list (StackPlates): the WoW Forever cast row with its text
     -- (and the name, when it goes under the cast), or the subtitle.
     local below = 0
@@ -2160,6 +2174,9 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     if headline then
         UpdateBorderGlow(view)
         if wfn.Theme then wfn.Theme.ClearView(view) end
+        if wfn.Extras and wfn.Extras.UpdateSocialIcon then
+            wfn.Extras.UpdateSocialIcon(view, unit, name, friendly, kind == "player" or blue, true)
+        end
         if wfn.Extras and wfn.Extras.UpdateTotem then wfn.Extras.UpdateTotem(view, kind == "totem", name, friendly, true, target, hovered) end
         view:Show()
         return
@@ -2177,8 +2194,10 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         view.health:SetStatusBarTexture(cfg.barTexture)
         view.barTexture, view.r = cfg.barTexture, nil
     end
+    local boss = view.nativeBoss:IsShown()
+    local level = unit and UnitLevel(unit) or (not boss and tonumber(view.nativeLevel:GetText()) or -1)
     if wfn.Theme then
-        r, g, b = wfn.Theme.ResolveHealthColor(view, unit, r, g, b, friendly, kind == "player", class, threat, view.nativeBoss:IsShown())
+        r, g, b = wfn.Theme.ResolveHealthColor(view, unit, r, g, b, friendly, kind == "player", class, threat, boss, elite, level, playerLevel, (inCombat or wfn.groupCombat) and Engaged(view, unit, threat, value, high) or false)
     else
         local classColour = class and cfg[friendly and "classColourFriend" or "classColourEnemy"] and RAID_CLASS_COLORS[class]
         if classColour then r, g, b = classColour.r, classColour.g, classColour.b end
@@ -2190,9 +2209,6 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         if r == 1 and g == 0 and b == 0 then r, g, b = 0.82, 0.07, 0.05 end
         view.health:SetStatusBarColor(r, g, b)
     end
-
-    local boss = view.nativeBoss:IsShown()
-    local level = unit and UnitLevel(unit) or (not boss and tonumber(view.nativeLevel:GetText()) or -1)
     if level ~= view.levelNumber or playerLevel ~= view.playerLevel then
         view.levelNumber, view.playerLevel, view.boxAt = level, playerLevel, nil
     end
@@ -2201,9 +2217,26 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     local dragon = cfg.showEliteDragon and elite or false
     if view.eliteShown ~= dragon then view.eliteShown, view.boxAt = dragon, nil end
     DrawRaid(view)
-    if view.rimTarget ~= target or view.rimTeam ~= team or view.rimHover ~= hovered or view.rimRevision ~= wfn.revision then
-        view.rimTarget, view.rimTeam, view.rimHover, view.rimRevision = target, team, hovered, wfn.revision
-        wfn.StyleRim(view.chrome, target, team, hovered)
+    local classicRim = not (wfn.Theme and wfn.Data and wfn.Data.GetProfile)
+    if not classicRim then
+        local p = wfn.Data.GetProfile(wfn.db)
+        classicRim = not (p and p.style and p.style.borderStyle ~= "classic")
+    end
+    if classicRim then
+        if view.rimTarget ~= target or view.rimTeam ~= team or view.rimHover ~= hovered or view.rimRevision ~= wfn.revision then
+            view.rimTarget, view.rimTeam, view.rimHover, view.rimRevision = target, team, hovered, wfn.revision
+            wfn.StyleRim(view.chrome, target, team, hovered)
+        end
+    else
+        if view.rimTarget ~= nil or view.rimTeam ~= nil or view.rimHover ~= nil or view.rimRevision ~= nil then
+            view.rimTarget, view.rimTeam, view.rimHover, view.rimRevision = nil, nil, nil, nil
+        end
+        if view.chrome then
+            if view.chrome.rim and view.chrome.rim:IsShown() then view.chrome.rim:SetAlpha(0); view.chrome.rim:Hide() end
+            if view.chrome.outline and view.chrome.outline:IsShown() then view.chrome.outline:SetAlpha(0); view.chrome.outline:Hide() end
+            if view.chrome.fill and view.chrome.fill:IsShown() then view.chrome.fill:SetAlpha(0); view.chrome.fill:Hide() end
+            if view.chrome.halo and view.chrome.halo:IsShown() then view.chrome.halo:Hide() end
+        end
     end
     if not wfn.Theme then
         wfn.DrawBoxes(view, plate, unit, target, team, now)
@@ -2280,7 +2313,7 @@ local function StackPlates(blend)
         end
         local scale = view:GetEffectiveScale()
         view.inList = nil
-        if view.infoActive and view:IsShown() and x and top and scale > 0 then
+        if view.infoActive and view:IsShown() and not (view.infoFriendly and not cfg.stackFriends) and x and top and scale > 0 then
             count = count + 1
             stackList[count] = view
             view.stackX = x * nativeScale
@@ -2311,7 +2344,9 @@ local function StackPlates(blend)
             view.stackHeight = max(view.stackHeight, frame + 1)
         else
             view.stackOffset, view.stackY, view.stackRaise, view.stackBehind = nil, nil, nil, nil
-        view.drawCastLift, view.castLiftTarget, view.castShown = nil, nil, nil
+            if not (view.infoActive and view:IsShown()) then
+                view.drawCastLift, view.castLiftTarget, view.castShown = nil, nil, nil
+            end
         end
     end
     for i = #stackList, count + 1, -1 do stackList[i] = nil end
