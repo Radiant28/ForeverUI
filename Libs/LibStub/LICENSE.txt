@@ -1,0 +1,4 @@
+LibStub is hereby placed in the Public Domain.
+
+Credits: Kaelten, Cladhaire, ckknight, Mikk, Ammo, Nevcairiel, joshborke
+Source: http://www.wowace.com/wiki/LibStub
