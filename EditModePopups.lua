@@ -340,6 +340,15 @@ local function buildSchema(entry)
                 set = function(v) group.showTimer = v; rebuildCDM() end,
             }
             controls[#controls + 1] = {
+                kind = "toggle", label = L("Скрывать вне боя", "Hide Out of Combat"),
+                get = function() return group.load and (group.load.when == "combat_or_hostile" or group.load.when == "combat") or false end,
+                set = function(v)
+                    group.load = group.load or {}
+                    group.load.when = v and "combat_or_hostile" or "always"
+                    rebuildCDM()
+                end,
+            }
+            controls[#controls + 1] = {
                 kind = "toggle", label = L("Скрыть панель", "Hide Panel"),
                 get = function() return entry.config.hidden == true or group.enabled == false end,
                 set = function(v)
@@ -683,6 +692,29 @@ local function buildSchema(entry)
         addResetPos()
 
     -- 13. Chat Frame
+    elseif name == "ForeverStockUINameplateEdgeAnchor" then
+        controls[#controls + 1] = {
+            kind = "toggle",
+            label = L("Показывать неймплейт цели (край)", "Show Edge Target Plate"),
+            get = function() return not (ui.wfn and ui.wfn.db and ui.wfn.db.edgeTarget == false) end,
+            set = function(v)
+                if ui.wfn and ui.wfn.db then ui.wfn.db.edgeTarget = v and true or false end
+                if ui.wfn and ui.wfn.topEdge then
+                    if not v and ui.wfn.topEdge.HideTarget then ui.wfn.topEdge.HideTarget(true) end
+                    if ui.wfn.topEdge.SetEditPreview then ui.wfn.topEdge.SetEditPreview(v) end
+                end
+                if EM() and EM().SetEntryHidden then EM().SetEntryHidden("ForeverStockUINameplateEdgeAnchor", not v) end
+            end,
+        }
+        actions[#actions + 1] = {
+            label = L("Дизайнер неймплейтов", "Nameplate Designer"),
+            func = function()
+                if InCombatLockdown() then return end
+                Popups.Close()
+                if EM() and EM().Close then EM().Close() end
+                if ui.NameplateDesigner and ui.NameplateDesigner.Open then ui.NameplateDesigner.Open() end
+            end,
+        }
     elseif name == "ChatFrame1" then
         controls[#controls + 1] = {
             kind = "step", label = L("Ширина", "Width"), min = 200, max = 800, step = 10,

@@ -294,18 +294,32 @@ function wfn.DrawCast(view, unit, friendly, now)
     end
     local demo = view.previewing and db.previewCast and not name and not nativeShown
     if not name and not nativeShown and not demo then cast:Hide(); return false end
-    if cast.barTexture ~= db.castTexture then
-        cast.barTexture = db.castTexture
-        cast.status:SetStatusBarTexture(db.castTexture)
+    local profile = wfn.Data and wfn.Data.GetProfile and wfn.Data.GetProfile(wfn.db)
+    local st = profile and profile.style
+    local isClassic = (st and st.borderStyle == "classic")
+    local castTex = (st and st.castTexture) or db.castTexture
+    if cast.barTexture ~= castTex then
+        cast.barTexture = castTex
+        cast.status:SetStatusBarTexture(castTex)
     end
-    local width = friendly and db.castWidthFriend or db.castWidthEnemy
-    local height = friendly and db.castHeightFriend or db.castHeightEnemy
+    local uKey = friendly and (unit and UnitIsPlayer and UnitIsPlayer(unit) and "friendlyplayer" or "friendlynpc")
+        or (unit and UnitIsPlayer and UnitIsPlayer(unit) and "enemyplayer" or "enemynpc")
+    local uCfg = profile and profile.units and profile.units[uKey]
+    local width = (uCfg and uCfg.castWidth) or (friendly and db.castWidthFriend or db.castWidthEnemy)
+    local height = (uCfg and uCfg.castHeight) or (friendly and db.castHeightFriend or db.castHeightEnemy)
+    local offX = (uCfg and uCfg.castOffsetX) or db.castX or 0
+    local offY = (uCfg and uCfg.castOffsetY) or -(db.castY or 2)
     width = width > 0 and math.max(32, width) or view.chromeWidth or 120
     local pixel = view.pixel or 1
-    if cast.width ~= width or cast.height ~= height or cast.pixel ~= pixel or cast.revision ~= wfn.revision then
-        cast.width, cast.height, cast.pixel, cast.revision = width, height, pixel, wfn.revision
+    if cast.width ~= width or cast.height ~= height or cast.pixel ~= pixel or cast.revision ~= wfn.revision or cast.isClassic ~= isClassic then
+        cast.width, cast.height, cast.pixel, cast.revision, cast.isClassic = width, height, pixel, wfn.revision, isClassic
+        local pad = isClassic and 2 or 0
+        cast.status:ClearAllPoints()
+        cast.status:SetPoint("TOPLEFT", cast, "TOPLEFT", pad, -pad)
+        cast.status:SetPoint("BOTTOMRIGHT", cast, "BOTTOMRIGHT", -pad, pad)
         cast:SetSize(width, height)
-        cast:SetPoint("TOP", view, "BOTTOM", db.castX, -db.castY)
+        cast:ClearAllPoints()
+        cast:SetPoint("TOP", view, "BOTTOM", offX, offY)
         wfn.LayoutRim(cast.art, cast, width, height, pixel)
         local size = db.castIconSize
         cast.icon:SetSize(size, size)
@@ -341,8 +355,12 @@ function wfn.DrawCast(view, unit, friendly, now)
     if c then cast.status:SetStatusBarColor(unpack(c)) else cast.status:SetStatusBarColor(1, 0.7, 0) end
     cast.text:SetText(text or name or "")
     if icon then cast.spell:SetTexture(icon) end
-    Visible(cast.icon, db.castIcon and icon)
+    local showIcon = (st and st.castShowIcon ~= nil) and st.castShowIcon or db.castIcon
+    Visible(cast.icon, showIcon and icon)
     Visible(cast.BorderShield, shield)
+    if wfn.Theme and wfn.Theme.UpdateCast then
+        wfn.Theme.UpdateCast(view, unit, friendly, now, startMS, endMS, channel, shield, lo, hi, value)
+    end
     cast:Show()
     return true
 end

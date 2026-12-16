@@ -4,8 +4,8 @@ local function apply() if ui.ActionBars then ui.ActionBars.Apply() end end
 
 ui.RegisterOptions("actionbars", {
     title = L("Панели действий", "Action bars"),
-    description = L("Грифоны, оправа ячеек и оттенок штатной панели. Расположение — в режиме редактирования.",
-        "Gryphons, slot frames and the main bar tint. Positions live in Edit Mode."),
+    description = L("Грифоны, фон и оттенок штатной панели. Расположение — в режиме редактирования.",
+        "Gryphons, background and main bar tint. Positions live in Edit Mode."),
     icon = "Interface\\Icons\\Ability_Warrior_BattleShout",
     group = "frames", order = 30,
     apply = apply,
@@ -25,7 +25,6 @@ ui.RegisterOptions("actionbars", {
             { "toggle", "barStockTint", L("Оттенок на фоне штатной панели", "Tint the stock bar background"), default = false,
                 tooltip = L("Прежний вид: фон панели перекрашивается оттенком панели. Выключено — штатные цвета Blizzard.",
                     "The former look: the bar background takes the bar tint. Off — the plain Blizzard colours.") },
-            { "toggle", "barSlotEdges", L("Оправа ячеек", "Slot frames"), default = true },
             { "toggle", "barSlotBackgrounds", L("Фон ячеек с крыльями (основная панель)", "Winged slot backgrounds (main bar)"),
                 default = true },
             { "toggle", "barProgressBorder", L("Рамка полосы репутации", "Reputation bar border"), default = true },

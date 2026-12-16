@@ -999,6 +999,7 @@ local function applyArena()
         apply(_G[prefix], arena, 102, 0, 0.85, true)
         apply(_G[prefix .. "PetFrame"], small, 78, 0, 0.64, true)
     end
+    if ui.PortraitAuras and ui.PortraitAuras.SyncFrames then ui.PortraitAuras.SyncFrames() end
 end
 
 local function lowerTargetAuras(frame, prefix, index)
@@ -1103,6 +1104,7 @@ local function applyStock()
         local skin = skins[FocusFrame]
         if skin then skin.bars() end
     end)
+    if ui.PortraitAuras and ui.PortraitAuras.SyncFrames then ui.PortraitAuras.SyncFrames() end
 end
 
 local raidHooked
@@ -1202,6 +1204,7 @@ local function applyLayout()
     for _, skin in pairs(skins) do
         if type(skin) == "table" and skin.retail then skin.retail.set(on) end
     end
+    if ui.PortraitAuras and ui.PortraitAuras.SyncFrames then ui.PortraitAuras.SyncFrames() end
 end
 
 -- Rogue and druid combo points on the target frame: WoW Forever socket and red gem (Art/Forever/Combo-Points.tga,

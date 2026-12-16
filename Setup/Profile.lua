@@ -311,6 +311,19 @@ end
 function Setup.SetScale(scale)
     if type(scale) ~= "number" then return end
     local function apply()
+        local chatL, chatB
+        local s = settings()
+        if ChatFrame1 and ChatFrame1.GetLeft and type(s.editLayout) == "table"
+            and type(s.editLayout.ChatFrame1) == "table" and s.editLayout.ChatFrame1.position then
+            chatL, chatB = ChatFrame1:GetLeft(), ChatFrame1:GetBottom()
+            if chatL and chatB and ChatFrame1.GetEffectiveScale and UIParent and UIParent.GetEffectiveScale then
+                local base = UIParent:GetEffectiveScale()
+                if base and base > 0 then
+                    local k = ChatFrame1:GetEffectiveScale() / base
+                    chatL, chatB = chatL * k, chatB * k
+                end
+            end
+        end
         if SetCVar then
             local cvar = math.max(Layouts.MIN_CVAR_SCALE, scale)
             if GetCVar and GetCVar("useUiScale") ~= "1" then SetCVar("useUiScale", "1") end
@@ -322,6 +335,9 @@ function Setup.SetScale(scale)
             UIParent:SetScale(scale)
         end
         Setup.appliedScale = scale
+        if chatL and chatB and ui.EditMode and ui.EditMode.Place then
+            ui.EditMode.Place("ChatFrame1", "BOTTOMLEFT", "BOTTOMLEFT", chatL, chatB)
+        end
         if ui.RefreshEditLayout then ui.RefreshEditLayout() end
     end
     ui.RunOutOfCombat("setupScale", apply)
@@ -420,6 +436,10 @@ function Setup.ApplyChat(chat, role, style)
     end
     local frame = ChatFrame1
     if chat.place and frame then
+        if ui.EditMode and ui.EditMode.Reset then ui.EditMode.Reset("ChatFrame1") end
+        if type(s.editLayout) == "table" and type(s.editLayout.ChatFrame1) == "table" then
+            s.editLayout.ChatFrame1.position = nil
+        end
         local spot = (Layouts.presets[role] or Layouts.presets.MELEE).chat
         local y = style == "retail" and spot.retailY or spot.classicY
         frame:ClearAllPoints()

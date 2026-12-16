@@ -37,6 +37,14 @@ local function place(frame, key, defaultY)
             return
         end
     end
+    if settings.barLayout == "retail" and CharacterMicroButton then
+        if key == "fps" then
+            frame:SetPoint("BOTTOMRIGHT", CharacterMicroButton, "LEFT", -8 / scale, 1 / scale)
+        else
+            frame:SetPoint("TOPRIGHT", CharacterMicroButton, "LEFT", -8 / scale, -1 / scale)
+        end
+        return
+    end
     frame:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMRIGHT", -10 / scale, defaultY / scale)
 end
 

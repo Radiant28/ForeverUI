@@ -44,7 +44,7 @@ MainMenuBarRightEndCap:SetVertexColor(1, 0.84, 0.65)
 
 local events = CreateFrame("Frame")
 local tinted = { MainMenuBarLeftEndCap, MainMenuBarRightEndCap }
-local slotEdges, progressBorders = {}, {}
+local progressBorders = {}
 local layoutWings -- winged slot backdrops of ActionButton1..12, defined at the end of the file
 local layoutForeverBars -- Classic WoW Forever bar frames and dividers, defined at the end of the file
 local applyBonusArt -- the bonus bar's own strip (shadowform, stances, forms), defined at the end of the file
@@ -296,7 +296,7 @@ local function applyBags()
         icon:SetTexture(bagSheet)
         icon:SetTexCoord(1 / 512, 97 / 512, 1 / 128, 97 / 128)
         CharacterBag0Slot:ClearAllPoints()
-        CharacterBag0Slot:SetPoint("RIGHT", backpack, "LEFT", -14, -2)
+        CharacterBag0Slot:SetPoint("RIGHT", backpack, "LEFT", -5, -2)
     else
         backpack:SetSize(stockBags.size, stockBags.size)
         restoreRegion(icon, stockBags.icon)
@@ -941,8 +941,6 @@ local function applyArt()
         if maxLevel then maxLevel:SetAlpha(stockArt) end
     end
     applyBonusArt(stockArt, settings.barStockTint == true)
-    local edges = settings.barSlotEdges ~= false and 1 or 0
-    for edge in pairs(slotEdges) do edge:SetAlpha(edges) end
     layoutWings()
     local borders = (settings.barProgressBorder ~= false and not retail) and 1 or 0
     for border in pairs(progressBorders) do border:SetAlpha(borders) end
@@ -983,41 +981,6 @@ local slotArt = art .. "Forever\\Slot-Frame"
 function ui.ApplySlotEdge(texture)
     texture:SetTexture(slotArt)
     texture:SetTexCoord(4 / 128, 108 / 128, 4 / 128, 110 / 128)
-end
-
-local slots = {}
-local function updateSlot(button)
-    if not slots[button] then return end
-    local normal = button:GetNormalTexture()
-    if normal then normal:SetAlpha(0) end
-end
-
-for _, prefix in ipairs({
-    "ActionButton", "MultiBarBottomLeftButton", "MultiBarBottomRightButton",
-    "MultiBarLeftButton", "MultiBarRightButton", "BonusActionButton",
-    "PetActionButton", "ShapeshiftButton", "PossessButton", "MultiCastActionButton",
-}) do
-    for index = 1, 12 do
-        local name = prefix .. index
-        local button, icon = _G[name], _G[name .. "Icon"]
-        if button and icon then
-            local edge = button:CreateTexture(nil, "ARTWORK", nil, -1)
-            ui.ApplySlotEdge(edge)
-            edge:SetAllPoints(button)
-            slotEdges[edge] = true
-
-            slots[button] = true
-            updateSlot(button)
-        end
-    end
-end
-hooksecurefunc("ActionButton_Update", updateSlot)
-if PetActionBar_Update then
-    hooksecurefunc("PetActionBar_Update", function()
-        for index = 1, NUM_PET_ACTION_SLOTS do
-            updateSlot(_G["PetActionButton" .. index])
-        end
-    end)
 end
 
 -- Winged slot backdrops, ActionButton1..12 only (uiactionbar2xc60, the dark cell with a wing at 0..128 x 566..690,

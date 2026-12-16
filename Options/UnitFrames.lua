@@ -3,6 +3,9 @@ local L = ui.L
 local function call(name)
     return function() if ui.UnitFrames then ui.UnitFrames[name]() end end
 end
+local function callPA(name)
+    return function() if ui.PortraitAuras and ui.PortraitAuras[name] then ui.PortraitAuras[name]() end end
+end
 
 ui.RegisterOptions("unitframes", {
     title = L("Рамки персонажей", "Unit frames"),
@@ -20,7 +23,7 @@ ui.RegisterOptions("unitframes", {
             { "toggle", "healthClassColor", L("Цвет класса на полосе здоровья", "Class-colored health bars"), default = false,
                 apply = call("ApplyHealthColor") },
         } },
-        { title = L("Текстуры", "Textures"), columns = 3, options = {
+        { title = L("Текстуры", "Textures"), options = {
             { "media", "unitBarFill", L("Полосы здоровья и ресурса", "Health and power bars"), kind = "unitbar",
                 default = 3, apply = call("ApplyBarFill") },
             { "media", "unitBarBackground", L("Фон рамок", "Frame background"), kind = "background",
@@ -77,6 +80,38 @@ ui.RegisterOptions("unitframes", {
             { "toggle", "ufShowPvP", L("Значок PvP", "PvP icon"), default = false, apply = call("ApplyVisibility") },
             { "range", "ufTargetAuraOffset", L("Отступ аур под целью", "Target aura offset"), min = 0, max = 40, step = 1,
                 default = 10, suffix = " px", apply = call("ApplyVisibility") },
+        } },
+        { title = L("Ауры на портретах", "Portrait auras"), apply = callPA("Apply"), options = {
+            { "toggle", "paEnabled", L("Показывать приоритетные ауры на портретах", "Show priority auras on portraits"),
+                default = true, width = "full",
+                tooltip = L("Отображает иконку и таймер контроля, иммунитетов, сбития каста и важных КД прямо на портрете юнита.",
+                    "Shows the icon and countdown of crowd control, immunities, interrupts and major cooldowns directly on the unit portrait.") },
+            { "toggle", "paPlayer", L("Игрок", "Player"), default = true, depends = "paEnabled" },
+            { "toggle", "paTarget", L("Цель", "Target"), default = true, depends = "paEnabled" },
+            { "toggle", "paFocus", L("Фокус", "Focus"), default = true, depends = "paEnabled" },
+            { "toggle", "paParty", L("Группа (1–4)", "Party (1–4)"), default = true, depends = "paEnabled" },
+            { "toggle", "paArena", L("Арена (1–5)", "Arena (1–5)"), default = true, depends = "paEnabled" },
+            { "toggle", "paCatImmune", L("Иммунитеты", "Immunities"), default = true, depends = "paEnabled" },
+            { "toggle", "paCatCC", L("Контроль", "Crowd control"), default = true, depends = "paEnabled" },
+            { "toggle", "paCatSilence", L("Немота и сбитие каста", "Silences & interrupts"), default = true, depends = "paEnabled" },
+            { "toggle", "paCatDefensive", L("Защитные КД", "Defensive cooldowns"), default = true, depends = "paEnabled" },
+            { "toggle", "paCatOffensive", L("Атакующие КД", "Offensive cooldowns"), default = true, depends = "paEnabled" },
+            { "toggle", "paCatRoot", L("Руты и замедления", "Roots & snares"), default = true, depends = "paEnabled" },
+            { "range", "paFontSize", L("Размер шрифта таймера", "Timer font size"), min = 10, max = 30, step = 1,
+                default = 18, depends = "paEnabled" },
+            { "select", "paTextPos", L("Положение таймера", "Timer position"), default = "CENTER", depends = "paEnabled",
+                values = {
+                    { "CENTER", L("По центру", "Center") },
+                    { "TOP",    L("Сверху", "Top") },
+                    { "BOTTOM", L("Снизу", "Bottom") },
+                    { "LEFT",   L("Слева", "Left") },
+                    { "RIGHT",  L("Справа", "Right") },
+                } },
+            { "toggle", "paDecimals", L("Десятые доли (< 10 с)", "Show decimals (< 10 s)"), default = true, depends = "paEnabled" },
+            { "color", "paTextColor", L("Цвет таймера", "Timer colour"), default = { 1, 0.9, 0.2 }, depends = "paEnabled" },
+            { "toggle", "paSwipe", L("Спираль перезарядки поверх иконки", "Cooldown spiral over icon"),
+                default = false, depends = "paEnabled" },
+            { "button", L("Тест аур на портретах", "Test portrait auras"), depends = "paEnabled", func = callPA("ToggleTest") },
         } },
     },
 })
