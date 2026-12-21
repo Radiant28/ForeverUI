@@ -134,7 +134,6 @@ local defaults = {
     friendlyShrinkClickboxInCombat = true,
     stackFriends = false,
     hoverGlow = true, hoverGlowStrength = 0.45, hoverGlowColour = {1, 1, 1}, hoverAlpha = 1, hoverScale = 1.08,
-    groupNameGlow = true, partyNameGlow = true, raidNameGlow = true, groupNameGlowStrength = 0.8,
 }
 
 local function Clamp(value, low, high, fallback)
@@ -255,7 +254,6 @@ local function LoadConfig()
     cfg.clickExtendDefault30, cfg.clickExtendDefault60 = nil, nil
     if not InCombatLockdown() then wfn.clickExt = cfg.clickExtendDown end
     cfg.hoverGlowStrength = Clamp(cfg.hoverGlowStrength, 0, 1, defaults.hoverGlowStrength)
-    cfg.groupNameGlowStrength = Clamp(cfg.groupNameGlowStrength, 0, 1, defaults.groupNameGlowStrength)
     cfg.hoverAlpha = Clamp(cfg.hoverAlpha, 0.1, 1, defaults.hoverAlpha)
     cfg.hoverScale = Clamp(cfg.hoverScale, 1, 1.5, defaults.hoverScale)
     cfg.maxDistance = Clamp(cfg.maxDistance, 30, 41, defaults.maxDistance)
@@ -330,7 +328,7 @@ local function CutLetters(name, limit)
     end
     return name
 end
-wfn.CutLetters = CutLetters -- the name of the top-edge target plate (ForeverUI_NameplateEdge.lua)
+wfn.CutLetters = CutLetters
 
 -- Fitted names are cached by name, font and width: a pack of namesakes is measured once, not per plate.
 local fitted, fittedCount = {}, 0
@@ -439,15 +437,6 @@ local function SnapChrome(view, friendly, isPlayer)
         local haloWidth, haloHeight = wfn.LayoutRim(view.chrome, view, width, height, pixel)
         view.threatGlow:SetSize(haloWidth, haloHeight)
         view.threatGlow:SetBlendMode(cfg.glowBlend == "colour" and "BLEND" or "ADD")
-        local spill = floor(width * NAME_SPILL + 0.5)
-        -- A new spill re-anchors the name (StyleName); pixel changes alone keep the anchors.
-        if spill ~= view.nameSpill then view.nameSpill, view.namePlaced = spill, nil end
-        if wfn.Theme and wfn.Theme.IsNameInside then
-            view.nameWidth = wfn.Theme.IsNameInside(friendly, isPlayer) and max(60, width - 44) or max(width + 60, 220)
-        else
-            view.nameWidth = width - 2 * (INSET + NAME_INSET) + spill
-        end
-        view.fullName = nil
     end
 
     -- Clickbox mode: the real frame carries offsets and the column, the drawn plate sits on its bottom.
@@ -482,7 +471,7 @@ local function ReadThreat(view, unit, inCombat, now)
     if status == nil and native:IsShown() then
         local r, g, b = native:GetVertexColor()
         -- WotLK paints the first region yellow, orange or red as threat rises.
-        if r > 0.5 and b < 0.5 then status = g >= 0.9 and 1 or (g >= 0.35 and 2 or 3) else status = 0 end
+        if r > 0.5 and b < 0.5 then status = g >= 0.9 and 1 or (g >= 0.35 and 2 or 3) end
     end
     if status ~= nil then
         view.lastThreat = status
@@ -638,9 +627,12 @@ local function LayoutAuras(view)
     local ah = cfg.auraHeight or cfg.auraSize or 19
     local gap, x, y, count = cfg.auraGap, cfg.auraOffsetX, cfg.auraOffsetY, AuraCount()
     local width = view.chromeWidth or WIDTH
-    if aw == view.auraW and ah == view.auraH and gap == view.auraGap and x == view.auraX and y == view.auraY
+    local onBar = not view.name:IsShown() or (wfn.Theme and wfn.Theme.IsNameInside
+        and wfn.Theme.IsNameInside(view.infoFriendly, view.kind == "player")) or false
+    if onBar == view.aurasOnBar and aw == view.auraW and ah == view.auraH and gap == view.auraGap and x == view.auraX and y == view.auraY
         and count == view.auraCount and width == view.auraWidth and view.auraRevision == wfn.revision then return end
-    if count ~= view.auraCount then view.revision = nil end -- read the auras again into the new number of slots
+    if count ~= view.auraCount or view.auraRevision ~= wfn.revision then view.auraEventRevision = nil end
+    view.aurasOnBar = onBar
     view.auraW, view.auraH, view.auraSize, view.auraGap, view.auraX, view.auraY, view.auraRevision = aw, ah, max(aw, ah), gap, x, y, wfn.revision
     view.auraCount, view.auraWidth, view.auraStepX, view.auraStepY = count, width, aw + gap, ah + gap
     view.auraPerRow = max(1, min(count, floor((width + gap) / (aw + gap))))
@@ -652,7 +644,7 @@ local function LayoutAuras(view)
     local timerSize = cfg.auraTimerSize > 0 and cfg.auraTimerSize or max(7, floor(minS * 11 / 16 + 0.5))
     local tint = cfg.auraTimerColour
     view.auraRow:ClearAllPoints()
-    if wfn.Theme and wfn.Theme.IsNameInside and wfn.Theme.IsNameInside(view.infoFriendly, view.kind == "player") then
+    if onBar then
         view.auraRow:SetPoint("BOTTOMLEFT", view.health, "TOPLEFT", x, y)
     else
         view.auraRow:SetPoint("BOTTOMLEFT", view.name, "TOPLEFT", x, y)
@@ -731,7 +723,6 @@ local function AuraAllowed(debuff, name, caster)
     end
     return GetSpellInfo(name) ~= nil
 end
--- The same filter for the debuff row of the top-edge target plate (ForeverUI_NameplateEdge.lua).
 wfn.AuraAllowed = AuraAllowed
 
 local function UpdateAuras(view, unit, now)
@@ -745,8 +736,8 @@ local function UpdateAuras(view, unit, now)
             readAura, index = UnitBuff, 1
         else
             index = index + 1
-            local filter = wfn.Theme and wfn.Theme.FilterAura(readAura == UnitDebuff, name, spellId, caster)
-            local allowed = (filter ~= nil) and filter or AuraAllowed(readAura == UnitDebuff, name, caster)
+            local allowed = wfn.Theme and wfn.Theme.FilterAura(readAura == UnitDebuff, name, spellId, caster)
+            if allowed == nil then allowed = AuraAllowed(readAura == UnitDebuff, name, caster) end
             if icon and (not expires or expires == 0 or expires > now) and allowed then
                 used = used + 1
                 local slot = view[used]
@@ -799,6 +790,23 @@ local function UpdateTimers(view, now)
             end
             if wfn.Theme then wfn.Theme.StyleAuraTimer(slot, remaining, slot.duration) end
         end
+    end
+end
+
+-- Live and pinned targets share the same slots, filters, event counter and timer animations.
+function wfn.SyncAuras(view, unit, guid, now)
+    LayoutAuras(view)
+    local revision = unit and auraRevision[unit]
+    -- Mouseover is transient and does not reliably receive UNIT_AURA on legacy clients.
+    local refreshHover = unit == "mouseover" and now >= (view.nextAuraRefresh or 0)
+    if view.guid ~= guid or view.auraUnit ~= unit or view.auraEventRevision ~= revision or refreshHover then
+        view.guid, view.auraUnit, view.auraEventRevision = guid, unit, revision
+        view.nextAuraRefresh = now + 0.2
+        UpdateAuras(view, unit, now)
+    end
+    if unit and UpdateTimers(view, now) then
+        UpdateAuras(view, unit, now)
+        UpdateTimers(view, now)
     end
 end
 
@@ -916,7 +924,11 @@ function wfn.NameReach(view)
     local place, name = view.namePlaced, view.name
     if not place or place == "under" or not name:IsShown() then return 0, 0 end
     local height, size = view.chromeHeight or HEIGHT, view.nameSize or 12
-    local top = place == "bar" and (height + size + 4) / 2 or height + size + 2 + cfg.nameLift
+    if place == "bar" then
+        local text = min(name:GetStringWidth() or 0, view.nameWidth)
+        return text + 4, (height + size + 4) / 2
+    end
+    local top = height + size + 2 + cfg.nameLift
     local width, spill, align = view.chromeWidth or WIDTH, view.nameSpill or 0, cfg.nameAlign
     local leftOut = align == "left" and 0 or align == "right" and spill or floor(spill / 2)
     local boxLeft = NAME_INSET + cfg.nameX - leftOut
@@ -1102,7 +1114,7 @@ local function HidePlate(plate)
         view.infoActive, view.boxAt = nil, nil
         view.threatGlow:Hide()
         view.threatStatus, view.threatUntil, view.lastThreat = 0, nil, nil
-        view.guid, view.auraUnit, view.revision = nil, nil, nil
+        view.guid, view.auraUnit, view.auraEventRevision = nil, nil, nil
         view.identityName, view.identityGUID, view.kind, view.classification = nil, nil, nil, nil
         view.drawScale, view.drawAlpha, view.clickHidden = nil, nil, nil
         view.stackOffset, view.stackY, view.stackRaise = nil, nil, nil
@@ -1488,7 +1500,12 @@ local function TrackCombat(subevent, sourceGUID, sourceName, sourceFlags, destGU
     end
     local foeGUID, foeName
     if Ours(sourceFlags) and Foe(destFlags) then foeGUID, foeName = destGUID, destName
-    elseif Ours(destFlags) and Foe(sourceFlags) then foeGUID, foeName = sourceGUID, sourceName end
+    elseif Ours(destFlags) and Foe(sourceFlags) then foeGUID, foeName = sourceGUID, sourceName
+    elseif wfn.groupCombat and Foe(sourceFlags) and type(destFlags) == "number"
+        and bit.band(destFlags, friendlyFlag) ~= 0 and bit.band(destFlags, playerFlag) ~= 0 then
+        -- Nearby friendly players can also take aggro without being in our party.
+        foeGUID, foeName = sourceGUID, sourceName
+    end
     if foeGUID then engagedGUID[foeGUID] = true end
     if foeName then engagedName[foeName] = true end
 end
@@ -1509,7 +1526,7 @@ function wfn.CastLabel(view, icon)
 end
 
 -- Whether a plate belongs to a unit fighting me or my group (including newly aggroed mobs running in).
-local function Engaged(view, unit, threat, value, high)
+function wfn.Engaged(view, unit, threat, value, high)
     local guid = view.identityGUID
     local active = threat ~= nil
         or (view.nativeThreat and view.nativeThreat:IsShown())
@@ -1517,14 +1534,16 @@ local function Engaged(view, unit, threat, value, high)
         or (unit and UnitAffectingCombat and UnitAffectingCombat(unit))
         or (unit and UnitExists(unit .. "target") and (UnitIsUnit(unit .. "target", "player")
             or UnitIsUnit(unit .. "target", "pet")
-            or UnitInParty(unit .. "target") or UnitInRaid(unit .. "target")))
+            or UnitInParty(unit .. "target") or UnitInRaid(unit .. "target")
+            or (UnitIsPlayer(unit .. "target") and UnitIsFriend("player", unit .. "target"))))
     if active then
         if guid then engagedGUID[guid] = true end
         return true
     end
-    if guid and engagedGUID[guid] then return true end
-    -- By name only for wounded units: a whole pack of namesakes must not light up after one pull.
-    return view.identityName ~= nil and engagedName[view.identityName] and value < high or false
+    if guid then return engagedGUID[guid] == true end
+    -- A full-health attacker without a plate GUID is identifiable only if its name is unique.
+    local name = view.identityName
+    return name ~= nil and engagedName[name] and (value < high or wfn.plateCounts[name] == 1) or false
 end
 
 -- Whether a native bar colour is a class colour (hostile players with ShowClassColorInNameplate).
@@ -1972,10 +1991,11 @@ local function NameReaction(unit, r, g, b)
     end
 end
 
--- `onBar`: name-only plates (allied players, friendly NPCs) put the name where the hidden bar would be, which is
+-- `onBar`: plates without a visible bar put the name where the hidden bar would be, which is
 -- the plate's click area, so the name itself selects the plate.
 local function StyleName(view, friendly, castShown, class, reaction, onBar, isPlayer)
     if wfn.Theme and wfn.Theme.StyleName and wfn.Theme.StyleName(view, friendly, isPlayer, class, reaction, onBar) then
+        view.namePlaced = onBar and "bar" or nil
         view.nameUnder = false
         return
     end
@@ -1991,7 +2011,6 @@ local function StyleName(view, friendly, castShown, class, reaction, onBar, isPl
         view.nameFlags = outline == "thick" and "THICKOUTLINE" or outline == "thin" and "OUTLINE" or ""
         name:SetFont(view.nameFont, size, view.nameFlags)
         name:SetHeight(size + 4)
-        name:SetJustifyH(cfg.nameAlign:upper())
         name:SetShadowColor(0, 0, 0, outline == "softer" and 0.6 or 0.95)
         name:SetShadowOffset(1, -1)
         view.fullName, view.nameR = nil, nil
@@ -2001,9 +2020,12 @@ local function StyleName(view, friendly, castShown, class, reaction, onBar, isPl
         view.namePlaced = place
         name:ClearAllPoints()
         -- The spill past the bar goes to the side the text grows to: both sides when centred.
-        local spill, align = view.nameSpill or 0, cfg.nameAlign
-        local leftOut = align == "left" and 0 or align == "right" and spill or floor(spill / 2)
-        local left, right = NAME_INSET + cfg.nameX - leftOut, -NAME_INSET + cfg.nameX + spill - leftOut
+        local spill, align = view.nameSpill or 0, onBar and "center" or cfg.nameAlign
+        local offset = onBar and 0 or cfg.nameX
+        local leftOut = onBar and spill / 2
+            or (align == "left" and 0 or align == "right" and spill or floor(spill / 2))
+        local left, right = NAME_INSET + offset - leftOut, -NAME_INSET + offset + spill - leftOut
+        name:SetJustifyH(align:upper())
         if under then
             name:SetPoint("TOPLEFT", view, "BOTTOMLEFT", left, -cfg.castY - view.cast.height - cfg.nameLift)
             name:SetPoint("TOPRIGHT", view, "BOTTOMRIGHT", right, -cfg.castY - view.cast.height - cfg.nameLift)
@@ -2029,6 +2051,33 @@ local function StyleName(view, friendly, castShown, class, reaction, onBar, isPl
     if view.nameR ~= r or view.nameG ~= g or view.nameB ~= b then
         view.nameR, view.nameG, view.nameB = r, g, b
         name:SetTextColor(r, g, b)
+    end
+end
+
+-- The same font, alignment, overhang and UTF-8 truncation apply at the screen edge.
+function wfn.SyncName(view, name, castShown, class, onBar, reaction)
+    local width = view.chromeWidth or WIDTH
+    local friendly, isPlayer = view.infoFriendly, view.kind == "player"
+    onBar = not not onBar
+    if view.nameBarWidth ~= width or view.nameLayoutRevision ~= wfn.revision
+        or view.nameFriendly ~= friendly or view.namePlayer ~= isPlayer or view.nameOnBar ~= onBar then
+        view.nameBarWidth, view.nameLayoutRevision = width, wfn.revision
+        view.nameFriendly, view.namePlayer, view.nameOnBar = friendly, isPlayer, onBar
+        local spill = floor(width * NAME_SPILL + 0.5)
+        -- A new spill re-anchors the name (StyleName); pixel changes alone keep the anchors.
+        if spill ~= view.nameSpill then view.nameSpill, view.namePlaced = spill, nil end
+        if wfn.Theme and wfn.Theme.IsNameInside then
+            view.nameWidth = onBar and max(240, width + 80)
+                or (wfn.Theme.IsNameInside(friendly, isPlayer) and max(60, width - 44) or max(width + 60, 220))
+        else
+            view.nameWidth = width - 2 * (INSET + NAME_INSET) + spill
+        end
+        view.fullName = nil
+    end
+    local nameClass = (wfn.Theme or cfg.nameColour == "class" or (onBar and cfg.classColourFriend)) and class or nil
+    StyleName(view, friendly, castShown, nameClass, reaction, onBar, isPlayer)
+    if view.fullName ~= name then
+        if view.name:IsShown() then SetName(view, name) else view.fullName = name end
     end
 end
 
@@ -2075,7 +2124,8 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     local target = unit == "target"
     UpdateIdentity(view, plate, name, unit, guid, guessed)
     local threat = ReadThreat(view, unit, inCombat, now)
-    local engaged = threat ~= nil or (unit and UnitAffectingCombat(unit)) or (view.nativeCast and view.nativeCast:IsShown())
+    local engaged = (inCombat or wfn.groupCombat) and wfn.Engaged(view, unit, threat, value, high)
+        or (unit and UnitAffectingCombat(unit)) or (view.nativeCast and view.nativeCast:IsShown())
     local idle = not engaged and value >= high
     local kind, classification = view.kind, view.classification
     -- A blue native bar only ever belongs to a friendly player (RefinedBlizzPlates relies on the same rule),
@@ -2113,14 +2163,14 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     if cfg.combatOnlyEngaged and (inCombat or wfn.groupCombat) and not preview and not target then
         local player = kind == "player" or blue
             or (kind == "unknown" and (classByName[name] ~= nil or ClassBar(r, g, b)))
-        if not player and not Engaged(view, unit, threat, value, high) then combatDim = cfg.combatOtherAlpha end
+        if not player and not engaged then combatDim = cfg.combatOtherAlpha end
     end
     if not preview and not target and ((cfg.hideTotems and kind == "totem") or (cfg.hideMinions and kind == "minion")
         or (cfg.hideFriendlyInDungeons and inDungeon and friendlyNPC)
         or (cfg.hideFullHealthOutOfCombat and npc and idle)
         or (cfg.onlyShowCombatMobs and (inCombat or wfn.groupCombat) and not friendly and kind ~= "player" and kind ~= "totem"
             and not (kind == "unknown" and (classByName[name] ~= nil or ClassBar(r, g, b)))
-            and not Engaged(view, unit, threat, value, high))) then
+            and not engaged)) then
         MuteNativeDetails(view, true)
         view.infoActive, view.boxAt = nil, nil
         view:Hide()
@@ -2143,12 +2193,10 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     SetBarMode(view, not headline)
     local castShown = not headline and wfn.DrawCast(view, unit, friendly, now)
     MuteNativeDetails(view, headline or castShown)
-    local nameClass = (wfn.Theme or cfg.nameColour == "class" or (nameOnly and cfg.classColourFriend)) and class or nil
     -- Friendly NPCs green, neutral yellow; hostile names keep the configured colour.
     local reaction = cfg.nameReactionColour and kind ~= "player" and not team and not blue
         and NameReaction(unit, r, g, b) or nil
-    StyleName(view, friendly, castShown, nameClass, reaction, nameOnly, kind == "player")
-    if view.fullName ~= name then SetName(view, name) end
+    wfn.SyncName(view, name, castShown, class, headline, reaction)
     -- The click area follows the bar and the name, so it is fitted once the name is placed. A resize moves the
     -- frame: place it and the drawn plate again in this same scan, or the plate shows one scan off its spot.
     if FitClickbox(view, plate) then
@@ -2156,7 +2204,6 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         SnapChrome(view, friendly, kind == "player")
     end
     -- Party and raid members' names glow (ForeverUI_NameplateGroup.lua); totems, pets and NPCs never do.
-    wfn.DrawGroupGlow(view, name, kind == "player" or blue or kind == "unknown")
     DrawSubtitle(view, Subtitle(view, unit, kind, now), headline, castShown, friendly, kind == "player" or blue)
     -- What hangs below the bar, for the plate list (StackPlates): the WoW Forever cast row with its text
     -- (and the name, when it goes under the cast), or the subtitle.
@@ -2181,8 +2228,6 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
         view:Show()
         return
     end
-    LayoutAuras(view)
-
     if low ~= view.low or high ~= view.high then
         view.low, view.high, view.value = low, high, nil
         view.health:SetMinMaxValues(low, high)
@@ -2197,7 +2242,8 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     local boss = view.nativeBoss:IsShown()
     local level = unit and UnitLevel(unit) or (not boss and tonumber(view.nativeLevel:GetText()) or -1)
     if wfn.Theme then
-        r, g, b = wfn.Theme.ResolveHealthColor(view, unit, r, g, b, friendly, kind == "player", class, threat, boss, elite, level, playerLevel, (inCombat or wfn.groupCombat) and Engaged(view, unit, threat, value, high) or false)
+        r, g, b = wfn.Theme.ResolveHealthColor(view, unit, r, g, b, friendly, kind == "player", class,
+            threat, boss, elite, level, playerLevel, (inCombat or wfn.groupCombat) and engaged)
     else
         local classColour = class and cfg[friendly and "classColourFriend" or "classColourEnemy"] and RAID_CLASS_COLORS[class]
         if classColour then r, g, b = classColour.r, classColour.g, classColour.b end
@@ -2253,18 +2299,7 @@ local function SyncPlate(view, plate, unit, guid, playerLevel, inCombat, inDunge
     end
     UpdateBorderGlow(view, threat)
 
-    local revision = unit and auraRevision[unit]
-    -- Mouseover is transient and does not reliably receive UNIT_AURA on legacy clients.
-    local refreshHover = unit == "mouseover" and now >= (view.nextAuraRefresh or 0)
-    if view.guid ~= guid or view.auraUnit ~= unit or view.revision ~= revision or refreshHover then
-        view.guid, view.auraUnit, view.revision = guid, unit, revision
-        view.nextAuraRefresh = now + 0.2
-        UpdateAuras(view, unit, now)
-    end
-    if unit and UpdateTimers(view, now) then
-        UpdateAuras(view, unit, now)
-        UpdateTimers(view, now)
-    end
+    wfn.SyncAuras(view, unit, guid, now)
     if wfn.Theme then
         wfn.Theme.UpdatePlate(view, unit, friendly, kind == "player", target, hovered, now, low, high, value, class, boss, elite)
     end
@@ -2536,8 +2571,8 @@ end
 --  * ally plates hidden for the fight (hideFriendsInCombat, wfn.friends); on a client without the CVar, allies'
 --    click areas instead (allyClicks): while the group fights and I am not locked down, ally plates
 --    are shrunk every scan (allyClicks.Drop), and they get their size back when the fight is over.
--- Threat (ReadThreat) and the edge markers still follow my own combat: they are about me.
 ---------------------------------------------------------------------------------------------------
+wfn.plateCounts = {}
 function wfn.GroupInCombat()
     local fighting = UnitAffectingCombat("player") and true or false
     local function markTarget(t)
@@ -2548,7 +2583,7 @@ function wfn.GroupInCombat()
             if n then engagedName[n] = true end
         end
     end
-    if UnitAffectingCombat("pet") then fighting = true; markTarget("pettarget") end
+    if UnitExists("pet") and UnitAffectingCombat("pet") then fighting = true; markTarget("pettarget") end
     if UnitExists("focus") and not UnitIsFriend("player", "focus") and UnitAffectingCombat("focus") then
         markTarget("focus")
     end
@@ -2689,9 +2724,11 @@ local function ScanWorldFrame(_, delta)
     local target, hover, targetCount, hoverCount, shown = nil, nil, 0, 0, 0
     local scanTime = GetTime()
     if targetGUID ~= wfn.lastTargetGUID then wfn.lastTargetGUID, wfn.targetSince = targetGUID, scanTime end
+    wipe(wfn.plateCounts)
     for plate, view in pairs(visible) do
         if view.infoActive then shown = shown + 1 end
         local name = view.nativeName:GetText()
+        if name then wfn.plateCounts[name] = (wfn.plateCounts[name] or 0) + 1 end
         -- WotLK has no plate unit token. Match the native target alpha or mouseover region, plus the name.
         local targetCandidate = targetName and name == targetName
         local hoverCandidate = hoverName and name == hoverName and view.nativeHover:IsShown()
@@ -2786,6 +2823,8 @@ driver:SetScript("OnEvent", function(self, event, unit, ...)
         self:RegisterEvent("PARTY_MEMBERS_CHANGED")
         self:RegisterEvent("RAID_ROSTER_UPDATE")
         self:RegisterEvent("PLAYER_ENTERING_WORLD")
+        self:RegisterEvent("QUEST_LOG_UPDATE")
+        self:RegisterEvent("QUEST_WATCH_UPDATE")
         -- Learnt classes persist between sessions; the cache table becomes the live lookup.
         for name, class in pairs(cfg.classCache) do if RAID_CLASS_COLORS[class] then classByName[name] = class end end
         cfg.classCache = classByName
@@ -2831,8 +2870,9 @@ driver:SetScript("OnEvent", function(self, event, unit, ...)
         wfn.ResetInterrupt()
     elseif event == "PARTY_MEMBERS_CHANGED" or event == "RAID_ROSTER_UPDATE" then
         RememberRoster()
-    elseif event == "PLAYER_ENTERING_WORLD" then
-        wfn.HoverSleep()
+    elseif event == "PLAYER_ENTERING_WORLD" or event == "QUEST_LOG_UPDATE" or event == "QUEST_WATCH_UPDATE" then
+        if event == "PLAYER_ENTERING_WORLD" then wfn.HoverSleep() end
+        if wfn.Theme then wfn.Theme.InvalidateQuestTargets() end
     elseif unit and auraRevision[unit] then
         auraRevision[unit] = auraRevision[unit] + 1
     end

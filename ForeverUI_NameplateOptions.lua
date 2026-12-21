@@ -69,10 +69,8 @@ local colours = {
     {"nameTextColour", "Цвет шрифта имени", "Name text colour"},
 }
 
-local media = LibStub and LibStub("LibSharedMedia-3.0", true)
 function wfn.Font(key)
-    local fonts = media and media:HashTable("font")
-    return fonts and fonts[key] or [[Fonts\FRIZQT__.TTF]]
+    return ui.MediaPath("font", key)
 end
 
 local function NormalizeNumbers(db, rows)
@@ -265,9 +263,8 @@ local function BuildMedia(parent, y, defaults)
             Add(L("Классическая", "Classic"), classic, classic)
             Add(L("Сплошная", "Flat"), flat, flat)
         end
-        local paths = media and media:HashTable(kind)
-        for _, name in ipairs(paths and media:List(kind) or {}) do
-            local path = paths[name]
+        for _, name in ipairs(ui.MediaNames(kind)) do
+            local path = ui.MediaPath(kind, name, true)
             Add(name, kind == "font" and name or path, path)
         end
         local value = db[key]
@@ -292,11 +289,6 @@ local function BuildMedia(parent, y, defaults)
         end)
     end
     search:SetScript("OnTextChanged", function() if not switching then Filter() end end)
-    if media and media.RegisterCallback then
-        media.RegisterCallback(browser, "LibSharedMedia_Registered", function(_, kind)
-            if kind == tabs[selected][2] then List() end
-        end)
-    end
     List()
     return y - 300
 end
@@ -490,7 +482,7 @@ local function Check(key, extra)
 end
 
 -- Fonts and bar textures as dropdowns of the widget factory: the list shows a sample of every font and a
--- swatch of every texture and has its own search. Values stay as before: a LibSharedMedia font name ("" is
+-- swatch of every texture and has its own search. Values stay as before: a bundled font name ("" is
 -- Friz Quadrata) or a texture path; the current value is always offered, so a file that is no longer
 -- registered is kept rather than reset.
 local function MediaValues(key, kind, defaults)
@@ -510,9 +502,9 @@ local function MediaValues(key, kind, defaults)
             Add(L("Классическая", "Classic"), [[Interface\TargetingFrame\UI-StatusBar]], [[Interface\TargetingFrame\UI-StatusBar]])
             Add(L("Сплошная", "Flat"), [[Interface\Buttons\WHITE8X8]], [[Interface\Buttons\WHITE8X8]])
         end
-        local paths = media and media:HashTable(kind)
-        for _, name in ipairs(paths and media:List(kind) or {}) do
-            Add(name, kind == "font" and name or paths[name], paths[name])
+        for _, name in ipairs(ui.MediaNames(kind)) do
+            local path = ui.MediaPath(kind, name, true)
+            Add(name, kind == "font" and name or path, path)
         end
         local current = wfn.db and wfn.db[key]
         if type(current) == "string" and current ~= "" then
@@ -614,7 +606,7 @@ local function RegisterSchema(applyCVars, defaults)
     local timerFonts = function()
         local values = { { "", "Friz Quadrata", font = wfn.Font("") } }
         local seen = { [""] = true }
-        for _, name in ipairs(media and media:List("font") or {}) do
+        for _, name in ipairs(ui.MediaNames("font")) do
             if not seen[name] then seen[name] = true; values[#values + 1] = { name, name, font = wfn.Font(name) } end
         end
         local current = wfn.db and wfn.db.auraTimerFont
@@ -765,16 +757,14 @@ local function RegisterSchema(applyCVars, defaults)
                 options = {
                 { "toggle", "edgeTarget", L("Своя плашка цели у верхнего края", "Own target plate at the top edge"),
                     default = defaults.edgeTarget, width = "full",
-                    tooltip = L("Там, где плашка цели была в последний раз; если вы отвернулись от цели или её "
-                        .. "плашки не было видно с момента выбора — в центре верхнего края: "
-                        .. "здоровье, имя, метка рейда, каст и дебаффы цели (под полосой, по фильтру и размеру "
-                        .. "аур плашек). Только у враждебных и нейтральных целей. Пропадает, когда клиент снова показывает "
-                        .. "плашку, цель меняется или умирает.",
-                        "Where the target's plate was last seen; in the middle of the top edge once you turn away from "
-                        .. "the target or when its plate was never seen since you picked it: health, name, raid "
-                        .. "mark, cast and debuffs of the target (under the bar, with the plates' aura filter and size). Goes "
-                        .. "when the client shows the plate again, the target changes or dies. Hostile and neutral targets "
-                        .. "only.") },
+                    tooltip = L("Плашка враждебной или нейтральной цели остаётся у верхнего края. "
+                        .. "Если вы отвернулись или плашки ещё не было видно, она появится по центру. "
+                        .. "Имя, баффы и дебаффы используют общие настройки неймплейтов. "
+                        .. "Плашка исчезает при смене или гибели цели и при возврате обычной плашки.",
+                        "Keeps a hostile or neutral target's plate at the top edge. It appears in the middle "
+                        .. "if you turn away or the plate has not been seen yet. Names, buffs and debuffs use "
+                        .. "the regular nameplate settings. The pinned plate disappears when the normal plate "
+                        .. "returns or the target changes or dies.") },
                 { "toggle", "edgeMarkers", L("Метки мобов за верхним краем (в бою)", "Markers of mobs over the top edge (in combat)"),
                     default = defaults.edgeMarkers, width = "full",
                     tooltip = L("Стрелка, метка рейда и имя враждебного моба, чья плашка ушла за верх. Здоровья нет: "
@@ -816,15 +806,6 @@ local function RegisterSchema(applyCVars, defaults)
                         "As in the original: friendly NPCs green, neutral yellow. Hostile names keep their colour.") },
                 Choice("namePlace"), Choice("nameAlign"),
                 Range("nameLift"), Range("nameX"), Range("nameMaxLetters"),
-                { "toggle", "groupNameGlow", L("Свечение имён группы и рейда", "Party and raid name glow"),
-                    default = defaults.groupNameGlow, width = "full",
-                    tooltip = L("Имя игрока из вашей группы светится цветом чата группы, из рейда — цветом чата рейда "
-                        .. "(в рейде ваша подгруппа — цветом группы). Цвета берутся из настроек чата. Проверка: /wfn group.",
-                        "Names of players in your party glow in the party chat colour, raid members in the raid chat "
-                        .. "colour (in a raid your own subgroup uses the party colour). Colours follow the chat settings. "
-                        .. "Check: /wfn group.") },
-                { "range", "groupNameGlowStrength", L("Яркость свечения имён", "Name glow strength"), min = 0, max = 1,
-                    step = 0.05, default = defaults.groupNameGlowStrength, depends = "groupNameGlow" },
             } },
             { id = "subtitles", title = L("Подписи и «только имя»", "Subtitles and name only"), group = G_TEXT,
                 hint = L("Титулы NPC, гильдии игроков и плашки без полосы.", "NPC titles, player guilds and plates without a bar."),

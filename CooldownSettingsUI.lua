@@ -1124,14 +1124,17 @@ CSUI._describeSpell = describeSpell
 -- SpellBookFrame button: open Cooldown Settings directly from the spellbook.
 local spellBookBtn
 local function ensureSpellBookButton()
-    if spellBookBtn or not SpellBookFrame then return end
+    if spellBookBtn or not SpellBookFrame then return spellBookBtn end
     spellBookBtn = W.Button(SpellBookFrame, L("Кулдауны", "Cooldowns"), 96, function()
         CSUI.Open()
     end, 22)
     spellBookBtn:SetFrameLevel((SpellBookFrame:GetFrameLevel() or 1) + 20)
-    spellBookBtn:SetPoint("TOPLEFT", SpellBookFrame, "TOPLEFT", 64, -22)
+    -- The unskinned title bar. WindowSkin moves the button with its raised header.
+    spellBookBtn:SetPoint("LEFT", SpellBookFrame, "TOPLEFT", 64, -15)
     spellBookBtn:Show()
+    return spellBookBtn
 end
+CSUI.EnsureSpellBookButton = ensureSpellBookButton
 if SpellBookFrame then
     SpellBookFrame:HookScript("OnShow", ensureSpellBookButton)
 else

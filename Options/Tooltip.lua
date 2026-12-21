@@ -6,7 +6,7 @@ ui.RegisterOptions("tooltip", {
     title = L("Подсказки", "Tooltips"),
     description = L("Положение подсказок и их показ в бою. Якорь переносится в режиме редактирования.",
         "Tooltip position and combat visibility. The anchor is moved in Edit Mode."),
-    icon = "Interface\\Icons\\INV_Misc_Note_01",
+    icon = "Interface\\Icons\\INV_Misc_Spyglass_01",
     group = "general", order = 35,
     apply = apply,
     sections = {

@@ -25,3 +25,5 @@ ForeverTextures-report.md
 INDEX.md
 .antigravityignore
 .geminiignore
+_backup_*/
+rollback_*.bat

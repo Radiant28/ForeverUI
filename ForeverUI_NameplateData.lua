@@ -302,7 +302,7 @@ function Data.MakeDefaults()
             friendlyplayer = makeUnitDefaults({
                 mode = "nameonly",
                 useClassColor = true,
-                name = { enabled = true, size = 16, outline = "OUTLINE", color = { 1, 1, 1, 1 }, useClassColor = true, anchor = { side = 9, x = 0, y = 0 } },
+                name = { enabled = true, size = 12, outline = "OUTLINE", color = { 1, 1, 1, 1 }, useClassColor = true, anchor = { side = 9, x = 0, y = 0 } },
                 guild = { enabled = true, size = 10, outline = "OUTLINE", color = { 0.86, 0.86, 0.86, 1 }, anchor = { side = 4, x = 0, y = -2 } },
                 groupIcon = { enabled = true, size = 14, anchor = { side = 2, x = -4, y = 0 } },
                 classIcon = { enabled = true, size = 18, anchor = { side = 2, x = -4, y = 0 } },
@@ -383,10 +383,6 @@ function Data.MakeDefaults()
             castHighlight          = true,
             hideFriendsInCombat    = false,
             friendlyShrinkClickboxInCombat = true,
-            groupNameGlow          = true,
-            partyNameGlow          = true,
-            raidNameGlow           = true,
-            groupNameGlowStrength  = 0.8,
             hideFriendlyInDungeons = true,
             onlyShowCombatMobs     = true,
             hideTotems             = false,
@@ -552,7 +548,7 @@ function Data.SyncLegacyConfig(profile, db)
         db.heightFriend = uFriend.healthHeight
         db.castWidthFriend = uFriend.castWidth
         db.castHeightFriend = uFriend.castHeight
-        db.nameSizeFriend = uFriend.name and uFriend.name.size or 16
+        db.nameSizeFriend = uFriend.name and uFriend.name.size or 12
         db.classColourFriend = uFriend.useClassColor
         db.friendlyNameOnly = (uFriend.mode == "nameonly")
         if uFriend.guild and uFriend.guild.enabled ~= nil then db.playerGuilds = uFriend.guild.enabled end
@@ -594,12 +590,6 @@ function Data.SyncLegacyConfig(profile, db)
     if bh.outOfCombatAlpha then db.outOfCombatAlpha = bh.outOfCombatAlpha end
     if bh.hideFriendsInCombat ~= nil then db.hideFriendsInCombat = bh.hideFriendsInCombat end
     if bh.friendlyShrinkClickboxInCombat ~= nil then db.friendlyShrinkClickboxInCombat = bh.friendlyShrinkClickboxInCombat end
-    if bh.partyNameGlow ~= nil then db.partyNameGlow = bh.partyNameGlow end
-    if bh.raidNameGlow ~= nil then db.raidNameGlow = bh.raidNameGlow end
-    if bh.groupNameGlow ~= nil or bh.partyNameGlow ~= nil or bh.raidNameGlow ~= nil then
-        db.groupNameGlow = (bh.groupNameGlow ~= false) and ((bh.partyNameGlow ~= false) or (bh.raidNameGlow ~= false))
-    end
-    if bh.groupNameGlowStrength ~= nil then db.groupNameGlowStrength = bh.groupNameGlowStrength end
     if bh.hideFriendlyInDungeons ~= nil then db.hideFriendlyInDungeons = bh.hideFriendlyInDungeons end
 end
 
@@ -617,10 +607,6 @@ local function seedFromFlat(profile, db)
     if type(db.outOfCombatAlpha) == "number" then profile.behaviour.outOfCombatAlpha = db.outOfCombatAlpha end
     if db.hideFriendsInCombat ~= nil then profile.behaviour.hideFriendsInCombat = db.hideFriendsInCombat end
     if db.friendlyShrinkClickboxInCombat ~= nil then profile.behaviour.friendlyShrinkClickboxInCombat = db.friendlyShrinkClickboxInCombat end
-    if db.groupNameGlow ~= nil then profile.behaviour.groupNameGlow = db.groupNameGlow end
-    if db.partyNameGlow ~= nil then profile.behaviour.partyNameGlow = db.partyNameGlow end
-    if db.raidNameGlow ~= nil then profile.behaviour.raidNameGlow = db.raidNameGlow end
-    if type(db.groupNameGlowStrength) == "number" then profile.behaviour.groupNameGlowStrength = db.groupNameGlowStrength end
     if db.hideFriendlyInDungeons ~= nil then profile.behaviour.hideFriendlyInDungeons = db.hideFriendlyInDungeons end
     if db.friendlyNameOnly ~= nil then profile.units.friendlyplayer.mode = db.friendlyNameOnly and "nameonly" or "full" end
     if db.friendlyNPCNameOnly ~= nil then profile.units.friendlynpc.mode = db.friendlyNPCNameOnly and "nameonly" or "full" end

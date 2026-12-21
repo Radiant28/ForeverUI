@@ -117,9 +117,9 @@ local function buildSchema(entry)
         snap.keys[#snap.keys + 1] = { id = id, key = key, val = deepCopy(optGet(id, key)) }
     end
 
-    local function addScale(label)
+    local function addScale(label, minScale)
         controls[#controls + 1] = {
-            kind = "step", label = label or L("Размер", "Size"), min = 40, max = 200, step = 5, suffix = "%",
+            kind = "step", label = label or L("Размер", "Size"), min = minScale or 40, max = 200, step = 5, suffix = "%",
             get = function() return EM().GetScale(entry) end,
             set = function(v) EM().SetEntryScale(entry, v) end,
         }
@@ -736,27 +736,31 @@ local function buildSchema(entry)
         if cfg then
             snap.swingCfg = deepCopy(cfg)
             local function applySwing() ui.SwingTimer.Apply(); EM().MarkDirty() end
-            controls[#controls + 1] = {
-                kind = "step", label = L("Масштаб", "Scale"), min = 50, max = 200, step = 5, suffix = "%",
-                get = function() return cfg.scale or 100 end,
-                set = function(v) cfg.scale = v; applySwing() end,
-            }
+            addScale(L("Масштаб", "Scale"), 50)
             controls[#controls + 1] = {
                 kind = "step", label = L("Прозрачность", "Opacity"), min = 10, max = 100, step = 5, suffix = "%",
                 get = function() return cfg.opacity or 100 end,
                 set = function(v) cfg.opacity = v; applySwing() end,
             }
             controls[#controls + 1] = {
-                kind = "step", label = L("Ширина", "Width"), min = 100, max = 400, step = 10,
+                kind = "step", label = L("Ширина", "Width"), min = 100, max = 400, step = 5,
                 lowText = L("Узкая", "Narrow"), highText = L("Широкая", "Wide"),
-                get = function() return cfg.width or 220 end,
+                get = function() return cfg.width end,
                 set = function(v) cfg.width = v; applySwing() end,
             }
             controls[#controls + 1] = {
                 kind = "step", label = L("Высота", "Height"), min = 8, max = 36, step = 1,
                 lowText = L("Низкая", "Short"), highText = L("Высокая", "Tall"),
-                get = function() return cfg.height or 16 end,
+                get = function() return cfg.height end,
                 set = function(v) cfg.height = v; applySwing() end,
+            }
+            controls[#controls + 1] = {
+                kind = "dropdown", label = L("Текстура заливки", "Fill Texture"),
+                values = ui.MediaItems("swingbar"),
+                get = function()
+                    return ui.MediaPath("swingbar", cfg.fillTexture, true) and cfg.fillTexture or ui.MediaDefault("swingbar")
+                end,
+                set = function(v) cfg.fillTexture = v; applySwing() end,
             }
             controls[#controls + 1] = {
                 kind = "toggle", label = L("Показывать название", "Show Bar Title"),
@@ -778,12 +782,21 @@ local function buildSchema(entry)
                 get = function() return cfg.visibility or "combat" end,
                 set = function(v) cfg.visibility = v; applySwing() end,
             }
+            local defaultWidth, defaultHeight = ui.SwingTimer.DefaultSize()
+            actions[#actions + 1] = {
+                label = L("Сбросить размер", "Reset Size"),
+                enabled = function() return cfg.width ~= defaultWidth or cfg.height ~= defaultHeight end,
+                onClick = function()
+                    cfg.width, cfg.height = defaultWidth, defaultHeight
+                    applySwing()
+                end,
+            }
             addResetPos()
         end
 
     -- 14. Generic fallback for all other frames
     else
-        addScale(L("Размер", "Size"))
+        addScale(name == "WatchFrame" and L("Ширина", "Width") or L("Размер", "Size"))
         if not entry.noToggle then
             controls[#controls + 1] = {
                 kind = "toggle", label = L("Показывать", "Show"),
@@ -806,6 +819,10 @@ end
 local function isDirty()
     if not currentEntry or not snapshot then return false end
     if not sameValue(currentEntry.config, snapshot.config) then return true end
+    if snapshot.cdmGroup and ui.CooldownManager then
+        local group = ui.CooldownManager.Group(currentEntry.frame.groupId)
+        if group and not sameValue(group, snapshot.cdmGroup) then return true end
+    end
     for _, item in ipairs(snapshot.keys or {}) do
         if not sameValue(optGet(item.id, item.key), item.val) then return true end
     end
@@ -854,7 +871,7 @@ local function revertChanges()
     end
     if currentEntry.bar then EM().ApplyBarEntry(currentEntry) end
     if currentEntry.aura then EM().ApplyAuraEntry(currentEntry) end
-    EM().SetEntryScale(currentEntry, math.floor(((currentEntry.config.scale or currentEntry.defaultScale or 1) * 100) + 0.5))
+    EM().SetEntryScale(currentEntry, math.floor(((currentEntry.config.scale or currentEntry.defaultScale or 1) * 100) + 0.5), true)
     Popups.Open(currentEntry)
 end
 

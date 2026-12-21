@@ -5,23 +5,25 @@ ui.wfn = ui.wfn or {}
 local wfn = ui.wfn
 
 local L = ui.L or function(ru, en) return (GetLocale and GetLocale() == "ruRU") and ru or en end
-local W, S = ui.Widgets, ui.Style
+local W = ui.Widgets
 
 local Designer = {}
 ui.NameplateDesigner = Designer
 wfn.Designer = Designer
 
-local WIN_W, WIN_H = 880, 592
+local WIN_W, WIN_H = 880, 652
+local BODY_W, STAGE_H, SIDE_W = WIN_W - 28, 182, 190
+local PANEL_Y = STAGE_H + 46
 local THEME_ART = [[Interface\AddOns\ForeverUI\Art\Nameplates\Theme\]]
 local WHITE = [[Interface\Buttons\WHITE8X8]]
 local FONT = [[Fonts\FRIZQT__.TTF]]
 
 local TABS = {
-    { key = "designer",  label = L("Дизайнер", "Designer"),       w = 96 },
-    { key = "colors",    label = L("Цвета", "Colors"),            w = 80 },
+    { key = "designer",  label = L("Мастерская", "Workshop"),     w = 110 },
+    { key = "colors",    label = L("Цвета", "Colors"),            w = 72 },
     { key = "world",     label = L("Открытый мир", "Open World"), w = 122 },
     { key = "behaviour", label = L("Поведение", "Behaviour"),     w = 104 },
-    { key = "sizing",    label = L("Размеры", "Sizing"),          w = 96 },
+    { key = "sizing",    label = L("Размеры", "Sizing"),          w = 90 },
     { key = "general",   label = L("Общие", "General"),           w = 84 },
     { key = "custom",    label = L("Свои дебаффы", "Debuffs"),    w = 128 },
     { key = "profiles",  label = L("Профили", "Profiles"),        w = 96 },
@@ -40,15 +42,24 @@ local PARTS = {
     { key = "auras",        label = L("Дебаффы", "Debuffs"),                 shortLabel = L("Дебаффы", "Debuffs") },
 }
 
-local UNIT_LABELS = {
-    enemynpc       = L("Враг NPC", "Enemy NPC"),
-    enemyplayer    = L("Враг игрок", "Enemy Player"),
-    friendlyplayer = L("Союз. игрок", "Friend Player"),
-    friendlynpc    = L("Союз. NPC", "Friend NPC"),
+-- Synthetic views never carry a GUID, a live unit token or a quest-log name.
+local SAMPLES = {
+    { key = "hostile",  label = L("Обычный", "Normal"),      name = L("Страж", "Guard") },
+    { key = "elite",    label = L("Элита", "Elite"),          name = L("Защитник", "Defender"), classification = "elite" },
+    { key = "miniboss", label = L("Мини-босс", "Miniboss"),   name = L("Командир", "Commander"), classification = "rareelite", level = 82 },
+    { key = "boss",     label = L("Босс", "Boss"),            name = L("Владыка", "Overlord"), classification = "worldboss", level = -1 },
+    { key = "caster",   label = L("Заклинатель", "Caster"),   name = L("Чародей", "Sorcerer"), casterCast = true },
+    { key = "quest",    label = L("Цель задания", "Quest"),   name = L("Разведчик", "Scout"), isQuest = true },
+}
+local SCENARIOS = {
+    { label = L("Вне боя", "Out of combat"), threat = 0, engaged = false },
+    { label = L("Агро на мне", "Aggro on me"), threat = 3, engaged = true },
+    { label = L("Агро на союзнике", "Aggro on ally"), threat = 0, engaged = true },
 }
 
 local state = {
     tab = "designer",
+    sample = SAMPLES[1],
     unit = "enemynpc",
     selectedPart = "health",
     preview = {
@@ -62,7 +73,8 @@ local state = {
 }
 Designer._state = state
 
-local win, chrome, tabButtons, tabPages, unitButtons, partButtons, presetButtons = nil, nil, {}, {}, {}, {}, {}
+local win, chrome, tabButtons, tabPages, partButtons, presetButtons = nil, nil, {}, {}, {}, {}
+local unitPicker, sampleButtons, comparisons = nil, {}, {}
 local previewScene, inspectorScroll, inspectorChild, navFrame, backBtnFrame, stripFrame
 local partHandles = {}
 local recycleBin = CreateFrame("Frame", nil, UIParent)
@@ -140,7 +152,7 @@ end
 -- Layout Helper for Scrollable Option Columns
 -- ---------------------------------------------------------------------------
 
-local function buildRows(parent, width, defs, opts)
+local function buildRows(parent, width, defs)
     local y = -6
     local rows = {}
     local function refreshAll()
@@ -148,7 +160,6 @@ local function buildRows(parent, width, defs, opts)
             if r.Refresh then r:Refresh() end
         end
     end
-    local stackedSelect = opts and opts.stackedSelect
     for _, def in ipairs(defs) do
         local kind = def.kind
         local row
@@ -157,7 +168,14 @@ local function buildRows(parent, width, defs, opts)
             row:SetPoint("TOPLEFT", 0, y)
             y = y - (row:GetHeight() or 22) - 4
         elseif kind == "toggle" then
-            row = W.Toggle(parent, { label = def.label, tooltip = def.tooltip }, makeAccess(def.get, def.set, def.default, refreshAll), width)
+            if def.swatch then
+                local color = W.Color(parent, { label = L("Цвет", "Color") },
+                    makeAccess(def.swatch.get, def.swatch.set, def.swatch.default, refreshAll), 110)
+                color:SetPoint("TOPLEFT", width - 110, y)
+                rows[#rows + 1] = color
+            end
+            row = W.Toggle(parent, { label = def.label, tooltip = def.tooltip },
+                makeAccess(def.get, def.set, def.default, refreshAll), def.swatch and width - 120 or width)
             row:SetPoint("TOPLEFT", 0, y)
             y = y - (row:GetHeight() or 24) - 4
         elseif kind == "range" then
@@ -166,10 +184,10 @@ local function buildRows(parent, width, defs, opts)
             row:SetPoint("TOPLEFT", 0, y)
             y = y - (row:GetHeight() or 38) - 4
         elseif kind == "select" then
-            row = W.Select(parent, { label = def.label, values = def.values, blizzardRow = not stackedSelect },
+            row = W.Select(parent, { label = def.label, values = def.values, blizzardRow = true },
                 makeAccess(def.get, def.set, def.default, refreshAll), width)
             row:SetPoint("TOPLEFT", 0, y)
-            y = y - (row:GetHeight() or (stackedSelect and 46 or 28)) - 4
+            y = y - (row:GetHeight() or 28) - 4
         elseif kind == "color" then
             row = W.Color(parent, { label = def.label, alpha = def.alpha }, makeAccess(def.get, def.set, def.default, refreshAll), width)
             row:SetPoint("TOPLEFT", 0, y)
@@ -225,6 +243,7 @@ local function buildRows(parent, width, defs, opts)
         if row then rows[#rows + 1] = row end
     end
     parent._rows = rows
+    parent.refreshRows = refreshAll
     local totalH = math.max(40, -y + 12)
     parent:SetHeight(totalH)
     return totalH
@@ -249,7 +268,7 @@ local function clearChildren(frame)
 end
 
 -- ---------------------------------------------------------------------------
--- Live Preview Scene (Left Stage of Designer Tab)
+-- Workshop stage and combat comparisons
 -- ---------------------------------------------------------------------------
 
 local function makeBorder4(parent, layer)
@@ -307,28 +326,30 @@ local function makePartHandle(parent, partKey, dragGetSet)
         btn:SetScript("OnDragStop", function(self)
             self:SetScript("OnUpdate", nil)
             self._drag = nil
+            inspectorChild.refreshRows()
         end)
     end
     partHandles[partKey] = btn
     return btn
 end
 
-local function buildPreviewStage(parent)
+local function buildStage(parent)
     local room = CreateFrame("Frame", nil, parent)
-    room:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, -56)
-    room:SetSize(472, 320)
-    W.Skin(room, { 0.05, 0.05, 0.06, 0.92 }, { 0.42, 0.32, 0.19, 0.85 })
+    room:SetPoint("TOPLEFT", 0, 0)
+    room:SetSize(BODY_W, STAGE_H)
+    local top = W.Divider(room)
+    top:SetPoint("TOPLEFT", 0, 0)
+    top:SetPoint("TOPRIGHT", 0, 0)
+    local bottom = W.Divider(room)
+    bottom:SetPoint("BOTTOMLEFT", 0, 0)
+    bottom:SetPoint("BOTTOMRIGHT", 0, 0)
+    return room
+end
 
-    local bg = room:CreateTexture(nil, "BACKGROUND")
-    bg:SetTexture(THEME_ART .. "designer-room")
-    bg:SetPoint("TOPLEFT", 2, -2)
-    bg:SetPoint("BOTTOMRIGHT", -2, 2)
-    bg:SetAlpha(0.75)
-
+local function buildPreviewPlate(room, interactive)
     local plate = CreateFrame("Frame", nil, room)
-    plate:SetPoint("CENTER", room, "CENTER", 0, 6)
+    plate:SetPoint("CENTER", room, "CENTER", 0, interactive and 12 or 0)
     plate:SetSize(186, 17)
-    plate:SetScale(1.15)
 
     local targetGlow = plate:CreateTexture(nil, "BACKGROUND")
     targetGlow:SetTexture(THEME_ART .. "glow-round")
@@ -582,28 +603,30 @@ local function buildPreviewStage(parent)
         auraIcons[i] = f
     end
 
-    -- Clickable & draggable handles
-    makePartHandle(top, "health"):SetAllPoints(health)
-    makePartHandle(top, "name", {
-        get = function() local u = getProfile().units[state.unit]; return u.name.anchor.x, u.name.anchor.y end,
-        set = function(x, y) local u = getProfile().units[state.unit]; u.name.anchor.x, u.name.anchor.y = x, y end,
-    }):SetAllPoints(nameText)
-    makePartHandle(top, "healthText", {
-        get = function() local u = getProfile().units[state.unit]; return u.healthText.anchor.x, u.healthText.anchor.y end,
-        set = function(x, y) local u = getProfile().units[state.unit]; u.healthText.anchor.x, u.healthText.anchor.y = x, y end,
-    }):SetAllPoints(hpText)
-    makePartHandle(top, "level", {
-        get = function() local u = getProfile().units[state.unit]; return u.level.anchor.x, u.level.anchor.y end,
-        set = function(x, y) local u = getProfile().units[state.unit]; u.level.anchor.x, u.level.anchor.y = x, y end,
-    }):SetAllPoints(lvlBox)
-    makePartHandle(cTop, "cast"):SetAllPoints(castBar)
-    makePartHandle(top, "raidMark", {
-        get = function() local u = getProfile().units[state.unit]; return u.raidMark.anchor.x, u.raidMark.anchor.y end,
-        set = function(x, y) local u = getProfile().units[state.unit]; u.raidMark.anchor.x, u.raidMark.anchor.y = x, y end,
-    }):SetAllPoints(raidMark)
-    makePartHandle(top, "auras"):SetAllPoints(auraRow)
+    -- Only the workshop owns drag handles. Comparison plates are read-only.
+    if interactive then
+        makePartHandle(top, "health"):SetAllPoints(health)
+        makePartHandle(top, "name", {
+            get = function() local u = getProfile().units[state.unit]; return u.name.anchor.x, u.name.anchor.y end,
+            set = function(x, y) local u = getProfile().units[state.unit]; u.name.anchor.x, u.name.anchor.y = x, y end,
+        }):SetAllPoints(nameText)
+        makePartHandle(top, "healthText", {
+            get = function() local u = getProfile().units[state.unit]; return u.healthText.anchor.x, u.healthText.anchor.y end,
+            set = function(x, y) local u = getProfile().units[state.unit]; u.healthText.anchor.x, u.healthText.anchor.y = x, y end,
+        }):SetAllPoints(hpText)
+        makePartHandle(top, "level", {
+            get = function() local u = getProfile().units[state.unit]; return u.level.anchor.x, u.level.anchor.y end,
+            set = function(x, y) local u = getProfile().units[state.unit]; u.level.anchor.x, u.level.anchor.y = x, y end,
+        }):SetAllPoints(lvlBox)
+        makePartHandle(cTop, "cast"):SetAllPoints(castBar)
+        makePartHandle(top, "raidMark", {
+            get = function() local u = getProfile().units[state.unit]; return u.raidMark.anchor.x, u.raidMark.anchor.y end,
+            set = function(x, y) local u = getProfile().units[state.unit]; u.raidMark.anchor.x, u.raidMark.anchor.y = x, y end,
+        }):SetAllPoints(raidMark)
+        makePartHandle(top, "auras"):SetAllPoints(auraRow)
+    end
 
-    previewScene = {
+    return {
         room = room, plate = plate, health = health, hBg = hBg, grad = grad,
         targetOverlay = targetOverlay, targetGlow = targetGlow, focusTex = focusTex,
         classicRim = classicRim, pixelBorder = pixelBorder, roundRing = roundRing, execLine = execLine,
@@ -615,17 +638,12 @@ local function buildPreviewStage(parent)
         castBar = castBar, cBg = cBg, cBorder = cBorder, cClassicRim = cClassicRim, cSpark = cSpark, cIcon = cIcon,
         cTick = cTick, cName = cName, cTimer = cTimer, cTarget = cTarget, auraRow = auraRow, auraIcons = auraIcons,
     }
-    Designer._preview = previewScene
-    return room
 end
 
-function Designer.RefreshPreview()
-    if not previewScene or not win or not win:IsShown() then return end
-    local p = getProfile()
-    if not p then return end
-    local u = p.units[state.unit] or p.units.enemynpc
-    local st, ind, col = p.style or {}, p.indicators or {}, p.colors or {}
-    local pv = state.preview
+local function renderPlate(previewScene, p, unit, pv, scenario)
+    local u = p.units[unit] or p.units.enemynpc
+    local st, ind = p.style or {}, p.indicators or {}
+    local sample = scenario and state.sample
     local Data = getData()
 
     local Theme = ui.wfn and ui.wfn.Theme
@@ -633,18 +651,30 @@ function Designer.RefreshPreview()
 
     local nameOnly = (u.mode == "nameonly")
     local w, h = u.healthWidth or 186, u.healthHeight or 17
+    local scale
+    if scenario then
+        scale = math.min(1, (BODY_W / #SCENARIOS - 80) / w)
+    else
+        -- Reserve space above the bar for tall auras and a name above the plate.
+        local above = h / 2 + 6
+        if not nameOnly and pv.showDebuffs then above = above + (p.auras.height or 19) end
+        if u.name.enabled and (u.name.anchor.side or 10) < 9 then
+            above = above + (u.name.size or 12) + math.max(0, u.name.anchor.y or 0)
+        end
+        scale = math.min(1.15, (STAGE_H / 2 - 18) / above)
+    end
+    previewScene.plate:SetScale(scale)
     previewScene.plate:SetSize(w, h)
     previewScene.health:SetStatusBarTexture(st.barTexture or WHITE)
 
     local hr, hg, hb = 0.918, 0.129, 0.071
-    if state.unit == "enemyplayer" then
-        hr, hg, hb = u.useClassColor and 0.41 or 0.918, u.useClassColor and 0.80 or 0.129, u.useClassColor and 0.94 or 0.071
-    elseif state.unit == "friendlyplayer" then
-        hr, hg, hb = u.useClassColor and 0.96 or 0.024, u.useClassColor and 0.55 or 0.824, u.useClassColor and 0.73 or 0.024
-    elseif state.unit == "friendlynpc" then
-        hr, hg, hb = 0.024, 0.824, 0.024
-    elseif col.caster and col.caster.enabled then
-        hr, hg, hb = col.caster.color[1], col.caster.color[2], col.caster.color[3]
+    if Theme and Theme.ResolveHealthColor then
+        local friendly = unit == "friendlyplayer" or unit == "friendlynpc"
+        local player = unit == "enemyplayer" or unit == "friendlyplayer"
+        local class = unit == "friendlyplayer" and "PALADIN" or "MAGE"
+        local view = sample or {}
+        hr, hg, hb = Theme.ResolveHealthColor(view, nil, hr, hg, hb, friendly, player, class,
+            scenario and scenario.threat, false, false, view.level or 80, 80, scenario and scenario.engaged)
     end
     previewScene.health:SetStatusBarColor(hr, hg, hb)
     previewScene.health:SetValue(pv.isExecute and 15 or 72)
@@ -757,10 +787,13 @@ function Designer.RefreshPreview()
     else previewScene.leftMark:Hide(); previewScene.rightMark:Hide() end
 
     -- Name, HP Text, Level, RaidMark
-    local sampleName = state.unit == "enemynpc" and L("Страж Штормграда", "Stormwind Guard")
-        or state.unit == "enemyplayer" and L("Архимаг", "Archmage")
-        or state.unit == "friendlyplayer" and L("Паладин", "Paladin")
+    local sampleName = sample and sample.name or unit == "enemynpc" and L("Страж Штормграда", "Stormwind Guard")
+        or unit == "enemyplayer" and L("Архимаг", "Archmage")
+        or unit == "friendlyplayer" and L("Паладин", "Paladin")
         or L("Торговец", "Merchant")
+    if wfn.CutLetters and wfn.db and wfn.db.nameMaxLetters and wfn.db.nameMaxLetters > 0 then
+        sampleName = wfn.CutLetters(sampleName, wfn.db.nameMaxLetters)
+    end
     previewScene.nameText:SetFont(FONT, u.name.size or 12, "OUTLINE")
     previewScene.nameText:SetText(sampleName)
     if nameOnly then
@@ -778,7 +811,7 @@ function Designer.RefreshPreview()
     if previewScene.guildText then
         local showGuild = u.guild and u.guild.enabled and (nameOnly or not pv.isCasting)
         if showGuild then
-            local gLabel = (state.unit == "friendlyplayer" or state.unit == "enemyplayer")
+            local gLabel = (unit == "friendlyplayer" or unit == "enemyplayer")
                 and L("<Гильдия>", "<Guild>") or L("<Торговец товарами>", "<General Goods>")
             previewScene.guildText:SetFont(FONT, u.guild.size or 10, "OUTLINE")
             previewScene.guildText:SetText(gLabel)
@@ -863,7 +896,7 @@ function Designer.RefreshPreview()
             lb:SetSize(24, 14)
         end
         previewScene.lvlText:SetFont(FONT, u.level.size or 10, "OUTLINE")
-        previewScene.lvlText:SetText("80")
+        previewScene.lvlText:SetText(sample and sample.level == -1 and "??" or tostring(sample and sample.level or 80))
         if setAnchor then
             setAnchor(lb, u.level.anchor, previewScene.health)
         else
@@ -902,10 +935,10 @@ function Designer.RefreshPreview()
         end
     end
 
-    local clsTex = Data and ((state.unit == "enemyplayer" or state.unit == "friendlyplayer") and Data.ICONS.class.MAGE or Data.ICONS.class.WARRIOR)
+    local clsTex = Data and ((unit == "enemyplayer" or unit == "friendlyplayer") and Data.ICONS.class.MAGE or Data.ICONS.class.WARRIOR)
     placePreviewIcon(previewScene.classIcon, u.classIcon, clsTex, "RIGHT", -4, 0)
-    placePreviewIcon(previewScene.typeIcon, u.typeIcon, Data and Data.ICONS.type.caster, "RIGHT", -4, 0)
-    if u.eliteIcon and u.eliteIcon.enabled then
+    placePreviewIcon(previewScene.typeIcon, u.typeIcon, Data and Data.ICONS.type[sample and sample.key or "caster"], "RIGHT", -4, 0)
+    if u.eliteIcon and u.eliteIcon.enabled and (not sample or sample.classification) then
         local esz = u.eliteIcon.size or 22
         previewScene.eliteIcon:SetTexture((Data and Data.ICONS.elite and Data.ICONS.elite.gold) or (THEME_ART .. "elite-gold"))
         previewScene.eliteIcon:SetSize(esz, esz)
@@ -915,9 +948,11 @@ function Designer.RefreshPreview()
         else
             previewScene.eliteIcon:SetTexCoord(0, 1, 0, 1)
         end
-        local useLvlBox = (st.borderStyle == "classic") and u.level and u.level.enabled and u.level.box and previewScene.lvlBox and previewScene.lvlBox:IsShown()
+        local useLvlBox = u.level and u.level.enabled and u.level.box and previewScene.lvlBox and previewScene.lvlBox:IsShown()
         local eliteAnchorTo = useLvlBox and previewScene.lvlBox or previewScene.health
-        if setAnchor and u.eliteIcon.anchor then
+        if Theme and Theme.AnchorElite then
+            Theme.AnchorElite(previewScene.eliteIcon, u.eliteIcon.anchor, previewScene.health, useLvlBox and previewScene.lvlBox)
+        elseif setAnchor and u.eliteIcon.anchor then
             setAnchor(previewScene.eliteIcon, u.eliteIcon.anchor, eliteAnchorTo)
         else
             previewScene.eliteIcon:ClearAllPoints(); previewScene.eliteIcon:SetPoint("CENTER", eliteAnchorTo, "TOPRIGHT", 0, 0)
@@ -935,7 +970,7 @@ function Designer.RefreshPreview()
         previewScene.execIcon:Show()
     else previewScene.execIcon:Hide() end
     placePreviewIcon(previewScene.factionIcon, u.factionIcon, Data and Data.ICONS.faction.Horde, "RIGHT", -24, 0)
-    placePreviewIcon(previewScene.combatIcon, u.combatIcon, Data and Data.ICONS.misc.combat, "LEFT", 4, 0)
+    placePreviewIcon(previewScene.combatIcon, (not scenario or scenario.engaged) and u.combatIcon, Data and Data.ICONS.misc.combat, "LEFT", 4, 0)
     placePreviewIcon(previewScene.pvpIcon, u.pvpIcon, Data and Data.ICONS.misc.pvpIcon, "LEFT", 22, 0)
     if nameOnly and u.groupIcon and u.groupIcon.enabled and Data and Data.ICONS and Data.ICONS.social then
         local gsz = u.groupIcon.size or 14
@@ -955,7 +990,8 @@ function Designer.RefreshPreview()
     placePreviewIcon(previewScene.serviceIcon, u.serviceIcon, Data and Data.ICONS.service.vendor, "BOTTOM", 0, 16)
     placePreviewIcon(previewScene.petIcon, u.petTarget, Data and Data.ICONS.pet[(u.petTarget and u.petTarget.style) or "a"], "BOTTOM", 0, 16)
 
-    if u.threatText and u.threatText.enabled then
+    if u.threatText and u.threatText.enabled and (not scenario or scenario.engaged) then
+        previewScene.threatText:SetText(scenario and scenario.threat == 0 and "0%" or "110%")
         previewScene.threatText:SetFont(FONT, u.threatText.size or 10, "OUTLINE")
         if setAnchor and u.threatText.anchor then
             setAnchor(previewScene.threatText, u.threatText.anchor, previewScene.health)
@@ -1114,10 +1150,30 @@ function Designer.RefreshPreview()
         Theme.ResolveIconCollisions(pvItems, ps.health, w, h, 2)
     end
 
+end
+
+function Designer.RefreshPreview()
+    if not previewScene or not win or not win:IsShown() then return end
+    local p = getProfile()
+    if not p then return end
+    if state.tab == "colors" then
+        for i, scene in ipairs(comparisons) do
+            renderPlate(scene, p, "enemynpc", {}, SCENARIOS[i])
+        end
+        return
+    end
+    if state.tab ~= "designer" then return end
+    renderPlate(previewScene, p, state.unit, state.preview)
+    -- Hidden regions can still have a hit rectangle when anchored with SetAllPoints.
+    W.SetVisible(partHandles.name, previewScene.nameText:IsShown())
+    W.SetVisible(partHandles.healthText, previewScene.hpText:IsShown())
+    W.SetVisible(partHandles.level, previewScene.lvlBox:IsShown())
+    W.SetVisible(partHandles.raidMark, previewScene.raidMark:IsShown())
+    W.SetVisible(partHandles.auras, previewScene.auraRow:IsShown())
     -- Selection highlight on handles (outward offset so it never covers the plate border)
     for k, btn in pairs(partHandles) do
         if k == state.selectedPart then
-            showBorder4(btn.sel, btn, 1, 0.35, 0.85, 1, 0.75, 5)
+            showBorder4(btn.sel, btn, 1, 1, 0.77, 0.36, 0.80, 5)
         else
             hideBorder4(btn.sel)
         end
@@ -1130,15 +1186,23 @@ end
 
 function Designer.RebuildInspector()
     if not inspectorChild then return end
-    clearChildren(inspectorChild)
     local p = getProfile()
     if not p then return end
     local u = p.units[state.unit] or p.units.enemynpc
     local st, ind = p.style, p.indicators
     local Data = getData()
     local part = state.selectedPart
+    -- Re-entering the workshop should keep the scroll position but never retain a previous preset.
+    if inspectorChild.unitConfig == u and inspectorChild.part == part
+        and inspectorChild.styleConfig == st and inspectorChild.indicators == ind then
+        inspectorChild.refreshRows()
+        W.Redraw(inspectorScroll)
+        return
+    end
+    clearChildren(inspectorChild)
+    inspectorChild.unitConfig, inspectorChild.part = u, part
+    inspectorChild.styleConfig, inspectorChild.indicators = st, ind
     local partInfo = findByKey(PARTS, part)
-    local w = 324
     local defs = { { kind = "header", label = (partInfo and partInfo.label or part) } }
 
     local anchorValues = {}
@@ -1177,6 +1241,9 @@ function Designer.RebuildInspector()
             get = function() return u.name.anchor.side or 10 end, set = function(v) u.name.anchor.side = v end, default = 10 }
         defs[#defs + 1] = { kind = "range", label = L("Размер шрифта", "Font size"), min = 8, max = 28, step = 1,
             get = function() return u.name.size end, set = function(v) u.name.size = v end, default = 12 }
+        defs[#defs + 1] = { kind = "range", label = L("Букв в имени (0 = все)", "Name letters (0 = all)"), min = 0, max = 40, step = 1,
+            get = function() return (wfn.db and wfn.db.nameMaxLetters) or 0 end,
+            set = function(v) if wfn.db then wfn.db.nameMaxLetters = v end end, default = 16 }
         defs[#defs + 1] = { kind = "toggle", label = L("Показывать гильдию / титул", "Show guild / title"),
             get = function() return u.guild and u.guild.enabled end,
             set = function(v) u.guild = u.guild or { size = 10, anchor = { side = 4, x = 0, y = -2 } }; u.guild.enabled = v end, default = true }
@@ -1285,7 +1352,7 @@ function Designer.RebuildInspector()
         defs[#defs + 1] = { kind = "toggle", label = L("Иконка PvP", "PvP icon"),
             get = function() return u.pvpIcon.enabled end, set = function(v) u.pvpIcon.enabled = v end, default = false }
         defs[#defs + 1] = { kind = "toggle", label = L("Иконка группы / гильдии", "Group / Guild icon"),
-            get = function() return u.groupIcon.enabled end, set = function(v) u.groupIcon.enabled = v end, default = false }
+            get = function() return u.groupIcon.enabled end, set = function(v) u.groupIcon.enabled = v end, default = state.unit == "friendlyplayer" }
         defs[#defs + 1] = { kind = "toggle", label = L("Иконка сервиса NPC", "NPC service icon"),
             get = function() return u.serviceIcon.enabled end, set = function(v) u.serviceIcon.enabled = v end, default = false }
         defs[#defs + 1] = { kind = "toggle", label = L("Метка цели питомца", "Pet target mark"),
@@ -1307,7 +1374,7 @@ function Designer.RebuildInspector()
             get = function() return p.auras.pandemicColor end, set = function(v) p.auras.pandemicColor = v end }
     end
 
-    local totalH = buildRows(inspectorChild, 332, defs, { stackedSelect = true })
+    local totalH = buildRows(inspectorChild, inspectorChild:GetWidth(), defs)
     if inspectorScroll then
         inspectorScroll:SetContentHeight(totalH)
         inspectorScroll:ScrollTo(0)
@@ -1326,9 +1393,11 @@ local function syncActiveButtons()
     for k, b in pairs(tabButtons) do
         if b.SetActive then b:SetActive(k == state.tab) end
     end
-    for k, b in pairs(unitButtons) do
-        if b.SetActive then b:SetActive(k == state.unit) end
+    if unitPicker then
+        W.SetVisible(unitPicker, state.tab == "designer")
+        unitPicker:SetText(findByKey(getData().UNIT_TYPES, state.unit).label)
     end
+    for k, b in pairs(sampleButtons) do b:SetActive(k == state.sample.key) end
     for k, b in pairs(partButtons) do
         if b.SetActive then b:SetActive(k == state.selectedPart) end
     end
@@ -1337,46 +1406,68 @@ local function syncActiveButtons()
     end
 end
 
-local function buildDesignerTab(page)
-    local unitBar = CreateFrame("Frame", nil, page)
-    unitBar:SetPoint("TOPLEFT", 0, 0)
-    unitBar:SetSize(472, 24)
-    unitButtons = {}
-    local bw = 115
-    for i, item in ipairs(getData().UNIT_TYPES) do
-        local label = UNIT_LABELS[item.key] or item.label
-        local b = W.Button(unitBar, label, bw, function() Designer.SelectUnit(item.key) end, 22)
-        b:SetPoint("TOPLEFT", (i - 1) * (bw + 4), 0)
-        unitButtons[item.key] = b
+local function partButton(parent, label, onClick)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(SIDE_W - 12, 28)
+    local activeBg = b:CreateTexture(nil, "BACKGROUND")
+    W.ApplyUV(activeBg, W.UV.listActive)
+    activeBg:SetAllPoints(b)
+    local hover = b:CreateTexture(nil, "HIGHLIGHT")
+    W.ApplyUV(hover, W.UV.listHover)
+    hover:SetAllPoints(b)
+    local text = W.Text(b, W.fonts.label)
+    text:SetPoint("LEFT", 12, 0)
+    text:SetPoint("RIGHT", -6, 0)
+    text:SetText(label)
+    b.text = text
+    function b:SetActive(active)
+        self.active = active
+        W.SetVisible(activeBg, active)
+        if active then text:SetTextColor(1, 1, 1) else text:SetTextColor(W.rgba(ui.Style.accentText)) end
     end
-    page.unitBtns = unitButtons
+    b:SetScript("OnClick", onClick)
+    b:SetActive(false)
+    return b
+end
 
-    -- Style variation preset bar (Modern / Rounded / Classic WoW)
-    local presetBar = CreateFrame("Frame", nil, page)
-    presetBar:SetPoint("TOPLEFT", 0, -28)
-    presetBar:SetSize(472, 24)
-    presetButtons = {}
-    local pw = 154
-    for i, pr in ipairs(getData().STYLE_PRESETS or {}) do
-        local pb = W.Button(presetBar, pr.label, pw, function()
+local function settingsPanel(page, split)
+    local panel = W.InnerFrame(page, split)
+    panel:SetPoint("TOPLEFT", 0, -PANEL_Y)
+    panel:SetPoint("BOTTOMRIGHT", 0, 0)
+    return panel
+end
+
+local function toolbar(page)
+    local bar = CreateFrame("Frame", nil, page)
+    bar:SetPoint("TOPLEFT", 0, -STAGE_H)
+    bar:SetSize(BODY_W, 40)
+    return bar
+end
+
+local function buildDesignerTab(page)
+    local room = buildStage(page)
+    previewScene = buildPreviewPlate(room, true)
+    Designer._preview = previewScene
+    local presetBar = toolbar(page)
+    local presets = getData().STYLE_PRESETS
+    local pw = 180
+    for i, pr in ipairs(presets) do
+        local pb = W.Button(presetBar, pr.label, pw - 4, function()
             local p = getProfile()
-            if p and getData().ApplyPreset then
+            if p and p.preset ~= pr.key then
                 getData().ApplyPreset(p, pr.key)
                 commit()
                 syncActiveButtons()
                 Designer.RebuildInspector()
             end
-        end, 22)
-        pb:SetPoint("TOPLEFT", (i - 1) * (pw + 5), 0)
+        end)
+        pb:SetPoint("LEFT", (BODY_W - #presets * pw) / 2 + (i - 1) * pw + 2, 0)
         presetButtons[pr.key] = pb
     end
 
-    buildPreviewStage(page)
-
-    -- Preview state toggles + quick part strip
-    local strip = CreateFrame("Frame", nil, page)
-    strip:SetPoint("TOPLEFT", 0, -382)
-    strip:SetSize(472, 48)
+    local strip = CreateFrame("Frame", nil, room)
+    strip:SetPoint("BOTTOMLEFT", 1, 1)
+    strip:SetSize(BODY_W - 2, 30)
     stripFrame = strip
     local pvItems = {
         { "isTarget", L("Цель", "Target") },
@@ -1395,52 +1486,93 @@ local function buildDesignerTab(page)
                 if cb and cb.Refresh then cb:Refresh() end
                 Designer.RefreshPreview()
             end,
-        }, 152)
-        cb:SetPoint("TOPLEFT", ((i - 1) % 3) * 156, -math.floor((i - 1) / 3) * 24)
+        }, 136)
+        cb:SetPoint("LEFT", 18 + (i - 1) * 136, 0)
     end
 
-    -- Quick part selector strip (2 rows of 5)
-    local partStrip = CreateFrame("Frame", nil, page)
-    partStrip:SetPoint("TOPLEFT", 0, -436)
-    partStrip:SetSize(472, 46)
-    partButtons = {}
-    for i, pInfo in ipairs(PARTS) do
-        local pb = W.Button(partStrip, pInfo.shortLabel or pInfo.label, 91, function() Designer.SelectPart(pInfo.key) end, 20)
-        pb:SetPoint("TOPLEFT", ((i - 1) % 5) * 95, -math.floor((i - 1) / 5) * 23)
-        partButtons[pInfo.key] = pb
+    local panel = settingsPanel(page, SIDE_W)
+    local sidebar = CreateFrame("Frame", nil, panel)
+    sidebar:SetPoint("TOPLEFT", 0, 0)
+    sidebar:SetPoint("BOTTOMLEFT", 0, 0)
+    sidebar:SetWidth(SIDE_W)
+    for i, info in ipairs(PARTS) do
+        local b = partButton(sidebar, info.label, function()
+            Designer.SelectPart(info.key)
+        end)
+        b:SetPoint("TOPLEFT", 6, -6 - (i - 1) * 29)
+        partButtons[info.key] = b
     end
+    page.colors = partButton(sidebar, L("Цвета в бою", "Combat colors"), function()
+        Designer.SelectTab("colors")
+    end)
+    page.colors:SetPoint("BOTTOMLEFT", 6, 6)
 
-    local inspBox = CreateFrame("Frame", nil, page)
-    inspBox:SetPoint("TOPLEFT", page, "TOPLEFT", 482, 0)
-    inspBox:SetPoint("BOTTOMRIGHT", page, "BOTTOMRIGHT", 0, 0)
-    W.Skin(inspBox, { 0.06, 0.065, 0.075, 0.85 }, { 0.42, 0.32, 0.19, 0.85 })
+    local inspBox = CreateFrame("Frame", nil, panel)
+    inspBox:SetPoint("TOPLEFT", SIDE_W + 6, 0)
+    inspBox:SetPoint("BOTTOMRIGHT", 0, 0)
     inspectorScroll = W.Scroll(inspBox)
-    inspectorScroll:SetPoint("TOPLEFT", inspBox, "TOPLEFT", 10, -16)
-    inspectorScroll:SetPoint("BOTTOMRIGHT", inspBox, "BOTTOMRIGHT", -24, 16)
+    inspectorScroll:SetPoint("TOPLEFT", inspBox, "TOPLEFT", 16, -8)
+    inspectorScroll:SetPoint("BOTTOMRIGHT", inspBox, "BOTTOMRIGHT", -28, 10)
     inspectorChild = inspectorScroll.child
-    inspectorChild:SetWidth(332)
-    Designer.RebuildInspector()
-    syncActiveButtons()
+    inspectorChild:SetWidth(BODY_W - SIDE_W - 6 - 44)
+    page.rebuild = Designer.RebuildInspector
 end
 
-local function makeScrollTab(page, builderFn)
-    local box = CreateFrame("Frame", nil, page)
-    box:SetAllPoints(page)
-    W.Skin(box, { 0.06, 0.065, 0.075, 0.82 }, { 0.42, 0.32, 0.19, 0.85 })
+local function buildComparisons(page)
+    local room = buildStage(page)
+    local width = BODY_W / #SCENARIOS
+    for i, scenario in ipairs(SCENARIOS) do
+        local cell = CreateFrame("Frame", nil, room)
+        cell:SetSize(width, STAGE_H)
+        cell:SetPoint("TOPLEFT", (i - 1) * width, 0)
+        local title = W.Text(cell, W.fonts.heading)
+        title:SetPoint("TOP", 0, -16)
+        title:SetText(scenario.label)
+        title:SetShadowColor(0, 0, 0, 1)
+        title:SetShadowOffset(1, -1)
+        if i > 1 then
+            local line = W.Line(cell)
+            line:SetPoint("TOPLEFT", 0, -10)
+            line:SetSize(1, STAGE_H - 20)
+        end
+        comparisons[i] = buildPreviewPlate(cell, false)
+    end
+    local bar = toolbar(page)
+    local bw = (BODY_W - 12) / #SAMPLES
+    for i, sample in ipairs(SAMPLES) do
+        local b = W.Button(bar, sample.label, bw - 4, function()
+            state.sample = sample
+            syncActiveButtons()
+            Designer.RefreshPreview()
+        end)
+        b:SetPoint("LEFT", 8 + (i - 1) * bw, 0)
+        sampleButtons[sample.key] = b
+    end
+end
+
+local function makeScrollTab(page, builderFn, panel, left)
+    local box = CreateFrame("Frame", nil, panel or page)
+    box:SetPoint("TOPLEFT", left or 0, 0)
+    box:SetPoint("BOTTOMRIGHT", 0, 0)
+    if not panel then
+        local divider = W.Divider(box)
+        divider:SetPoint("TOPLEFT", 0, 0)
+        divider:SetPoint("TOPRIGHT", 0, 0)
+    end
+    local width = BODY_W - (left or 0) - 48
     local sc = W.Scroll(box)
     sc:SetPoint("TOPLEFT", box, "TOPLEFT", 14, -16)
     sc:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", -28, 16)
-    sc.child:SetWidth(796)
+    sc.child:SetWidth(width)
     page.scroll = sc
     page.rebuild = function()
         clearChildren(sc.child)
-        local totalH = builderFn(sc.child, 796) or 40
+        local totalH = builderFn(sc.child, width) or 40
         sc:SetContentHeight(totalH)
         sc:ScrollTo(0)
         sc:Update()
         W.Redraw(sc)
     end
-    page.rebuild()
 end
 
 local function buildWindow()
@@ -1456,7 +1588,7 @@ local function buildWindow()
     win:Hide()
     if UISpecialFrames then table.insert(UISpecialFrames, "ForeverStockUINameplateDesigner") end
 
-    chrome = W.BuildBronzeChrome(win, 0.5, false)
+    chrome = W.OptionsChrome(win, 0.5)
 
     local baseLevel = win:GetFrameLevel()
     local header = CreateFrame("Frame", nil, win)
@@ -1469,9 +1601,9 @@ local function buildWindow()
     header:SetScript("OnDragStart", function() win:StartMoving() end)
     header:SetScript("OnDragStop", function() win:StopMovingOrSizing() end)
 
-    local title = W.Text(header, W.fonts.heading)
-    title:SetPoint("CENTER", header, "TOP", 0, chrome.headerY)
-    title:SetText(L("Дизайнер неймплейтов", "Nameplate Designer"))
+    local title = W.BrandTitle(header, L("Дизайнер неймплейтов", "Nameplate Designer"))
+    title:SetPoint("LEFT", header, "TOPLEFT", 18, chrome.headerY)
+    win.brand = title
 
     local close = W.CloseButton(win, function() Designer.Close() end, 28)
     close:SetFrameLevel(baseLevel + 10)
@@ -1483,6 +1615,15 @@ local function buildWindow()
     end, 20)
     backBtn:SetPoint("RIGHT", close, "LEFT", -6, -1)
     backBtnFrame = backBtn
+
+    unitPicker = W.Button(header, "", 192, function(self)
+        W.OpenList(self, catalogValues(getData().UNIT_TYPES), state.unit, Designer.SelectUnit)
+    end, 22)
+    unitPicker:SetPoint("RIGHT", backBtn, "LEFT", -10, 0)
+    local arrow = unitPicker:CreateTexture(nil, "OVERLAY")
+    arrow:SetTexture([[Interface\ChatFrame\UI-ChatIcon-ScrollDown-Up]])
+    arrow:SetSize(16, 16)
+    arrow:SetPoint("RIGHT", -4, 0)
 
     -- 8 top navigation tabs (plain bronze header, no top-left medallion)
     local nav = CreateFrame("Frame", nil, win)
@@ -1513,31 +1654,53 @@ local function buildWindow()
 
     buildDesignerTab(tabPages.designer)
 
-    makeScrollTab(tabPages.colors, function(c, w)
-        local p = getProfile()
-        local list = p.colors.debuffColors.list or {}
-        local defs = {
-            { kind = "header", label = L("Цвета полосы здоровья", "Health Bar Colors") },
-            { kind = "toggle", label = L("Окраска боссов", "Color bosses"),
-                get = function() return p.colors.boss and p.colors.boss.enabled ~= false end,
-                set = function(v) p.colors.boss = p.colors.boss or { color = { 0.64, 0.21, 0.93, 1 } }; p.colors.boss.enabled = v end, default = true },
-            { kind = "toggle", label = L("Окраска мини-боссов", "Color minibosses"),
-                get = function() return p.colors.miniboss and p.colors.miniboss.enabled ~= false end,
-                set = function(v) p.colors.miniboss = p.colors.miniboss or { color = { 0.16, 0.72, 0.96, 1 } }; p.colors.miniboss.enabled = v end, default = true },
-            { kind = "toggle", label = L("Окраска элитных мобов", "Color elite mobs"),
-                get = function() return p.colors.elite and p.colors.elite.enabled ~= false end,
-                set = function(v) p.colors.elite = p.colors.elite or { color = { 0.96, 0.62, 0.14, 1 } }; p.colors.elite.enabled = v end, default = true },
-            { kind = "toggle", label = L("Окраска кастеров", "Color casters"),
-                get = function() return p.colors.caster.enabled end, set = function(v) p.colors.caster.enabled = v end, default = true },
-            { kind = "toggle", label = L("Окраска квестовых мобов", "Color quest mobs"),
-                get = function() return p.colors.quest.enabled end, set = function(v) p.colors.quest.enabled = v end, default = true },
-            { kind = "toggle", label = L("Окраска по угрозе (есть / нет угрозы)", "Threat coloring (aggro / no aggro)"),
-                tooltip = L("В бою: зелёный — угрозы на вас нет, жёлтый/оранжевый — угроза растёт, красный — агро на вас.", "In combat: green = no aggro on you, yellow/orange = rising threat, red = aggro on you."),
-                get = function() return p.colors.threat.enabled end, set = function(v) p.colors.threat.enabled = v end, default = true },
-            { kind = "header", label = L("Окраска полосы по своим дебаффам (до 5)", "Color Bar by Own Debuffs (up to 5)") },
-            { kind = "toggle", label = L("Включить окраску по дебаффам", "Enable debuff bar coloring"),
-                get = function() return p.colors.debuffColors.enabled end, set = function(v) p.colors.debuffColors.enabled = v end, default = false },
-        }
+    local colorsPage = tabPages.colors
+    buildComparisons(colorsPage)
+    local colorsPanel = settingsPanel(colorsPage, 306)
+    local threatBox = CreateFrame("Frame", nil, colorsPanel)
+    threatBox:SetPoint("TOPLEFT", 0, 0)
+    threatBox:SetPoint("BOTTOMLEFT", 0, 0)
+    threatBox:SetWidth(306)
+    local threatRows = CreateFrame("Frame", nil, threatBox)
+    threatRows:SetPoint("TOPLEFT", 14, -10)
+    threatRows:SetWidth(278)
+    colorsPage.threatRows = threatRows
+    local defaults = getData().MakeDefaults().colors
+    makeScrollTab(colorsPage, function(c, w)
+        local colors = getProfile().colors
+        colorsPage.boundColors = colors
+        local threat = colors.threat
+        local function swatch(target, key, default, label)
+            return { kind = "color", label = label, default = default,
+                get = function() return target[key] end, set = function(v) target[key] = v end }
+        end
+        clearChildren(threatRows)
+        buildRows(threatRows, 278, {
+            { kind = "header", label = L("Угроза", "Threat") },
+            { kind = "toggle", label = L("Окраска по угрозе", "Use threat colors"),
+                get = function() return threat.enabled end, set = function(v) threat.enabled = v end, default = true },
+            swatch(threat, "aggro", defaults.threat.aggro, SCENARIOS[2].label),
+            swatch(threat, "none", defaults.threat.none, SCENARIOS[3].label),
+            swatch(threat, "low", defaults.threat.low, L("Угроза растёт", "Rising threat")),
+            swatch(threat, "high", defaults.threat.high, L("Высокая угроза", "High threat")),
+            { kind = "header", label = L("Базовые цвета", "Reaction colors") },
+            swatch(colors, "hostile", defaults.hostile, L("Враждебные", "Hostile")),
+            swatch(colors, "neutral", defaults.neutral, L("Нейтральные", "Neutral")),
+            swatch(colors, "friendly", defaults.friendly, L("Союзники", "Friendly")),
+        })
+        local defs = { { kind = "header", label = L("Тип противника", "Enemy type") } }
+        for i = 2, #SAMPLES do
+            local sample = SAMPLES[i]
+            local rule = colors[sample.key]
+            defs[#defs + 1] = { kind = "toggle", label = sample.label, default = true,
+                get = function() return rule.enabled end, set = function(v) rule.enabled = v end,
+                swatch = swatch(rule, "color", defaults[sample.key].color) }
+        end
+        local dc = colors.debuffColors
+        local list = dc.list
+        defs[#defs + 1] = { kind = "header", label = L("Свои дебаффы (до 5)", "Own debuffs (up to 5)") }
+        defs[#defs + 1] = { kind = "toggle", label = L("Окраска по дебаффам", "Use debuff colors"),
+            get = function() return dc.enabled end, set = function(v) dc.enabled = v end, default = false }
         if #list < 5 then
             defs[#defs + 1] = { kind = "inputButton", label = L("Добавить дебафф (ID или название)", "Add debuff (ID or name)"),
                 btnLabel = L("Добавить", "Add"), btnWidth = 130,
@@ -1559,7 +1722,16 @@ local function buildWindow()
             end }
         end
         return buildRows(c, w, defs)
-    end)
+    end, colorsPanel, 312)
+    colorsPage.onSelect = function()
+        if colorsPage.boundColors ~= getProfile().colors then
+            colorsPage.rebuild()
+        else
+            threatRows.refreshRows()
+            colorsPage.scroll.child.refreshRows()
+            W.Redraw(colorsPage.scroll)
+        end
+    end
 
     makeScrollTab(tabPages.world, function(c, w)
         local p = getProfile()
@@ -1595,13 +1767,6 @@ local function buildWindow()
                 get = function() return p.behaviour.mouseoverFullAlpha end, set = function(v) p.behaviour.mouseoverFullAlpha = v end, default = true },
             { kind = "toggle", label = L("В бою скрывать NPC не в бою (враг. игроки всегда)", "In combat, hide unengaged NPCs (enemy players always)"),
                 get = function() return p.behaviour.onlyShowCombatMobs ~= false end, set = function(v) p.behaviour.onlyShowCombatMobs = v end, default = true },
-            { kind = "header", label = L("Подсветка имён группы и рейда", "Party & Raid Name Glow") },
-            { kind = "toggle", label = L("Подсвечивать имена согруппников", "Highlight party member names"),
-                get = function() return p.behaviour.partyNameGlow ~= false end, set = function(v) p.behaviour.partyNameGlow = v end, default = true },
-            { kind = "toggle", label = L("Подсвечивать имена сорейдеров", "Highlight raid member names"),
-                get = function() return p.behaviour.raidNameGlow ~= false end, set = function(v) p.behaviour.raidNameGlow = v end, default = true },
-            { kind = "range", label = L("Яркость подсветки имён", "Name glow strength"), min = 0, max = 1, step = 0.05,
-                get = function() return p.behaviour.groupNameGlowStrength or 0.8 end, set = function(v) p.behaviour.groupNameGlowStrength = v end, default = 0.8 },
             { kind = "header", label = L("Союзные неймплейты и шрифты", "Friendly Nameplates & Fonts") },
             { kind = "toggle", label = L("Показывать полосу здоровья у союзных игроков", "Show health bar for friendly players"),
                 get = function() return p.units.friendlyplayer.mode ~= "nameonly" end,
@@ -1613,8 +1778,8 @@ local function buildWindow()
                 get = function() return p.units.friendlyplayer.groupIcon and p.units.friendlyplayer.groupIcon.enabled end,
                 set = function(v) p.units.friendlyplayer.groupIcon = p.units.friendlyplayer.groupIcon or { size = 14, anchor = { side = 2, x = -4, y = 0 } }; p.units.friendlyplayer.groupIcon.enabled = v end, default = true },
             { kind = "range", label = L("Размер шрифта имени союзных игроков", "Friendly player name size"), min = 8, max = 28, step = 1,
-                get = function() return p.units.friendlyplayer.name.size or 16 end,
-                set = function(v) p.units.friendlyplayer.name.size = v end, default = 16 },
+                get = function() return p.units.friendlyplayer.name.size or 12 end,
+                set = function(v) p.units.friendlyplayer.name.size = v end, default = 12 },
             { kind = "range", label = L("Размер шрифта гильдии союзных игроков", "Friendly player guild size"), min = 6, max = 22, step = 1,
                 get = function() return (p.units.friendlyplayer.guild and p.units.friendlyplayer.guild.size) or 10 end,
                 set = function(v) p.units.friendlyplayer.guild = p.units.friendlyplayer.guild or { enabled = true }; p.units.friendlyplayer.guild.size = v end, default = 10 },
@@ -1794,7 +1959,10 @@ local function buildWindow()
         inspectorChild = inspectorChild,
         tabPages = tabPages,
         tabButtons = tabButtons,
-        unitButtons = unitButtons,
+        unitPicker = unitPicker,
+        presetButtons = presetButtons,
+        sampleButtons = sampleButtons,
+        comparisons = comparisons,
         partButtons = partButtons,
         strip = stripFrame,
     }
@@ -1808,14 +1976,16 @@ function Designer.SelectTab(tabKey)
     state.tab = tabKey or "designer"
     for k, page in pairs(tabPages) do
         W.SetVisible(page, k == state.tab)
-        if k == state.tab and page.rebuild then page.rebuild() end
+        if k == state.tab then
+            if page.onSelect then page.onSelect() else page.rebuild() end
+        end
     end
     syncActiveButtons()
-    if state.tab == "designer" then Designer.RefreshPreview() end
+    Designer.RefreshPreview()
 end
 
 function Designer.SelectUnit(unitKey)
-    state.unit = unitKey or "enemynpc"
+    state.unit = findByKey(getData().UNIT_TYPES, unitKey) and unitKey or "enemynpc"
     syncActiveButtons()
     Designer.RebuildInspector()
     Designer.RefreshPreview()
@@ -1830,6 +2000,7 @@ end
 
 function Designer.Open(tabKey)
     if not win then buildWindow() end
+    win:SetScale(math.min(1, UIParent:GetWidth() / (WIN_W + 24), UIParent:GetHeight() / (WIN_H + 24)))
     win:Show()
     Designer.SelectTab(tabKey or state.tab)
 end

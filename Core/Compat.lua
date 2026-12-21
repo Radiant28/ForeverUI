@@ -82,10 +82,6 @@ function ui.MediaChoice(panel, key, kind, x, y, apply, label, ignoreGlobal, sett
     local row = W.Select(panel, opt, access(settings, key, default, apply), 160)
     row:SetPoint("TOPLEFT", x + 16, y)
     register(settings, key, row)
-    ui.WatchMedia(row, kind, function()
-        row:Refresh()
-        apply()
-    end, function(registered) return registered == settings[key] end, ignoreGlobal)
     return row
 end
 

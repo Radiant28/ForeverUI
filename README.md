@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="screenshots/banner.jpg" alt="ForeverUI" width="100%">
+</p>
+
 # ForeverUI
 
 **Fan-made World of Warcraft 3.3.5a (WotLK / Nozdor) UI Suite**
@@ -13,6 +17,22 @@
 
 > [!IMPORTANT]
 > **Отказ от ответственности:** ForeverUI является **неофициальным фанатским некоммерческим проектом**. Аддон не связан с **Blizzard Entertainment** или администрацией сервера **Nozdor / WoW: Forever**, не спонсируется и не поддерживается ими. Подробнее см. раздел [«Лицензия и отказ от ответственности»](#license-and-disclaimer).
+
+### Скриншоты
+
+![Общий вид интерфейса ForeverUI](screenshots/ui-overview.jpg)
+
+| Режим редактирования HUD | Окно настроек (`/fui`) |
+|---|---|
+| ![HUD Edit Mode](screenshots/hud-edit-mode.jpg) | ![Окно настроек](screenshots/options.jpg) |
+
+| Дизайнер неймплейтов (`/wfn`) | Фреймы группы и рейда (`/fuigroup`) |
+|---|---|
+| ![Дизайнер неймплейтов](screenshots/nameplate-designer.jpg) | ![Настройки фреймов группы и рейда](screenshots/group-frames-options.jpg) |
+
+| Настройки кулдаунов (`/fcdm`) | Смайлики чата (54 шт.) | Фреймы группы (превью) |
+|---|---|---|
+| ![Настройки кулдаунов](screenshots/cooldown-settings.jpg) | ![Смайлики чата](screenshots/chat-smileys.jpg) | ![Фреймы группы](screenshots/group-frames-preview.png) |
 
 ### Основные возможности
 
@@ -73,6 +93,22 @@
 > [!IMPORTANT]
 > **Disclaimer:** ForeverUI is an **unofficial, non-commercial, fan-made addon**. It is not affiliated with, endorsed by, or sponsored by **Blizzard Entertainment** or the **Nozdor / WoW: Forever** team. See [License & Disclaimer](#license-and-disclaimer) for full legal details.
 
+### Screenshots
+
+![ForeverUI Overview](screenshots/ui-overview.jpg)
+
+| HUD Edit Mode | Options Window (`/fui`) |
+|---|---|
+| ![HUD Edit Mode](screenshots/hud-edit-mode.jpg) | ![Options Window](screenshots/options.jpg) |
+
+| Nameplate Designer (`/wfn`) | Group & Raid Frames (`/fuigroup`) |
+|---|---|
+| ![Nameplate Designer](screenshots/nameplate-designer.jpg) | ![Group & Raid Frames Options](screenshots/group-frames-options.jpg) |
+
+| Cooldown Settings (`/fcdm`) | Chat Smileys (54) | Group Frames Preview |
+|---|---|---|
+| ![Cooldown Settings](screenshots/cooldown-settings.jpg) | ![Chat Smileys](screenshots/chat-smileys.jpg) | ![Group Frames Preview](screenshots/group-frames-preview.png) |
+
 ### Key Features
 
 - **Setup Wizard (`/fui install`, `/fui copy`):** Guided configuration by role (Tank, Healer, Melee DPS, Ranged DPS), layout style (Classic / Retail), auto UI scaling, module toggles, and per-character / per-talent-spec profiles.
@@ -122,7 +158,6 @@
    - **Встроенные библиотеки (`Libs/`):** каждая библиотека распространяется под собственной лицензией (файлы `LICENSE.txt` приложены в соответствующих папках):
      - `LibStub` — **Public Domain**
      - `CallbackHandler-1.0` — **MIT License**
-     - `LibSharedMedia-3.0` (Elkano) — **LGPL v2.1**
      - `LibTalentQuery-1.0` (Rich Martel) — **LGPL v2.1**
      - `LibGroupTalents-1.0` (Zek) — **GPL v3**
    - **Сторонняя графика и ассеты:** ресурсы **DragonUI** (MIT), **pretty_actionbar**, **CursorUZ**, **MidUI**, **Cell / MattUI / MiirGui**, **SharedMedia** и др. сохраняют права и лицензии своих авторов. Подробности — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) и [Art/CREDITS.md](Art/CREDITS.md).
@@ -146,7 +181,6 @@
    - **Embedded Libraries (`Libs/`):** each bundled library retains its original copyright and license (with `LICENSE.txt` included in each library folder):
      - `LibStub` — **Public Domain**
      - `CallbackHandler-1.0` — **MIT License**
-     - `LibSharedMedia-3.0` (Elkano) — **LGPL v2.1**
      - `LibTalentQuery-1.0` (Rich Martel) — **LGPL v2.1**
      - `LibGroupTalents-1.0` (Zek) — **GPL v3**
    - **Third-Party Artwork:** assets from **DragonUI** (MIT), **pretty_actionbar**, **CursorUZ**, **MidUI**, **Cell / MattUI / MiirGui**, **SharedMedia**, etc. remain under their respective authors' rights and licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [Art/CREDITS.md](Art/CREDITS.md) for full details.

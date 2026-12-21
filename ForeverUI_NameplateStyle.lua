@@ -283,6 +283,7 @@ end
 function wfn.DrawCast(view, unit, friendly, now)
     local cast, native, db = view.cast, view.nativeCast, wfn.db
     local nativeShown = native and native:IsShown()
+    view.casterCast = nil
     if not db.cast then cast:Hide(); return false end
     local name, _, text, icon, startMS, endMS, trade, castID, shield, channel
     if unit then
@@ -349,6 +350,8 @@ function wfn.DrawCast(view, unit, friendly, now)
         hi = (endMS - startMS) / 1000
         value = channel and endMS / 1000 - now or now - startMS / 1000
     end
+    -- A just-shown native bar may still be at its reset value. Demo casts only affect the drawing.
+    view.casterCast = name ~= nil or (not unit and nativeShown and value > lo and value < hi)
     cast.status:SetMinMaxValues(lo, hi)
     cast.status:SetValue(math.max(lo, math.min(hi, value)))
     local c = db.castColour and (shield and db.castColourShut or InterruptReady() and db.castColourOpen or db.castColourBusy)

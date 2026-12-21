@@ -4,7 +4,7 @@
 -- Both aura stacks of the sample are filled to their Max and can be dragged whole: 9 snap points, Shift = no snap,
 -- arrow keys move 1 px while the stack is hovered, right click puts it back, red while it covers another part.
 -- Values live in the "raid" part of the active suite profile, like the raid page; keys shared with it (rf*) are
--- declared with the same values and limits. The page shows in the list only while gfEnabled is on.
+-- declared with the same values and limits. Both mode switches remain available with the module off.
 local _, ui = ...
 local L, W, S = ui.L, ui.Widgets, ui.Style
 local floor, max, min = math.floor, math.max, math.min
@@ -1329,6 +1329,14 @@ ui.RegisterOptions(ID, {
                 { apply = gfCall("ApplyHiding") }),
             o("toggle", "gfHideManager", "Скрыть боковую панель рейда", "Hide the raid side panel", false,
                 { apply = gfCall("ApplyHiding") }),
+            { "toggle", "gfUseStockFrames", L("Вернуть штатные фреймы группы и рейда", "Use stock party and raid frames"),
+                default = false, width = "full", reload = true, ignoreEnable = true,
+                apply = function(key, value)
+                    local gf = GF()
+                    if gf and gf.ApplyStockToggle then gf.ApplyStockToggle(key, value) end
+                end,
+                tooltip = L("Включите, чтобы вернуть штатные фреймы группы и рейда Blizzard (отключает фреймы ForeverUI и снимает скрытие рамок клиента). Снимите галочку, чтобы переключиться обратно на фреймы ForeverUI. Требуется /reload.",
+                    "Enable to restore Blizzard's stock party and raid frames (disables ForeverUI frames and stops hiding client frames). Uncheck to switch back to ForeverUI frames. Requires /reload.") },
             o("range", "gfWidth", "Ширина", "Width", 90, { min = 40, max = 160, step = 1 }),
             o("range", "gfHeight", "Высота", "Height", 50, { min = 20, max = 80, step = 1 }),
             o("range", "gfSpacing", "Отступ между фреймами", "Spacing", 0, { min = 0, max = 10, step = 1 }),

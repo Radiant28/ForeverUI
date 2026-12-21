@@ -248,6 +248,7 @@ local WINDOWS = {
     { "StoreFrame", "Магазин (окно товаров)", "Shop (items)", portraitScale = 1.5 },
     { "BattlePassFrame", "Боевой пропуск", "Battle pass" },
     { "LuckyWheelMainFrame", "Колесо удачи", "Wheel of fortune" },
+    { "AuctionHouseFrame", "Аукцион", "Auction house", leftOut = 3 },
     -- Old 3.3.5 windows (rect from ElvUI)
     { "FriendsFrame", "Друзья", "Friends", rect = { 11, -12, -32, 76 },
         -- The bottom buttons reach into the frame's bottom edge: they are drawn above it.
@@ -312,6 +313,7 @@ local WINDOWS = {
             "GuildBankTab7", "GuildBankTab8",
             -- The guild emblem on top of the window: the header band covered it.
             "GuildBankEmblemFrame" } },
+    { "AuctionFrame", "Аукцион (классический)", "Auction house (classic)", rect = { 8, 0, 0, 23 }, leftOut = 3 },
     { "LFRParentFrame", "Поиск рейда", "Raid browser", rect = { 11, -12, -3, 4 } },
     { "PVPParentFrame", "PvP", "PvP", rect = { 11, -12, -32, 76 } },
     { "BattlefieldFrame", "Поля боя", "Battlegrounds", rect = { 11, -12, -32, 76 } },
@@ -329,6 +331,7 @@ local WINDOWS = {
     { "ForeverStockBank", "Банк ForeverUI", "ForeverUI bank", rect = { 0, 0, 0, 0 },
         icon = "Interface\\Buttons\\Button-Backpack-Up", hide = { "ForeverStockBankPortraitFrame" } },
     { "HelpFrame", "Помощь", "Help", rect = { 6, 0, -45, 14 } },
+    { "ReadyCheckFrame", "Проверка готовности", "Ready check", dialog = true },
 }
 local SLOT_SUFFIXES = { "HeadSlot", "NeckSlot", "ShoulderSlot", "BackSlot", "ChestSlot", "ShirtSlot", "TabardSlot",
     "WristSlot", "HandsSlot", "WaistSlot", "LegsSlot", "FeetSlot", "Finger0Slot", "Finger1Slot", "Trinket0Slot",
@@ -341,7 +344,8 @@ for _, w in ipairs(WINDOWS) do
         portrait = w.portrait, portraitScale = w.portraitScale, portraitWhole = w.portraitWhole, tabs = w.tabs,
         icons = w.icons, tabsOver = w.tabsOver, tabOverlap = w.tabOverlap, raise = w.raise, under = w.under, leftOut = w.leftOut, guildCells = w.guildCells, merchantCells = w.merchantCells,
         icon = w.icon, hide = w.hide, clearRing = w.clearRing, trade = w.trade, shift = w.shift,
-        extend = w.extend, titleText = w.titleText, fill = w.fill, nudge = w.nudge, glyphs = w.glyphs, rightOut = w.rightOut }
+        extend = w.extend, titleText = w.titleText, fill = w.fill, nudge = w.nudge, glyphs = w.glyphs, rightOut = w.rightOut,
+        dialog = w.dialog }
     if w.slots then
         recipe.slots = {}
         for _, suffix in ipairs(SLOT_SUFFIXES) do recipe.slots[#recipe.slots + 1] = w.slots .. suffix end
@@ -1564,8 +1568,8 @@ local OLD_TITLES = {
     QuestLogFrame = "QuestLogTitleText", FriendsFrame = "FriendsFrameTitleText", PetStableFrame = "PetStableTitleLabel",
 }
 
-local function placeOldTitle(st, recipe, name, level, s)
-    local title = name and (_G[OLD_TITLES[name] or ""] or _G[name .. "TitleText"] or _G[name .. "Title"])
+local function placeOldTitle(st, name, level, s, title)
+    title = title or (name and (_G[OLD_TITLES[name] or ""] or _G[name .. "TitleText"] or _G[name .. "Title"]))
     if not title or not title.GetNumPoints or (title.GetObjectType and title:GetObjectType() ~= "FontString") then
         return
     end
@@ -1579,9 +1583,13 @@ local function placeOldTitle(st, recipe, name, level, s)
         st.titleHolder:SetFrameLevel(level)
         title:SetParent(st.titleHolder)
     end
-    title:ClearAllPoints()
-    title:SetPoint("CENTER", st.chrome, "TOP", 0,
-        -(HEADER_CENTER * s + TITLE_NUDGE) + (tonumber(option("foreverWindowTitleY", 0)) or 0))
+    local function centre()
+        title:ClearAllPoints()
+        title:SetPoint("CENTER", st.chrome, "TOP", 0,
+            -(HEADER_CENTER * s + TITLE_NUDGE) + (tonumber(option("foreverWindowTitleY", 0)) or 0))
+    end
+    centre()
+    if st.recipe.dialog then pin(st, title, centre) end
 end
 
 -- Trade window (recipe.trade). Nozdor's TradeFrame is laid out like the retail one: the partner's portrait sits in
@@ -1833,6 +1841,18 @@ local function place(st)
     if w <= 0 or h <= 0 then return end
     local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
     local pieces, extra = layout(w, h, s, st.ring)
+    if st.recipe.dialog then
+        -- On the short ready check the lower corners would overlap the
+        -- portrait and header. Crop only the straight part of each side.
+        for i = 3, 4 do
+            local top, bottom = pieces[i - 2], pieces[i]
+            local overlap = math.min(top.y + top.h - bottom.y, bottom.h - 1)
+            if overlap > 0 then
+                bottom.t = bottom.t + overlap / SHEET_H / s
+                bottom.y, bottom.h = bottom.y + overlap, bottom.h - overlap
+            end
+        end
+    end
     for i, p in ipairs(pieces) do
         local tex = st.tex[i]
         if not tex then
@@ -2050,7 +2070,116 @@ local function hangGuides(st, window, recipe, close)
     return guides
 end
 
-local function applyWindow(window, recipe)
+-- Nozdor: ReadyCheckFrame -> ReadyCheckListenerFrame -> solid background
+-- -> metal frame. Start the two-level search at the listener, not the root.
+function RECIPES.ReadyCheckFrame.frames(window)
+    local frames = { window }
+    local listener = _G.ReadyCheckListenerFrame
+    if listener and listener:GetParent() ~= window then listener = nil end
+    if listener then frames[#frames + 1] = listener end
+    local border = (listener and metalHolder(listener)) or metalHolder(window)
+    if border then
+        local parent = border:GetParent()
+        if parent and parent ~= window and parent ~= listener and parent ~= UIParent then
+            frames[#frames + 1] = parent
+        end
+        if border ~= listener then frames[#frames + 1] = border end
+    end
+    return frames, border
+end
+
+local applyWindow
+do
+local function applyDialog(window, recipe)
+    local st = skins[window] or create(window, recipe)
+    if st.active then restore(st) end
+    st.active = true
+    local text = _G.ReadyCheckFrameText
+    local frames, border = recipe.frames(window)
+    st.dialogFrames, st.border = frames, border
+    local title = _G.ReadyCheckListenerFrameTitleText or (border and metalTitle(border))
+        or window.TitleText or _G.ReadyCheckFrameTitleText or _G.ReadyCheckFrameTitle
+    if title == text or (title and (not title.GetObjectType or title:GetObjectType() ~= "FontString")) then title = nil end
+    -- The listener's original portrait has alpha zero. Its visible copy lives
+    -- alongside the title in the unnamed metal holder.
+    local portrait
+    if border then
+        for _, region in ipairs({ border:GetRegions() }) do
+            if isTexture(region) and texPath(region):find("^portrait%d") and showsPicture(region) then
+                portrait = region
+                break
+            end
+        end
+    end
+    if not portrait then
+        local holder = findPortrait(window, window:GetName(), border, "ReadyCheckPortrait")
+        portrait = portraitTexture(holder)
+    end
+    st.clientPortrait, st.ring = portrait, portrait ~= nil
+    st.metalTitle = title
+    st.undo = st.undo or {}
+    local level = window:GetFrameLevel()
+    local function clearFrame(frame)
+        level = math.max(level, frame:GetFrameLevel())
+        if frame.GetBackdrop and frame.SetBackdrop then
+            local oldBackdrop = frame:GetBackdrop()
+            if oldBackdrop then
+                frame:SetBackdrop(nil)
+                st.undo[#st.undo + 1] = function() frame:SetBackdrop(oldBackdrop) end
+            end
+        end
+        for _, region in ipairs({ frame:GetRegions() }) do
+            if isTexture(region) and not st.own[region] and region ~= portrait then fade(st, region) end
+        end
+    end
+    for _, frame in ipairs(frames) do clearFrame(frame) end
+    if border then
+        for _, key in ipairs(SERVER_PIECES) do fade(st, border[key]) end
+    end
+    local chrome = st.chrome
+    chrome:ClearAllPoints()
+    chrome:SetPoint("TOPLEFT", window, "TOPLEFT", -1, GENERIC_RAISE)
+    chrome:SetPoint("BOTTOMRIGHT", window, "BOTTOMRIGHT", 1, -6)
+    if portrait then
+        local parent = portrait:GetParent()
+        if parent then level = math.max(level, parent:GetFrameLevel()) end
+        if not st.moved[portrait] then st.moved[portrait] = pointsOf(portrait) end
+        local function placeInitiator()
+            portrait:ClearAllPoints()
+            portrait:SetAllPoints(st.portrait)
+        end
+        placeInitiator()
+        pin(st, portrait, placeInitiator)
+    end
+    chrome:SetFrameLevel(level + 1)
+    chrome:Show()
+    place(st)
+    st.ground:Show()
+    if title then placeOldTitle(st, nil, level + 2, 0.5, title) end
+
+    -- Warm ForeverUI cream text with crisp shadow.
+    if text and text.SetTextColor then
+        if text.GetTextColor then
+            local r, g, b, a = text:GetTextColor()
+            st.undo[#st.undo + 1] = function() text:SetTextColor(r, g, b, a) end
+        end
+        text:SetTextColor(0.95, 0.91, 0.83, 1)
+        if text.GetShadowColor and text.SetShadowColor and text.GetShadowOffset and text.SetShadowOffset then
+            local sr, sg, sb, sa = text:GetShadowColor()
+            local sx, sy = text:GetShadowOffset()
+            if sr and sg and sb and sa and sx and sy then
+                text:SetShadowColor(0, 0, 0, 0.95)
+                text:SetShadowOffset(1, -1)
+                st.undo[#st.undo + 1] = function()
+                    text:SetShadowColor(sr, sg, sb, sa)
+                    text:SetShadowOffset(sx, sy)
+                end
+            end
+        end
+    end
+end
+
+local function applyFullWindow(window, recipe)
     if not window then return end
     local st = skins[window]
     -- The master switch and the window's own checkbox on the Skins page.
@@ -2291,6 +2420,16 @@ local function applyWindow(window, recipe)
             if not recipe.headerShare then left = button end
         end
     end
+    -- Keep the cooldowns button beside the portrait, independent of the size and close buttons.
+    if window == SpellBookFrame and ui.CooldownSettingsUI then
+        local button = ui.CooldownSettingsUI.EnsureSpellBookButton()
+        local s = (tonumber(option("foreverWindowScale", 50)) or 50) / 100
+        local x = (RING_X + RING_RIM - CORNERS.TopLeftRing[5]) * s + RING_BUTTON_GAP
+        if not st.moved[button] then st.moved[button] = { { button:GetPoint(1) } } end
+        button:ClearAllPoints()
+        button:SetPoint("LEFT", chrome, "TOPLEFT", st.ring and x or 12, -HEADER_CENTER * s)
+        lift(button, 1)
+    end
     local hung = hangGuides(st, window, recipe, close)
     if not ringRight then
         for _, guide in ipairs(hung) do lift(guide, 1) end
@@ -2343,7 +2482,7 @@ local function applyWindow(window, recipe)
             placeTitle(st, top, s)
         end
     else
-        placeOldTitle(st, recipe, name, level + 1, s)
+        placeOldTitle(st, name, level + 1, s)
         st.lifts[#st.lifts + 1] = { st.titleHolder, 0 }
     end
 
@@ -2495,6 +2634,18 @@ local function applyWindow(window, recipe)
     updatePortrait(st)
 end
 
+applyWindow = function(window, recipe)
+    if not window then return end
+    local st = skins[window]
+    if not enabled() or (recipe.key and option(recipe.key, true) == false) then
+        if st and st.active then restore(st) end
+        return
+    end
+    if recipe.dialog then return applyDialog(window, recipe) end
+    return applyFullWindow(window, recipe)
+end
+end
+
 local function apply()
     for _, name in ipairs(ORDER) do applyWindow(_G[name], RECIPES[name]) end
 end
@@ -2534,6 +2685,20 @@ end
 -- only levels or strata drifted (a toplevel window moved up when clicked; fixed in place, without flicker).
 local function needsRepair(st)
     local window, chrome = st.window, st.chrome
+    if st.recipe and st.recipe.dialog then
+        local frames, border = st.recipe.frames(window)
+        if border ~= st.border or #frames ~= #st.dialogFrames then return "move" end
+        if not st.metalTitle and _G.ReadyCheckListenerFrameTitleText then return "move" end
+        if st.clientPortrait and not showsPicture(st.clientPortrait) then return "move" end
+        for i, frame in ipairs(frames) do
+            if frame ~= st.dialogFrames[i] or frame:GetFrameLevel() >= chrome:GetFrameLevel() then return "move" end
+            for _, region in ipairs({ frame:GetRegions() }) do
+                if isTexture(region) and region ~= st.clientPortrait and not st.own[region]
+                    and (st.alpha[region] == nil or region:GetAlpha() > 0) then return "move" end
+            end
+        end
+        return nil
+    end
     -- A swapped texture (inset ground, repair icon) the client set back to its own file: laid again.
     for region, original in pairs(st.swaps or {}) do
         local now = region:GetTexture()
@@ -2996,9 +3161,14 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:RegisterEvent("ADDON_LOADED")
 events:RegisterEvent("UNIT_PORTRAIT_UPDATE")
+events:RegisterEvent("READY_CHECK")
 events:RegisterEvent("PLAYER_ENTERING_WORLD")
 events:SetScript("OnEvent", function(self, event, unit)
-    if event == "ADDON_LOADED" then
+    if event == "READY_CHECK" then
+        local window = _G.ReadyCheckFrame
+        if window and not hookedWindows[window] then hookWindows()
+        elseif window and window:IsShown() then onShow(window) end
+    elseif event == "ADDON_LOADED" then
         if self.loggedIn then hookWindows() end
     elseif event == "PLAYER_LOGIN" then
         self.loggedIn = true

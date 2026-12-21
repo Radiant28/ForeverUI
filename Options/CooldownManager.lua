@@ -270,9 +270,9 @@ local function buildOverview(parent, width, _, page)
     local testRow = grid:Add({ "button", L("Тест / двигать панели", "Test / move panels"),
         func = function() cdm.SetTest(not cdm.IsTesting()) end,
         tooltip = L("Показывает заклинания текущей ветки с учебными таймерами и разрешает перетаскивать группы мышью. "
-            .. "Выход: эта кнопка, кнопка режима на экране или вход в бой.",
+            .. "Выход: эта кнопка или вход в бой.",
             "Shows your spec spells with fake timers and lets you drag groups with the mouse. Leave with this "
-            .. "button, the mode button on screen or by entering combat.") })
+            .. "button or by entering combat.") })
     grid:Add({ "button", L("Режим редактирования", "Edit Mode"), func = function()
         if ui.EditMode and ui.EditMode.Open then
             if ForeverUIOptions then ForeverUIOptions:Hide() end
@@ -300,9 +300,7 @@ local function buildOverview(parent, width, _, page)
     addBlock(parent, page, function()
         local class, tree = cdm.CurrentSpec()
         local mode = cdm.ActiveMode()
-        local modeText = cdm.modeNames[mode] or mode
-        local db = cdmData()
-        if db and db.mode == "auto" then modeText = cdm.modeNames.auto .. " > " .. modeText end
+        local modeText = cdm.modeNames.auto .. " > " .. (cdm.modeNames[mode] or mode)
         local text = (L("Сейчас: %s (%s), режим: %s.", "Now: %s (%s), mode: %s.")):format(
             className(class or ""), treeName(class, tree), modeText)
         if shared.notes.reset then text = text .. " " .. shared.notes.reset end
@@ -716,7 +714,7 @@ ui.RegisterOptions("cooldowns", {
     description = L("Перезарядки, баффы и полосы в стиле WoW Forever: сами подстраиваются под класс, ветку талантов "
         .. "и тип контента.", "Cooldowns, buffs and bars in the WoW Forever style that adapt to your class, talent "
         .. "tree and content by themselves."),
-    icon = "Interface\\Icons\\Spell_Nature_TimeStop",
+    icon = "Interface\\Icons\\INV_Misc_PocketWatch_01",
     group = "combat",
     order = 5,
     layout = "list",
@@ -729,18 +727,8 @@ ui.RegisterOptions("cooldowns", {
             apply = settingsChanged, options = {
             { "toggle", "cdmEnabled", L("Включить Cooldown Manager", "Enable Cooldown Manager"), default = true,
                 db = main, width = "full" },
-            { "select", "mode", L("Режим показа", "Display mode"), default = "auto", values = function()
-                local values = { { "auto", L("Авто (по типу зоны)", "Auto (by zone)") } }
-                for _, entry in ipairs(CDM() and CDM().modes or {}) do values[#values + 1] = entry end
-                return values
-            end, tooltip = L("«Авто» сам подбирает режим под мир, подземелье, рейд или PvP.",
-                "“Auto” picks the mode for world, dungeon, raid or PvP automatically.") },
-            { "toggle", "modeButton", L("Кнопка режима на экране", "Mode button on screen"), default = true,
-                tooltip = L("Маленькая кнопка над панелями: ЛКМ — следующий режим, ПКМ — авто.",
-                    "A small button above the panels: left click — next mode, right click — auto.") },
-            -- Sounds registered late by other addons must not be reset, so the stored value is never normalized.
             { "select", "soundReady", L("Звук отката", "Cooldown ready sound"), default = "",
-                values = soundItems, noNormalize = true },
+                values = soundItems },
             { "toggle", "soundCombatOnly", L("Звук только в бою", "Sound in combat only"), default = false },
             { "button", L("Прослушать звук", "Play sound"), func = function()
                 local db = cdmData()

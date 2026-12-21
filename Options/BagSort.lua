@@ -12,7 +12,7 @@ ui.RegisterOptions("bagsort", {
         .. "into matching profession bags first. Order: hearthstone, equipment, resources in blocks (metal and stone, "
         .. "herbs, cloth, leather, enchanting, elemental, gems…), recipes and glyphs, consumables, the rest, quest "
         .. "items, grey items, one after another with the free slots at the end."),
-    icon = "Interface\\Icons\\INV_Misc_Bag_10",
+    icon = "Interface\\Icons\\INV_Crate_02",
     group = "items", order = 11,
     enable = "bagSortEnabled",
     sections = {

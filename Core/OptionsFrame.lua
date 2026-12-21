@@ -15,7 +15,7 @@ local HEADER_BAR, FOOTER = 34, 34
 local function pageWidth(windowWidth)
     return max(120, floor((windowWidth or WIDTH) + 0.5) - SIDEBAR - 80)
 end
-local PAGE_HEADER = 52
+local PAGE_HEADER = 40
 
 local window, sidebar, pages, tabs, current, searchText = nil, nil, {}, {}, nil, ""
 
@@ -556,14 +556,6 @@ local function buildPage(spec)
     page:SetAllPoints(window.content)
     page.spec, page.rows, page.customs = spec, {}, {}
 
-    local title = W.Text(page, W.fonts.dialogTitle)
-    title:SetPoint("TOPLEFT", 20, -14)
-    title:SetText(spec.title or spec.id)
-    local description = W.Text(page, W.fonts.small)
-    description:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -6)
-    description:SetPoint("RIGHT", page, "RIGHT", -170, 0)
-    description:SetHeight(14)
-    description:SetText(spec.description or "")
     local divider = W.Divider(page)
     divider:SetHeight(2)
     divider:SetPoint("TOPLEFT", 20, -PAGE_HEADER + 4)
@@ -578,8 +570,15 @@ local function buildPage(spec)
             local section = page.ActiveSection and page:ActiveSection()
             if section and not section.overview then confirmResetSection(spec, section) else confirmReset(spec) end
         end, 24)
-        reset:SetPoint("TOPRIGHT", -20, -14)
+        reset:SetPoint("TOPRIGHT", -20, -6)
         page.resetButton = reset
+    end
+    if spec.description and spec.description ~= "" then
+        local description = W.Text(page, W.fonts.small)
+        description:SetPoint("TOPLEFT", 20, -6)
+        description:SetPoint("RIGHT", page, "RIGHT", hasDefaults and -156 or -20, 0)
+        description:SetHeight(24)
+        description:SetText(spec.description)
     end
 
     local reason = spec.unavailable and spec.unavailable()
@@ -669,8 +668,6 @@ local function paintTab(tab)
     local selected = current == tab.spec.id
     W.SetVisible(tab.activeBg, selected)
     tab.text:SetTextColor(rgba(selected and { 1, 1, 1 } or S.accentText))
-    local enabled = ui.IsModuleEnabled(tab.spec.id)
-    tab.dot:SetVertexColor(rgba(enabled and S.success or S.muted, enabled and 0.9 or 0.5))
 end
 
 local function selectModule(id)
@@ -679,6 +676,7 @@ local function selectModule(id)
     W.CloseList()
     if current and pages[current] then pages[current]:Hide() end
     current = id
+    W.SetBrandTitle(window.brand, spec.title or spec.id)
     if not pages[id] then pages[id] = buildPage(spec) end
     pages[id]:Show()
     pages[id]:Refresh()
@@ -700,24 +698,22 @@ local function createTab(spec)
     hover:SetPoint("TOPLEFT", -2, 0)
     hover:SetPoint("BOTTOMRIGHT", 2, 0)
     local icon = tab:CreateTexture(nil, "ARTWORK")
-    icon:SetSize(16, 16)
+    tab.icon = icon
+    icon:SetSize(18, 18)
     icon:SetPoint("LEFT", 10, 0)
     icon:SetTexture(spec.icon or "Interface\\Icons\\INV_Misc_Gear_01")
-    icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    if spec.iconCoords then icon:SetTexCoord(unpack(spec.iconCoords))
+    else icon:SetTexCoord(0.08, 0.92, 0.08, 0.92) end
     tab.iconRim = tab:CreateTexture(nil, "OVERLAY")
     W.ApplyUV(tab.iconRim, W.UV.slotRim)
-    tab.iconRim:SetSize(20, 20)
+    tab.iconRim:SetSize(22, 22)
     tab.iconRim:SetPoint("CENTER", icon, "CENTER", 0, 0)
     tab.iconRim:SetVertexColor(0.88, 0.82, 0.72)
     tab.text = W.Text(tab, W.fonts.label)
     tab.text:SetPoint("LEFT", icon, "RIGHT", 8, 0)
-    tab.text:SetPoint("RIGHT", -18, 0)
+    tab.text:SetPoint("RIGHT", -6, 0)
     tab.text:SetHeight(20)
     tab.text:SetText(spec.title or spec.id)
-    tab.dot = tab:CreateTexture(nil, "OVERLAY")
-    tab.dot:SetTexture("Interface\\Buttons\\WHITE8X8")
-    tab.dot:SetSize(5, 5)
-    tab.dot:SetPoint("RIGHT", -8, 0)
     tab:SetScript("OnClick", function()
         PlaySound("igMainMenuOptionCheckBoxOn")
         if type(spec.openExternal) == "function" then
@@ -740,6 +736,29 @@ local function specHidden(spec)
         hidden = ok and value
     end
     return hidden and true or false
+end
+
+local function createGroupHeader(parent)
+    local hdr = CreateFrame("Frame", nil, parent)
+    hdr:SetHeight(24)
+    hdr.bg = W.Line(hdr, { 1, 1, 1, 1 }, "BACKGROUND")
+    hdr.bg:SetAllPoints(hdr)
+    if hdr.bg.SetGradientAlpha then
+        hdr.bg:SetGradientAlpha("VERTICAL", 0.07, 0.075, 0.085, 0.94, 0.20, 0.16, 0.12, 0.94)
+    else
+        hdr.bg:SetVertexColor(rgba(S.surface))
+    end
+    for _, edge in ipairs({ "TOP", "BOTTOM" }) do
+        local line = W.Divider(hdr)
+        line:SetPoint(edge .. "LEFT", 0, 0)
+        line:SetPoint(edge .. "RIGHT", 0, 0)
+        line:SetVertexColor(rgba(S.borderHover))
+    end
+    hdr.label = W.Text(hdr, W.fonts.heading)
+    hdr.label:SetPoint("LEFT", 12, 0)
+    hdr.label:SetPoint("RIGHT", -6, 0)
+    hdr.label:SetTextColor(232 / 255, 184 / 255, 113 / 255)
+    return hdr
 end
 
 local hiddenSig
@@ -766,31 +785,7 @@ local function layoutSidebar()
                     if y < -6 then y = y - 8 end
                     local hdr = groupHeaders[group.id]
                     if not hdr then
-                        hdr = CreateFrame("Frame", nil, sidebar.child)
-                        hdr:SetHeight(24)
-                        hdr.bg = hdr:CreateTexture(nil, "BACKGROUND")
-                        hdr.bg:SetTexture("Interface\\Buttons\\WHITE8X8")
-                        hdr.bg:SetAllPoints(hdr)
-                        if hdr.bg.SetGradientAlpha then
-                            hdr.bg:SetGradientAlpha("HORIZONTAL", 0.16, 0.12, 0.09, 0.82, 0.06, 0.05, 0.04, 0.30)
-                        else
-                            hdr.bg:SetVertexColor(0.12, 0.10, 0.08, 0.65)
-                        end
-                        hdr.tex = hdr:CreateTexture(nil, "BORDER")
-                        W.ApplyUV(hdr.tex, W.UV.listHover)
-                        hdr.tex:SetAllPoints(hdr)
-                        hdr.tex:SetAlpha(0.35)
-                        hdr.topLine = W.Divider(hdr)
-                        hdr.topLine:SetPoint("TOPLEFT", 0, 0)
-                        hdr.topLine:SetPoint("TOPRIGHT", 0, 0)
-                        hdr.topLine:SetVertexColor(0.85, 0.72, 0.48, 0.85)
-                        hdr.botLine = W.Divider(hdr)
-                        hdr.botLine:SetPoint("BOTTOMLEFT", 0, 0)
-                        hdr.botLine:SetPoint("BOTTOMRIGHT", 0, 0)
-                        hdr.botLine:SetVertexColor(0.85, 0.72, 0.48, 0.85)
-                        hdr.label = W.Text(hdr, W.fonts.heading)
-                        hdr.label:SetPoint("LEFT", 12, 0)
-                        hdr.label:SetTextColor(1, 1, 1)
+                        hdr = createGroupHeader(sidebar.child)
                         groupHeaders[group.id] = hdr
                     end
                     hdr.label:SetText(group.title or "")
@@ -859,6 +854,13 @@ end
 ---------------------------------------------------------------------------------------------------
 local sizing
 
+local function layoutBrand()
+    local title, y = window.brand, window.chromeArt.headerY
+    title:ClearAllPoints()
+    title:SetPoint("LEFT", window, "TOPLEFT", 18, y)
+    title:SetPoint("RIGHT", window, "TOPRIGHT", sizing and -146 or -40, y)
+end
+
 local function cursor()
     local x, y = GetCursorPosition()
     local s = window:GetEffectiveScale()
@@ -919,6 +921,7 @@ local function stopSizing()
     sizing = nil
     window:SetScript("OnUpdate", nil)
     window.sizeLabel:Hide()
+    layoutBrand()
     ui.Settings().optionsSize = { floor(window:GetWidth() + 0.5), floor(window:GetHeight() + 0.5) }
     savePosition()
     rebuildPages()
@@ -929,6 +932,7 @@ local function startSizing()
     local x, y = cursor()
     sizing = { x = x, y = y, width = window:GetWidth(), height = window:GetHeight() }
     pinTopLeft(window:GetLeft(), window:GetTop())
+    layoutBrand()
     window.sizeLabel:Show()
     window:SetScript("OnUpdate", function()
         if not IsMouseButtonDown("RightButton") then
@@ -969,15 +973,8 @@ local function createWindow()
     tinsert(UISpecialFrames, window:GetName())
 
     local baseLevel = window:GetFrameLevel()
-    window.chromeArt = W.BuildBronzeChrome(window, CHROME_SCALE, false, true)
+    window.chromeArt = W.OptionsChrome(window, CHROME_SCALE)
     window.chrome = window.chromeArt.chrome
-    local darkBg = window:CreateTexture(nil, "BACKGROUND")
-    if darkBg.SetDrawLayer then darkBg:SetDrawLayer("BACKGROUND", -8) end
-    darkBg:SetTexture("Interface\\Buttons\\WHITE8X8")
-    darkBg:SetVertexColor(0.11, 0.115, 0.125, 0.72)
-    darkBg:SetPoint("TOPLEFT", 4, -4)
-    darkBg:SetPoint("BOTTOMRIGHT", -4, 4)
-    window.darkBg = darkBg
 
     local inner = W.InnerFrame(window, SIDEBAR)
     inner:SetPoint("TOPLEFT", window, "TOPLEFT", INNER_LEFT, -INNER_TOP)
@@ -999,9 +996,9 @@ local function createWindow()
         window:StopMovingOrSizing()
         savePosition()
     end)
-    local brand = W.Text(header, W.fonts.title)
-    brand:SetPoint("CENTER", header, "TOP", 0, window.chromeArt.headerY)
-    brand:SetText("Forever |cffffd200UI|r")
+    window.brand = W.BrandTitle(header)
+    window.brand:SetHeight(20)
+    layoutBrand()
 
     bindSizing(header)
     header:HookScript("OnEnter", function(self)
@@ -1011,7 +1008,7 @@ local function createWindow()
     end)
     header:HookScript("OnLeave", GameTooltip_Hide)
     window.sizeLabel = W.Text(header, W.fonts.heading)
-    window.sizeLabel:SetPoint("LEFT", brand, "RIGHT", 14, 0)
+    window.sizeLabel:SetPoint("RIGHT", header, "TOPRIGHT", -40, window.chromeArt.headerY)
     window.sizeLabel:Hide()
 
     local close = W.CloseButton(window, function() window:Hide() end, 56 * CHROME_SCALE)

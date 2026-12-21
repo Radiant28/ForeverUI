@@ -23,7 +23,7 @@ ui.GroupFrames = GF
 -- Settings: gf* keys in the "raid" part of the suite profile (merged into the builder of RaidFrames.lua)
 ---------------------------------------------------------------------------------------------------
 GF.DEFAULTS = {
-    gfEnabled = true,
+    gfEnabled = true, gfUseStockFrames = false,
     gfHideParty = true, gfHideRaid = true, gfHideManager = false,
     gfWidth = 90, gfHeight = 50, gfSpacing = 0, gfGroupSpacing = 0, gfOrientation = "groupsInColumns",
     gfShowPlayerInParty = true, gfShowSolo = false, gfPets = false,
@@ -74,6 +74,7 @@ Suite.RegisterProfilePart("raid", function(db)
     for key, value in pairs(GF.DEFAULTS) do
         if db[key] == nil then db[key] = Suite.Copy(value) end
     end
+    db.gfUseStockFrames = not db.gfEnabled
     if db.rfGroupsPerLineV ~= 1 then
         if db.rfGroupsPerLine == 0 then db.rfGroupsPerLine = 5 end
         db.rfGroupsPerLineV = 1
@@ -626,6 +627,7 @@ end
 function GF.Create()
     local state = GF.state
     if state.created then return true end
+    -- gfEnabled is also written by setup and profile import. The stock toggle mirrors it.
     state.startedWith = GF.Get("gfEnabled") and true or false
     if not state.startedWith then
         state.reason = "off (gfEnabled)"
@@ -1552,8 +1554,55 @@ function GF.RestoreClientSetting()
     if not (saved and saved.before) then return end
     if GF.state.created and GF.Get("gfHideRaid") then return end
     local set = _G.CompactRaidFrameManager_SetSetting
-    if type(set) == "function" and not InCombatLockdown() and pcall(set, "IsShown", saved.before) then
+    if type(set) ~= "function" then return end
+    if InCombatLockdown() then
+        ui.RunOutOfCombat("gfRestoreClient", GF.RestoreClientSetting)
+        return
+    end
+    if pcall(set, "IsShown", saved.before) then
         all[key] = nil
+    end
+end
+
+-- Toggle switch to Blizzard's stock party and raid frames (takes /reload to restore un-registered events).
+function GF.UseStockFrames()
+    local s = cfg()
+    if s.gfEnabled then
+        s.gfBeforeStock = { party = s.gfHideParty, raid = s.gfHideRaid, manager = s.gfHideManager }
+    end
+    s.gfUseStockFrames = true
+    s.gfEnabled = false
+    s.gfHideParty = false
+    s.gfHideRaid = false
+    s.gfHideManager = false
+    local saved = GF.ClientSettingStore(true)
+    if not saved.before or saved.before == "0" then saved.before = "1" end
+    GF.state.askedFor = false
+    if not GF.state.created then GF.RestoreClientSetting() end
+    ui.Fire("OptionsRefresh", "groupframes")
+    GF.AskReload(false)
+    return true
+end
+
+-- Switch back to ForeverUI's own party and raid frames.
+function GF.UseOwnFrames()
+    local s = cfg()
+    s.gfEnabled = true
+    GF.ApplyEnabled()
+    ui.Fire("OptionsRefresh", "groupframes")
+    if GF.state.created then
+        GF.ApplyHiding()
+    end
+    return true
+end
+
+-- Checkbox handler for gfUseStockFrames (toggleable both ways, stays active via ignoreEnable).
+function GF.ApplyStockToggle(_, value)
+    if value == nil then value = GF.Get("gfUseStockFrames") and true or false end
+    if value then
+        return GF.UseStockFrames()
+    else
+        return GF.UseOwnFrames()
     end
 end
 
@@ -1591,6 +1640,15 @@ function GF.ApplyEnabled()
     local state = GF.state
     if state.startedWith == nil then return end   -- before ConfigLoaded
     local want = GF.Get("gfEnabled") and true or false
+    local s = cfg()
+    if want and type(s.gfBeforeStock) == "table" then
+        local previous = s.gfBeforeStock
+        s.gfHideParty, s.gfHideRaid = previous.party ~= false, previous.raid ~= false
+        s.gfHideManager, s.gfBeforeStock = previous.manager == true, nil
+    elseif want and s.gfUseStockFrames and not s.gfHideRaid and not s.gfHideParty then
+        s.gfHideParty, s.gfHideRaid = true, true
+    end
+    s.gfUseStockFrames = not want
     if want == state.startedWith then
         state.askedFor = nil
         return
@@ -1606,6 +1664,7 @@ end
 ---------------------------------------------------------------------------------------------------
 function GF.Login()
     GF.InitAnchor()
+    GF.state.clientReady = true
     GF.RestoreClientSetting()
     if not GF.state.created or GF.state.loggedIn then return end
     GF.state.loggedIn = true
@@ -1666,6 +1725,7 @@ end, "GroupFramesRole")
 local late = CreateFrame("Frame")
 late:RegisterEvent("ADDON_LOADED")
 late:SetScript("OnEvent", function()
+    if GF.state.clientReady then GF.RestoreClientSetting() end
     if not GF.state.created then return end
     GF.HookHealComm()
     GF.HookResComm()
@@ -2036,6 +2096,16 @@ SlashCmdList.FOREVERUIGROUP = function(input)
     local command = ((input or ""):match("^%s*(%S*)") or ""):lower()
     if command == "perf" then
         GF.TogglePerf()
+        return
+    elseif command == "stock" then
+        GF.UseStockFrames()
+        ui.Print(L("Включён возврат штатных фреймов группы и рейда. Выполните /reload.",
+            "Restoring stock party and raid frames. Run /reload."))
+        return
+    elseif command == "own" then
+        GF.UseOwnFrames()
+        ui.Print(L("Включены фреймы группы и рейда ForeverUI. При необходимости выполните /reload.",
+            "ForeverUI party and raid frames enabled. Run /reload if prompted."))
         return
     end
     GF.Report()

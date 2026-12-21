@@ -1050,13 +1050,16 @@ local function applyStock()
         apply(FocusFrameToT, secondary, 2, 3, 0.79)
         apply(PetFrame, small, 1, 5, 1)
     end
+    local skinGroup = setting("ufSkinGroupFrames", true)
     for i = 1, 4 do
-        local prefix = "PartyMemberFrame" .. i
-        apply(_G[prefix], player, 2, 1, 0.625)
-        if chrome then
-            apply(_G[prefix .. "PetFrame"], player, -0.5, -1, 0.4)
-        else
-            apply(_G[prefix .. "PetFrame"], small, 1, 1, 0.53)
+        if skinGroup then
+            local prefix = "PartyMemberFrame" .. i
+            apply(_G[prefix], player, 2, 1, 0.625)
+            if chrome then
+                apply(_G[prefix .. "PetFrame"], player, -0.5, -1, 0.4)
+            else
+                apply(_G[prefix .. "PetFrame"], small, 1, 1, 0.53)
+            end
         end
 
         local boss = _G["Boss" .. i .. "TargetFrame"]
@@ -1076,9 +1079,11 @@ local function applyStock()
     hooksecurefunc("HealthBar_OnValueChanged", updateHealthColor)
     hooksecurefunc("UnitFrameManaBar_UpdateType", updateManaColor)
     hooksecurefunc("PlayerFrame_ToVehicleArt", reskinPlayer)
-    hooksecurefunc("PartyMemberFrame_ToPlayerArt", reskinParty)
-    hooksecurefunc("PartyMemberFrame_ToVehicleArt", reskinParty)
-    hooksecurefunc("PartyMemberFrame_UpdateMember", updatePartyLevel)
+    if skinGroup then
+        hooksecurefunc("PartyMemberFrame_ToPlayerArt", reskinParty)
+        hooksecurefunc("PartyMemberFrame_ToVehicleArt", reskinParty)
+        hooksecurefunc("PartyMemberFrame_UpdateMember", updatePartyLevel)
+    end
     hooksecurefunc("TargetFrame_UpdateBuffAnchor", lowerTargetAuras)
     hooksecurefunc("TargetFrame_UpdateDebuffAnchor", lowerTargetAuras)
     hooksecurefunc("TargetFrame_CheckClassification", function(frame, forceNormal)
@@ -1147,7 +1152,7 @@ loader:SetScript("OnEvent", function(self, event, name)
         self:UnregisterEvent("PLAYER_REGEN_ENABLED")
         return
     end
-    if name == addonName or name == "Blizzard_RaidUI" then
+    if setting("ufSkinGroupFrames", true) and (name == addonName or name == "Blizzard_RaidUI") then
         if not raidHooked and RaidPullout_Update then
             raidHooked = true
             hooksecurefunc("RaidPullout_Update", reskinRaid)

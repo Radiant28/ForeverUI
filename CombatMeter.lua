@@ -201,6 +201,13 @@ local function makeRow(parent)
     row.track:SetAllPoints(row)
     row.fill = row:CreateTexture(nil, "ARTWORK")
     row.fill:SetPoint("TOPLEFT", row, "TOPLEFT", fillInset, -fillInset)
+    row.pinLine = row:CreateTexture(nil, "OVERLAY")
+    row.pinLine:SetTexture("Interface\\Buttons\\WHITE8X8")
+    row.pinLine:SetVertexColor(1, 0.82, 0.35, 0.65)
+    row.pinLine:SetHeight(1)
+    row.pinLine:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+    row.pinLine:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, 0)
+    row.pinLine:Hide()
     row.value = row:CreateFontString(nil, "OVERLAY")
     row.value:SetPoint("RIGHT", -5, 0)
     row.value:SetJustifyH("RIGHT")
@@ -260,19 +267,38 @@ local function renderRows(window)
     local threat = mode[1] == THREAT
     local rated = mode[3] and not threat
     local rows, actors = window.rows, window.actors
-    local limit = window.visibleRows
-    window.offset = math.min(math.max(0, #actors - limit), math.max(0, window.offset))
+    local limit, count = window.visibleRows, #actors
+    local offset = math.min(math.max(0, count - limit), math.max(0, window.offset))
+    window.offset = offset
+    local pinnedRank
+    if rated and window.combat and limit > 0 and offset + limit < count then
+        local player = window.combat[mode[1]][UnitGUID("player")]
+        if player then
+            for rank = offset + limit + 1, count do
+                if actors[rank] == player then
+                    pinnedRank = rank
+                    break
+                end
+            end
+        end
+    end
     local max = actors[1] and barValue(actors[1], window, rated) or 1
     if max <= 0 then max = 1 end
     local fillWidth = window:GetWidth() - 2 * (rowInset + fillInset)
     for i, row in ipairs(rows) do
-        local rank = i + window.offset
+        local pinned = i == limit and pinnedRank ~= nil
+        local rank = pinned and pinnedRank or i + offset
         local actor = i <= limit and actors[rank]
         row.actor = actor or nil
+        shown(row.pinLine, pinned)
         if actor then
             local color = RAID_CLASS_COLORS[actor.class]
             local r, g, b = color and color.r or 0.72, color and color.g or 0.64, color and color.b or 0.43
-            row.name:SetText(("%d. %s"):format(rank, actor.name))
+            if pinned then
+                row.name:SetText(("%d/%d  %s"):format(rank, count, actor.name))
+            else
+                row.name:SetText(("%d. %s"):format(rank, actor.name))
+            end
             if threat then
                 row.value:SetText(threatText(actor))
                 if actor.tanking then row.value:SetTextColor(1, 0.35, 0.25) else row.value:SetTextColor(1, 1, 1) end

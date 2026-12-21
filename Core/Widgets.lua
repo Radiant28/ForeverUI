@@ -141,6 +141,17 @@ function W.Text(parent, fontObject, layer)
     return text
 end
 
+function W.SetBrandTitle(title, section)
+    local brand = "|cffe8b871FOREVER UI|r"
+    title:SetText(section and (brand .. "   |cff897351/|r   " .. section) or brand)
+end
+
+function W.BrandTitle(parent, section)
+    local title = W.Text(parent, W.fonts.heading)
+    W.SetBrandTitle(title, section)
+    return title
+end
+
 function W.Line(parent, color, layer)
     local line = parent:CreateTexture(nil, layer or "ARTWORK")
     line:SetTexture(white)
@@ -380,6 +391,17 @@ function W.BuildBronzeChrome(window, scale, ring, noGround)
     chrome:SetScript("OnSizeChanged", function(_, w, h) obj:Update(w, h) end)
     obj:Update()
     return obj
+end
+
+-- Use the same translucent slate behind both settings windows.
+function W.OptionsChrome(window, scale)
+    local chrome = W.BuildBronzeChrome(window, scale, false, true)
+    local bg = W.Line(window, { 0.11, 0.115, 0.125, 0.72 }, "BACKGROUND")
+    if bg.SetDrawLayer then bg:SetDrawLayer("BACKGROUND", -8) end
+    bg:SetPoint("TOPLEFT", 4, -4)
+    bg:SetPoint("BOTTOMRIGHT", -4, 4)
+    window.darkBg = bg
+    return chrome
 end
 
 local INNER_SLICES = {

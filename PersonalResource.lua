@@ -10,7 +10,7 @@
 -- 1 Fire, 2 Earth, 3 Water, 4 Air. UnitBuff returns the spell id as the 11th value. There is no heal
 -- prediction API in the stock client: UnitGetIncomingHeals (if the Nozdor client has it) wins, then
 -- LibHealComm-4.0 (if another addon ships it). Absorb amounts come from UnitGetTotalAbsorbs when it
--- exists; otherwise known shield auras only light the shield border. Everything here is plain
+-- exists; otherwise known shield auras show a short shield indicator. Everything here is plain
 -- (insecure) frames, so nothing waits for combat to end.
 --
 -- Performance: every update is event driven. The single OnUpdate on `driver` runs only while a bar
@@ -64,6 +64,16 @@ function PRD.DB()
             if t.prdPowerText == "current" or t.prdPowerText == nil then t.prdPowerText = "split" end
             t.prdForeverStyleV2 = true
         end
+        if type(t) == "table" and not t.prdForeverStyleV3 then
+            -- Only replace the previous default geometry as a set. Leave tuned profiles intact.
+            if (t.prdWidth or 220) == 220 and (t.prdHealthHeight or 14) == 14
+                and (t.prdPowerHeight or 14) == 14 and (t.prdPowerGap or 2) == 2 then
+                t.prdWidth, t.prdHealthHeight, t.prdPowerHeight, t.prdPowerGap = 140, 18, 18, 1
+            end
+            if t.prdHealthText == "split" then t.prdHealthText = "blizzard" end
+            if t.prdPowerText == "split" then t.prdPowerText = "blizzard" end
+            t.prdForeverStyleV3 = true
+        end
     end
     if not s.prdPerSpec then return profiles.shared end
     local group = PRD.TalentGroup()
@@ -102,7 +112,7 @@ PRD.Get = C
 -- Static data
 ---------------------------------------------------------------------------------------------------
 PRD.powerColors = {
-    [0] = { 0.20, 0.45, 1.00 },  -- mana
+    [0] = { 0.10, 0.28, 1.00 },  -- mana
     [1] = { 0.90, 0.15, 0.15 },  -- rage
     [2] = { 1.00, 0.50, 0.25 },  -- focus (hunter pets)
     [3] = { 1.00, 0.90, 0.20 },  -- energy
@@ -178,8 +188,20 @@ PRD.raidBuffIDs = {
     24907, 24932, 50170, 29801, 53648, 30808, 31869, 75447, -- Moonkin, Leader of the Pack, Rampage, Unleashed Rage, Arcane Empowerment, Ferocious Inspiration
     8076, 8075, 5677, 5675, 8836, 8515, 3738, 52109, 58753, -- totem auras
 }
--- Shields: their presence lights the shield border when the client tells no absorb amount.
-PRD.shieldIDs = { 17, 53601, 58597, 11426, 1463, 47753, 543, 6143, 6229, 48707, 64413, 64411, 7812 }
+local shieldStyles = {
+    { ids = { 17, 48065, 48066 }, color = { 0.42, 0.76, 1.00 } }, -- Power Word: Shield
+    { ids = { 53601, 58597 },     color = { 1.00, 0.74, 0.24 } }, -- Sacred Shield
+    { ids = { 11426, 43039 },     color = { 0.21, 0.95, 0.95 } }, -- Ice Barrier
+    { ids = { 1463, 43020 },      color = { 0.64, 0.44, 1.00 } }, -- Mana Shield
+    { ids = { 47753 },            color = { 1.00, 0.58, 0.84 } }, -- Divine Aegis
+    { ids = { 543, 43010 },        color = { 1.00, 0.37, 0.17 } }, -- Fire Ward
+    { ids = { 6143, 43012 },       color = { 0.47, 0.60, 1.00 } }, -- Frost Ward
+    { ids = { 6229, 47891 },       color = { 0.78, 0.29, 0.89 } }, -- Shadow Ward
+    { ids = { 48707 },            color = { 0.38, 1.00, 0.36 } }, -- Anti-Magic Shell
+    { ids = { 64411, 64413 },     color = { 1.00, 0.90, 0.59 } }, -- Val'anyr
+    { ids = { 7812, 47986 },       color = { 0.88, 0.48, 0.34 } }, -- Sacrifice
+    { ids = { 62606 },            color = { 0.69, 0.82, 0.30 } }, -- Savage Defense
+}
 
 -- Stack trackers by class: the first aura found wins ("auto"); max is the segment count.
 PRD.stackSets = {
@@ -213,11 +235,23 @@ local function buildSet(ids)
     return set
 end
 
+local function buildShieldSet()
+    local set = { ids = {}, names = {} }
+    for _, style in ipairs(shieldStyles) do
+        for _, id in ipairs(style.ids) do
+            set.ids[id] = style.color
+            local name = spellName(id)
+            if name then set.names[name] = style.color end
+        end
+    end
+    return set
+end
+
 local sets
 local function staticSets()
     if not sets then
         sets = { procs = buildSet(PRD.procIDs), important = buildSet(PRD.importantIDs),
-            raid = buildSet(PRD.raidBuffIDs), shields = buildSet(PRD.shieldIDs) }
+            raid = buildSet(PRD.raidBuffIDs), shields = buildShieldSet() }
     end
     return sets
 end
@@ -328,7 +362,7 @@ end
 local root = CreateFrame("Frame", "ForeverStockUIPersonalResource", UIParent)
 root:SetFrameStrata("MEDIUM")
 root:SetClampedToScreen(true)
-root:SetWidth(220)
+root:SetWidth(140)
 root:SetHeight(40)
 root:SetPoint("CENTER", UIParent, "CENTER", 0, -170)
 root:SetAlpha(0)
@@ -369,7 +403,7 @@ local function newBar(parent, smooth)
     return holder
 end
 
--- A soft glow around a frame (critical health, shield, max combo points, proc icons).
+-- A soft glow around a frame (critical health, max combo points, proc icons).
 local function newGlow(parent, size)
     local glow = CreateFrame("Frame", nil, parent)
     glow:SetPoint("TOPLEFT", -(size or 2), size or 2)
@@ -462,33 +496,62 @@ local function applyChamferChrome(holder)
     local top = CreateFrame("Frame", nil, holder)
     top:SetFrameLevel(holder:GetFrameLevel() + 3)
     top:SetAllPoints(holder)
-    local rim = top:CreateTexture(nil, "OVERLAY")
-    rim:SetTexture(MID_ART .. "uicastingbarborder-atlas")
-    rim:SetTexCoord(0, 428 / 512, 0, 0.0625)
-    rim:SetVertexColor(1.0, 0.90, 0.74, 1.0)
-    rim:SetPoint("TOPLEFT", -2, 2)
-    rim:SetPoint("BOTTOMRIGHT", 2, -2)
+    -- Keep the bevels fixed when the width changes. Only stretch the straight section.
+    local function rimSlice(layer, left, right)
+        local tex = top:CreateTexture(nil, layer)
+        tex:SetTexture(MID_ART .. "uicastingbarborder-atlas")
+        tex:SetTexCoord(left / 512, right / 512, 0, 0.0625)
+        return tex
+    end
+    local function rimPiece(left, right)
+        local tex = rimSlice("BORDER", left, right)
+        tex:SetVertexColor(0.92, 0.87, 0.76, 1)
+        if holder.criticalRim then
+            local glow = rimSlice("ARTWORK", left, right)
+            glow:SetAllPoints(tex)
+            glow:SetBlendMode("BLEND")
+            glow:Hide()
+            holder.criticalRim[#holder.criticalRim + 1] = glow
+        end
+        return tex
+    end
+    local left, rim, right = rimPiece(0, 14), rimPiece(14, 414), rimPiece(414, 428)
+    left:SetPoint("TOPLEFT", -2, 1)
+    left:SetPoint("BOTTOMLEFT", -2, -1)
+    right:SetPoint("TOPRIGHT", 2, 1)
+    right:SetPoint("BOTTOMRIGHT", 2, -1)
+    rim:SetPoint("TOPLEFT", left, "TOPRIGHT", 0, 0)
+    rim:SetPoint("BOTTOMRIGHT", right, "BOTTOMLEFT", 0, 0)
+    holder.rimLeft, holder.rimRight = left, right
 
     holder.text:SetParent(top)
     holder.text:SetDrawLayer("OVERLAY")
     holder.pctText = newText(top)
-    holder.pctText:SetPoint("RIGHT", holder.bar, "RIGHT", -5, 0)
-    if holder.pctText.SetJustifyH then holder.pctText:SetJustifyH("RIGHT") end
+    holder.text:SetTextColor(1, 0.95, 0.84)
+    holder.pctText:SetTextColor(1, 0.95, 0.84)
     holder.pctText:Hide()
     holder.rim = rim
+    return top
 end
 
 local health = newBar(root, true)
-applyChamferChrome(health)
+health.criticalRim = {}
+local healthChrome = applyChamferChrome(health)
 PRD.health = health
 health.heal = health.bar:CreateTexture(nil, "ARTWORK")
 health.heal:SetTexture(WHITE)
 health.heal:Hide()
 health.absorb = health.bar:CreateTexture(nil, "ARTWORK")
 health.absorb:SetTexture(WHITE)
+health.absorb:SetDesaturated(true)
 health.absorb:Hide()
-health.critical = newGlow(health, 2)
-health.shieldGlow = newGlow(health, 1)
+health.shieldGlow = healthChrome:CreateTexture(nil, "OVERLAY")
+health.shieldGlow:SetTexture(MID_ART .. "uicastingbar-Edge")
+health.shieldGlow:SetDesaturated(true)
+health.shieldGlow:SetTexCoord(9 / 32, 23 / 32, 4 / 64, 60 / 64)
+health.shieldGlow:SetBlendMode("ADD")
+health.shieldGlow:SetWidth(5)
+health.shieldGlow:Hide()
 health.text:SetDrawLayer("OVERLAY")
 
 -- Power -------------------------------------------------------------------------------------------
@@ -594,7 +657,7 @@ PRD.classLabel = classLabel
 local state = {
     combat = false, hostile = false, mouse = false, busy = false,
     powerType = 0, lastPower = nil, energyTick = nil, tickGap = nil, fiveStart = nil,
-    critical = false, criticalFlash = 0, shield = false, absorb = 0, heal = 0,
+    critical = false, criticalFlash = 0, shield = false, absorb = 0, heal = 0, healthMax = 0,
     runesBusy = false, totemsBusy = false, timedAuras = false, combo = 0,
     alpha = 0, targetAlpha = 0, stacks = 0,
 }
@@ -646,16 +709,14 @@ function PRD.SetBarTarget(bar, fraction)
     end
 end
 
-local function placeOverlay(texture, anchor, offset, width, fraction, maxFraction, r, g, b, a)
-    local w = width * max(0, min(fraction, maxFraction))
-    if w < 1 then texture:Hide() return 0 end
+local function placeOverlay(texture, anchor, offset, width)
+    if width < 1 then texture:Hide() return 0 end
     texture:ClearAllPoints()
     texture:SetPoint("TOPLEFT", anchor, "TOPRIGHT", offset, 0)
     texture:SetPoint("BOTTOMLEFT", anchor, "BOTTOMRIGHT", offset, 0)
-    texture:SetWidth(w)
-    texture:SetVertexColor(r, g, b, a)
+    texture:SetWidth(width)
     texture:Show()
-    return w
+    return width
 end
 
 function PRD.ColorHealth(fraction)
@@ -678,20 +739,56 @@ local function applyBarText(holder, mode, cur, most)
         if holder.pctText then holder.pctText:SetText(""); holder.pctText:Hide() end
         return
     end
-    if mode == "split" and holder.pctText then
-        holder.text:ClearAllPoints()
-        holder.text:SetPoint("LEFT", holder.bar, "LEFT", 5, 0)
+    if (mode == "blizzard" or mode == "split") and holder.pctText then
         holder.text:SetText(tostring(floor((cur or 0) + 0.5)))
-        holder.pctText:ClearAllPoints()
-        holder.pctText:SetPoint("RIGHT", holder.bar, "RIGHT", -5, 0)
         holder.pctText:SetText(floor((cur or 0) / most * 100 + 0.5) .. "%")
-        holder.pctText:Show()
+        -- Allow for both insets, the rim and a small gap between the numbers.
+        local available = (C("prdWidth") or 140) - 22 - holder.pctText:GetStringWidth()
+        if holder.text:GetStringWidth() > available then holder.text:SetText(PRD.Short(cur)) end
+        shown(holder.pctText, holder.text:GetStringWidth() <= available)
         return
     end
-    holder.text:ClearAllPoints()
-    holder.text:SetPoint("CENTER", holder.bar, "CENTER", 0, 0)
     holder.text:SetText(PRD.FormatValue(mode, cur, most))
     if holder.pctText then holder.pctText:SetText(""); holder.pctText:Hide() end
+end
+
+local function layoutHealthOverlays()
+    local bar = health.bar
+    local width, most = bar:GetWidth() or 0, state.healthMax
+    local fill = bar:GetStatusBarTexture()
+    -- Account for the visible fill while it moves towards the latest health value.
+    local missing = width * (1 - max(bar.current, bar.target))
+    local shield = most > 0 and (state.absorb > 0 or state.shield)
+    local used = 0
+    if shield and C("prdShield") then
+        local absorbWidth = state.absorb > 0 and width * state.absorb / most or 8
+        used = placeOverlay(health.absorb, fill, 0, min(absorbWidth, missing))
+    else
+        health.absorb:Hide()
+    end
+    if shield then
+        local edge = bar.target >= 1 and bar or fill
+        local glow = health.shieldGlow
+        glow:ClearAllPoints()
+        glow:SetPoint("TOP", edge, "TOPRIGHT", 0, 3)
+        glow:SetPoint("BOTTOM", edge, "BOTTOMRIGHT", 0, -3)
+        glow:Show()
+    else
+        health.shieldGlow:Hide()
+    end
+    if C("prdHealPrediction") and most > 0 then
+        placeOverlay(health.heal, fill, used, min(width * state.heal / most, missing - used))
+    else
+        health.heal:Hide()
+    end
+end
+
+local function updateShieldColor()
+    local r, g, b, a = rgb(C("prdShieldColor"), { 0.85, 0.95, 1, 0.6 })
+    if state.shieldColor and not PRD.test then r, g, b = unpack(state.shieldColor) end
+    local opacity = a or 0.6
+    health.absorb:SetVertexColor(r, g, b, opacity)
+    health.shieldGlow:SetVertexColor(r, g, b, min(1, opacity * 1.15))
 end
 
 function PRD.UpdateHealth()
@@ -700,30 +797,10 @@ function PRD.UpdateHealth()
     local bar = health.bar
     PRD.SetBarTarget(bar, fraction)
     PRD.ColorHealth(fraction)
-    applyBarText(health, C("prdHealthText") or "split", cur, most)
-    -- Incoming heals and shields sit on the missing part, anchored to the fill's right edge.
-    local width = bar:GetWidth() or 0
-    local missing = 1 - bar.target
-    local used = 0
-    if C("prdHealPrediction") and most > 0 then
-        local r, g, b, a = rgb(C("prdHealColor"), { 0.4, 1, 0.5, 0.45 })
-        used = placeOverlay(health.heal, bar:GetStatusBarTexture(), 0, width, heal / most, missing, r, g, b, a or 0.45)
-    else
-        health.heal:Hide()
-    end
-    state.heal = heal
-    state.absorb = absorb
-    local shieldOn = C("prdShield")
-    if shieldOn and most > 0 and absorb > 0 then
-        local r, g, b, a = rgb(C("prdShieldColor"), { 0.85, 0.95, 1, 0.6 })
-        placeOverlay(health.absorb, bar:GetStatusBarTexture(), used, width, absorb / most,
-            max(0, missing - (width > 0 and used / width or 0)), r, g, b, a or 0.6)
-    else
-        health.absorb:Hide()
-    end
-    local r, g, b = rgb(C("prdShieldColor"), { 0.85, 0.95, 1 })
-    health.shieldGlow:SetBackdropBorderColor(r, g, b, 0.9)
-    shown(health.shieldGlow, shieldOn and (absorb > 0 or state.shield or PRD.test))
+    applyBarText(health, C("prdHealthText") or "blizzard", cur, most)
+    state.healthMax, state.heal, state.absorb = most, heal, absorb
+    updateShieldColor()
+    layoutHealthOverlays()
     -- Critical health: a short pulse when crossing the threshold, then a steady soft edge.
     local critical = most > 0 and fraction * 100 < (C("prdCritical") or 30) and not UnitIsDeadOrGhost("player")
     if PRD.test then critical = false end
@@ -732,9 +809,8 @@ function PRD.UpdateHealth()
         PRD.Wake()
     end
     state.critical = critical
-    local cr, cg, cb = rgb(C("prdCriticalColor"), { 1, 0.1, 0.1 })
-    health.critical:SetBackdropBorderColor(cr, cg, cb, 0.6)
-    shown(health.critical, critical and C("prdCriticalGlow"))
+    local visible = critical and C("prdCriticalGlow")
+    for _, piece in ipairs(health.criticalRim) do shown(piece, visible) end
     PRD.Evaluate()
 end
 
@@ -782,7 +858,7 @@ function PRD.UpdatePower()
     if C("prdPowerColorMode") == "custom" then r, g, b = rgb(C("prdPowerColor"), color) end
     bar:SetStatusBarColor(r, g, b)
     bar.bg:SetVertexColor(r * 0.14, g * 0.14, b * 0.14, 0.88)
-    applyBarText(power, C("prdPowerText") or "split", cur, most)
+    applyBarText(power, C("prdPowerText") or "blizzard", cur, most)
     state.powerRest = PRD.PowerAtRest(kind, cur, most)
     PRD.UpdateDruidMana()
     PRD.Evaluate()
@@ -1115,7 +1191,7 @@ function PRD.UpdateClass()
 end
 
 ---------------------------------------------------------------------------------------------------
--- Auras: one scan per UNIT_AURA feeds the strip, the stack tracker and the shield border
+-- Auras: one scan per UNIT_AURA feeds the strip, the stack tracker and the shield indicator
 ---------------------------------------------------------------------------------------------------
 local userLists = {}
 function PRD.RebuildLists()
@@ -1154,13 +1230,19 @@ function PRD.ScanAuras()
     for k in pairs(harmfulCounts) do harmfulCounts[k] = nil end
     for i = #auraList, 1, -1 do auraList[i] = nil end
     local s = staticSets()
-    local shield = false
+    local shieldColor, newestShield
     local strip = C("prdShowAuras")
     for i = 1, 40 do
         local name, _, icon, count, _, duration, expires, caster, _, _, id = UnitBuff("player", i)
         if not name then break end
         auraCounts[name] = (count and count > 0) and count or 1
-        if inSet(s.shields, name, id) then shield = true end
+        local color = inSet(s.shields, name, id)
+        if color then
+            local applied = (duration or 0) > 0 and (expires or 0) > 0 and expires - duration or -math.huge
+            if not newestShield or applied > newestShield then
+                shieldColor, newestShield = color, applied
+            end
+        end
         if strip and PRD.AuraWanted(name, id, duration, caster) then
             auraList[#auraList + 1] = { index = i, name = name, icon = icon, count = count or 0, duration = duration or 0,
                 expires = expires or 0, id = id, glow = PRD.AuraGlows(name, id, count) }
@@ -1171,7 +1253,7 @@ function PRD.ScanAuras()
         if not name then break end
         harmfulCounts[name] = (count and count > 0) and count or 1
     end
-    state.shield = shield
+    state.shield, state.shieldColor = shieldColor ~= nil, shieldColor
     table.sort(auraList, function(a, b)
         if a.glow ~= b.glow then return a.glow end
         local ea = a.expires > 0 and a.expires or math.huge
@@ -1240,9 +1322,6 @@ function PRD.UpdateAuras()
         local mode = PRD.ClassMode()
         if mode ~= PRD.classMode then PRD.UpdateClass() elseif mode == "stacks" then PRD.UpdateStacks() end
     end
-    if C("prdShield") then
-        shown(health.shieldGlow, state.absorb > 0 or state.shield or PRD.test)
-    end
     PRD.Evaluate()
 end
 
@@ -1253,6 +1332,7 @@ function PRD.Busy()
     if PRD.test then return true end
     local cur, most = UnitHealth("player") or 0, UnitHealthMax("player") or 0
     if most > 0 and cur < most and not UnitIsDeadOrGhost("player") then return true end
+    if C("prdShowHealth") and health.shieldGlow:IsShown() then return true end
     if C("prdShowPower") and state.powerRest == false then return true end
     if PRD.DruidManaVisible() and state.druidRest == false then return true end
     if (state.combo or 0) > 0 or state.runesBusy or state.totemsBusy then return true end
@@ -1365,6 +1445,7 @@ local function step(self, elapsed)
                 bar.current = bar.current + diff * rate
                 if abs(bar.target - bar.current) <= 0.0005 then bar.current = bar.target end
                 bar:SetValue(bar.current)
+                if bar == health.bar then layoutHealthOverlays() end
                 active = true
             end
         end
@@ -1384,9 +1465,10 @@ local function step(self, elapsed)
     end
     -- Critical pulse; the flash also wakes the panel, so keep running until it ends.
     if now < (state.criticalFlash or 0) then active = true end
-    if health.critical:IsShown() then
+    if health.criticalRim[1]:IsShown() then
         local flash = now < (state.criticalFlash or 0)
-        health.critical:SetAlpha(flash and (0.5 + 0.5 * math.sin(now * 12)) or 0.55)
+        local alpha = flash and (0.5 + 0.5 * math.sin(now * 12)) or 0.55
+        for _, piece in ipairs(health.criticalRim) do piece:SetAlpha(0.6 * alpha) end
         if flash then active = true end
     end
     -- Spark.
@@ -1440,7 +1522,7 @@ end
 -- Layout and appearance
 ---------------------------------------------------------------------------------------------------
 function PRD.Layout()
-    local width = C("prdWidth") or 220
+    local width = C("prdWidth") or 140
     local gap = C("prdGap") or 2
     local y = 0
     local above   -- the layer above: each layer hangs under it, so no two layers can overlap
@@ -1464,8 +1546,8 @@ function PRD.Layout()
     place(auraStrip, auraSize, C("prdShowAuras"), 0)
     local first = true
     local function offsetFor(g) if first then first = false return C("prdShowAuras") and gap or 0 end return g end
-    if C("prdShowHealth") then place(health, C("prdHealthHeight") or 14, true, offsetFor(gap)) else health:Hide() end
-    if C("prdShowPower") then place(power, C("prdPowerHeight") or 14, true, offsetFor(C("prdPowerGap") or 0)) else power:Hide() end
+    if C("prdShowHealth") then place(health, C("prdHealthHeight") or 18, true, offsetFor(gap)) else health:Hide() end
+    if C("prdShowPower") then place(power, C("prdPowerHeight") or 18, true, offsetFor(C("prdPowerGap") or 1)) else power:Hide() end
     if PRD.DruidManaVisible() then
         place(druidMana, C("prdDruidHeight") or 4, true, offsetFor(0))
     else
@@ -1482,13 +1564,32 @@ function PRD.Layout()
     root:SetHeight(max(1, y))
 end
 
+local function layoutBarText(holder, mode)
+    local split = mode == "blizzard" or mode == "split"
+    holder.text:ClearAllPoints()
+    holder.pctText:ClearAllPoints()
+    if split then
+        local left, right = holder.pctText, holder.text
+        if mode == "split" then left, right = right, left end
+        left:SetPoint("LEFT", holder.bar, "LEFT", 8, 0)
+        right:SetPoint("RIGHT", holder.bar, "RIGHT", -8, 0)
+    else
+        holder.text:SetPoint("CENTER", holder.bar, "CENTER", 0, 0)
+    end
+    shown(holder.text, mode ~= "none")
+    shown(holder.pctText, split)
+end
+
 function PRD.ApplyAppearance()
     local texture = barPath()
     local size = C("prdFontSize") or 11
     -- A text never grows past its bar: a bigger one would spill onto the layers above and below.
-    local heights = { [health] = C("prdHealthHeight") or 14, [power] = C("prdPowerHeight") or 14,
+    local heights = { [health] = C("prdHealthHeight") or 18, [power] = C("prdPowerHeight") or 18,
         [druidMana] = C("prdDruidHeight") or 4 }
     for _, holder in ipairs({ health, power, druidMana }) do
+        local cap = max(3, floor((heights[holder] + 2) * 14 / 32 + 0.5))
+        holder.rimLeft:SetWidth(cap)
+        holder.rimRight:SetWidth(cap)
         holder.bar:SetStatusBarTexture(texture)
         holder.bar.bg:SetTexture(texture)
         local fsz = max(6, min(size, heights[holder] + 2))
@@ -1503,10 +1604,12 @@ function PRD.ApplyAppearance()
     setFont(classLabel)
     health.heal:SetTexture(texture)
     health.absorb:SetTexture(texture)
-    shown(health.text, C("prdHealthText") ~= "none")
-    shown(power.text, C("prdPowerText") ~= "none")
-    if health.pctText then shown(health.pctText, (C("prdHealthText") or "split") == "split") end
-    if power.pctText then shown(power.pctText, (C("prdPowerText") or "split") == "split") end
+    local hr, hg, hb, ha = rgb(C("prdHealColor"), { 0.4, 1, 0.5, 0.45 })
+    health.heal:SetVertexColor(hr, hg, hb, ha or 0.45)
+    local cr, cg, cb = rgb(C("prdCriticalColor"), { 1, 0.1, 0.1 })
+    for _, piece in ipairs(health.criticalRim) do piece:SetVertexColor(cr, cg, cb) end
+    layoutBarText(health, C("prdHealthText") or "blizzard")
+    layoutBarText(power, C("prdPowerText") or "blizzard")
     -- Keep the fill below the texts.
     health.heal:SetDrawLayer("ARTWORK")
     health.absorb:SetDrawLayer("ARTWORK")
@@ -1522,10 +1625,10 @@ function PRD.ApplyPosition()
 end
 
 function PRD.Refresh()
-    PRD.UpdateHealth()
     PRD.UpdatePower()
     PRD.UpdateClass()
     PRD.UpdateAuras()
+    PRD.UpdateHealth()
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -1583,6 +1686,12 @@ local function setLive(on)
     for _, e in ipairs(list) do
         if on then events:RegisterEvent(e) else events:UnregisterEvent(e) end
     end
+    -- Some clients expose the absorb API without registering the corresponding event.
+    if on and UnitGetTotalAbsorbs then
+        pcall(events.RegisterEvent, events, "UNIT_ABSORB_AMOUNT_CHANGED")
+    elseif not on then
+        pcall(events.UnregisterEvent, events, "UNIT_ABSORB_AMOUNT_CHANGED")
+    end
     PRD.live = on
 end
 
@@ -1604,7 +1713,7 @@ events:SetScript("OnEvent", function(_, event, unit, ...)
         return
     end
     if not PRD.live then return end
-    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" then
+    if event == "UNIT_HEALTH" or event == "UNIT_MAXHEALTH" or event == "UNIT_ABSORB_AMOUNT_CHANGED" then
         if unit == "player" then PRD.UpdateHealth() end
     elseif isPowerEvent[event] then
         if unit == "player" then PRD.UpdatePower() end
