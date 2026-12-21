@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="screenshots/banner.jpg" alt="ForeverUI" width="100%">
+</p>
+
 # ForeverUI
 
 **Fan-made World of Warcraft 3.3.5a (WotLK / Nozdor) UI Suite**
@@ -13,6 +17,22 @@
 
 > [!IMPORTANT]
 > **Отказ от ответственности:** ForeverUI является **неофициальным фанатским некоммерческим проектом**. Аддон не связан с **Blizzard Entertainment** или администрацией сервера **Nozdor / WoW: Forever**, не спонсируется и не поддерживается ими. Подробнее см. раздел [«Лицензия и отказ от ответственности»](#license-and-disclaimer).
+
+### Скриншоты
+
+![Общий вид интерфейса ForeverUI](screenshots/ui-overview.jpg)
+
+| Режим редактирования HUD | Окно настроек (`/fui`) |
+|---|---|
+| ![HUD Edit Mode](screenshots/hud-edit-mode.jpg) | ![Окно настроек](screenshots/options.jpg) |
+
+| Дизайнер неймплейтов (`/wfn`) | Фреймы группы и рейда (`/fuigroup`) |
+|---|---|
+| ![Дизайнер неймплейтов](screenshots/nameplate-designer.jpg) | ![Настройки фреймов группы и рейда](screenshots/group-frames-options.jpg) |
+
+| Настройки кулдаунов (`/fcdm`) | Смайлики чата (54 шт.) | Фреймы группы (превью) |
+|---|---|---|
+| ![Настройки кулдаунов](screenshots/cooldown-settings.jpg) | ![Смайлики чата](screenshots/chat-smileys.jpg) | ![Фреймы группы](screenshots/group-frames-preview.png) |
 
 ### Основные возможности
 
@@ -72,6 +92,22 @@
 
 > [!IMPORTANT]
 > **Disclaimer:** ForeverUI is an **unofficial, non-commercial, fan-made addon**. It is not affiliated with, endorsed by, or sponsored by **Blizzard Entertainment** or the **Nozdor / WoW: Forever** team. See [License & Disclaimer](#license-and-disclaimer) for full legal details.
+
+### Screenshots
+
+![ForeverUI Overview](screenshots/ui-overview.jpg)
+
+| HUD Edit Mode | Options Window (`/fui`) |
+|---|---|
+| ![HUD Edit Mode](screenshots/hud-edit-mode.jpg) | ![Options Window](screenshots/options.jpg) |
+
+| Nameplate Designer (`/wfn`) | Group & Raid Frames (`/fuigroup`) |
+|---|---|
+| ![Nameplate Designer](screenshots/nameplate-designer.jpg) | ![Group & Raid Frames Options](screenshots/group-frames-options.jpg) |
+
+| Cooldown Settings (`/fcdm`) | Chat Smileys (54) | Group Frames Preview |
+|---|---|---|
+| ![Cooldown Settings](screenshots/cooldown-settings.jpg) | ![Chat Smileys](screenshots/chat-smileys.jpg) | ![Group Frames Preview](screenshots/group-frames-preview.png) |
 
 ### Key Features
 
