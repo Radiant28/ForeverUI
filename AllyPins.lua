@@ -1,10 +1,8 @@
 local _, ui = ...
--- Group and raid members on the minimap and the world map: a class-coloured pin with the name, an arrow on the
--- minimap edge for allies out of its range, and one pin with a tooltip list for allies standing at one spot.
+-- The client owns party and raid dots on both maps. Add class-coloured names, cluster counts,
+-- hover lists and direction arrows only for allies outside the minimap.
 -- WotLK 3.3.5a, Lua 5.1.
 --
--- The client draws its own party dots on the minimap and an addon cannot remove only those (SetBlipTexture swaps the
--- whole blip sheet: herbs, ore, quests too), so our pin is drawn exactly over the client dot and covers it.
 -- 3.3.5a gives no facing of other players, so the arrow only points from the minimap edge towards an ally.
 -- The minimap needs the zone size in yards: taken from Astrolabe (Gatherer) when loaded, otherwise learned from the
 -- player's own run speed and kept per map file in ForeverStockUIDB.allyMapWidths.
@@ -14,7 +12,7 @@ ui.AllyPins = P
 
 local sin, cos, atan2, sqrt, floor = math.sin, math.cos, math.atan2, math.sqrt, math.floor
 local art = "Interface\\AddOns\\ForeverUI\\Art\\Map\\"
-local DOT, ARROW = art .. "AllyDot", art .. "AllyArrow"
+local ARROW = art .. "AllyArrow"
 
 -- Minimap diameter in yards per zoom level (the values every 3.3.5a map library uses).
 P.MINIMAP_YARDS = {
@@ -307,6 +305,8 @@ local function newPin(layer, size)
     pin:EnableMouse(true)
     pin.icon = pin:CreateTexture(nil, "ARTWORK")
     pin.icon:SetAllPoints(pin)
+    pin.icon:SetTexture(ARROW)
+    pin.icon:Hide()
     pin.label = pin:CreateFontString(nil, "OVERLAY")
     pin.label:SetFont(STANDARD_TEXT_FONT, 9, "OUTLINE")
     pin:SetScript("OnEnter", function(self)
@@ -342,14 +342,11 @@ local function drawPins(layer, pins, size, clusters, centreX, canvas, quiet)
             pin:ClearAllPoints()
             pin:SetPoint("CENTER", relative, (canvas or not centreX) and "TOPLEFT" or "CENTER", x, y)
         end
+        shown(pin.icon, cluster.edge)
         if cluster.edge then
-            pin.icon:SetTexture(ARROW)
             pin.icon:SetTexCoord(P.RotationCoords(P.ArrowAngle(cluster.x, cluster.y)))
-        else
-            pin.icon:SetTexture(DOT)
-            pin.icon:SetTexCoord(0, 1, 0, 1)
+            pin.icon:SetVertexColor(first.r, first.g, first.b)
         end
-        pin.icon:SetVertexColor(first.r, first.g, first.b)
         -- A cluster shows only how many allies stand there: their names are in its list (user request 2026-12-07).
         local count = #cluster.members
         local text
@@ -449,9 +446,12 @@ function P.UpdateMinimap()
         local dx, dy = m.mx - state.px, m.my - state.py
         m.yards = sqrt((dx * state.width) ^ 2 + (dy * state.height) ^ 2)
         local x, y = P.MinimapOffset(dx, dy, state.width, state.height, state.diameter, state.size, state.facing)
-        m.x, m.y, m.edge = P.ClampToEdge(x, y, radius)
+        -- The inset keeps arrows inside the rim. Only the actual map radius determines visibility.
+        m.edge = m.yards > state.diameter / 2
+        if m.edge then x, y = P.ClampToEdge(x, y, radius) end
+        m.x, m.y = x, y
     end
-    -- Every ally in the list gets a pin here (a dot inside or an arrow on the edge), so all of them count.
+    -- Count all allies before clustering, including those represented by arrows.
     mini.count = #list
     mini.quiet = #list > P.MINIMAP_NAMES_MAX
     -- Cluster radius: CLUSTER_YARDS in minimap px at this zoom, never less than the px that keeps pins apart.
@@ -464,35 +464,11 @@ end
 
 local world = { pins = {} }
 
--- Client party and raid icons of the world map (WorldMapFrame.xml); hidden while our pins are on.
-local function stockIcons(fn)
-    for i = 1, 4 do
-        local f = _G["WorldMapParty" .. i]
-        if f then fn(f) end
-    end
-    for i = 1, 40 do
-        local f = _G["WorldMapRaid" .. i]
-        if f then fn(f) end
-    end
-end
-
-local stockHidden
-local function hideStock(hide)
-    if stockHidden == hide then return end
-    stockHidden = hide
-    stockIcons(function(f)
-        f:SetAlpha(hide and 0 or 1)
-        f:EnableMouse(not hide)
-    end)
-end
-
 function P.UpdateWorld()
     local canvas = WorldMapButton
     if not canvas or not option("mapAllyWorld") then
-        hideStock(false)
         return hideAll(world.layer, world.pins)
     end
-    hideStock(true)
     if not world.layer then
         world.layer = CreateFrame("Frame", nil, canvas)
         world.layer:SetAllPoints(canvas)
@@ -580,7 +556,8 @@ driver:SetScript("OnEvent", function(_, event)
 end)
 
 function P.Refresh()
-    if not option("mapAllyWorld") then hideStock(false) end
+    if WorldMapFrame and WorldMapFrame:IsShown() then P.UpdateWorld() end
+    P.UpdateMinimap()
 end
 
 ---------------------------------------------------------------------------------------------------------

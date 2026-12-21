@@ -1,4 +1,4 @@
--- Options page of the floating combat text (CombatText.lua, NiceDamage port). List page (spec.layout = "list")
+-- Options page of the floating combat text (CombatText.lua). List page (spec.layout = "list")
 -- like the raid frames: the parts of the text on the left, the settings of the chosen part on the right.
 -- Values live in ui.Settings().combatText (spec.db); labels and ranges come from the module's own
 -- switch and slider tables, so the page and the module never disagree.
@@ -6,6 +6,10 @@ local _, ui = ...
 local L = ui.L
 local ct = ui.CombatText
 local defaults = ct.defaults
+local damageAnimations = {}
+for _, animation in ipairs(ct.damageAnimations) do
+    damageAnimations[#damageAnimations + 1] = { animation[1], L(animation[2], animation[3]) }
+end
 local function apply() ui.CombatText.Apply() end
 -- Everything else is read while the text animates; only these touch the stock font and CVars.
 local live = { enabled = true, replace3DFont = true, hideBlizzDamage = true, hideBlizzHealing = true,
@@ -50,8 +54,8 @@ local G_MAIN, G_TEXT, G_COLOUR = L("Основное", "General"), L("Текст
 
 ui.RegisterOptions("combattext", {
     title = L("Текст боя", "Combat text"),
-    description = L("Всплывающие цифры урона и лечения (на основе NiceDamage). Тест: /nd test.",
-        "Floating damage and healing numbers (based on NiceDamage). Test: /nd test."),
+    description = L("Всплывающие цифры урона и лечения. Предпросмотр — /fuict test.",
+        "Floating damage and healing numbers. Preview with /fuict test."),
     icon = "Interface\\Icons\\Spell_Fire_FlameBolt",
     group = "combat", order = 20,
     layout = "list",
@@ -102,14 +106,15 @@ ui.RegisterOptions("combattext", {
             slider("iconSize", { depends = "showIcons" })
         ) },
         { id = "animation", title = L("Анимация", "Animation"), group = G_TEXT, options = options(
-            { "select", "animStyle", L("Анимация", "Animation"), default = defaults.animStyle, values = {
-                { "FOUNTAIN", L("Фонтан", "Fountain") }, { "VERTICAL", L("Вверх", "Vertical") },
-                { "DIAGONAL", L("По диагонали", "Diagonal") } } },
-            slider("duration"), slider("floatHeight")
-        ) },
+            { "select", "damageAnimation", L("Анимация исходящего урона", "Outgoing damage animation"),
+                default = defaults.damageAnimation, values = damageAnimations },
+            slider("duration"),
+            { "button", L("Показать пример", "Preview combat text"), func = ct.Test }
+        ), hint = L("Исходящий урон всплывает сразу. Криты стартуют выше обычных попаданий и тиков.",
+            "Outgoing damage appears immediately. Criticals start above ordinary hits and ticks.") },
         { id = "position", title = L("Положение", "Position"), group = G_TEXT,
-            description = L("Текст встаёт над неймплейтом юнита; без неймплейта — в зону на экране со смещением ниже.",
-                "Text stands over the unit's nameplate; without one it goes to a screen zone with the offset below."),
+            description = L("Текст всплывает над неймплейтом цели или её плашкой Nameplate Edge. Без подходящей плашки используется зона на экране.",
+                "Text rises over the unit's nameplate or its Nameplate Edge frame. If neither is available it uses the screen zone."),
             options = options(
                 switch("anchorToNameplates"),
                 slider("nameplateOffsetY", { depends = "anchorToNameplates" }),

@@ -17,6 +17,56 @@ local ELITE_SILVER = THEME_ART .. "elite-silver"
 
 local knownCasters = {}
 
+local function isCaster(view)
+    return view and (view.casterCast or knownCasters[view.identityGUID])
+end
+
+-- The 3.3.5 quest log exposes kill objectives as localized text. Rebuild once after a log update.
+local questTargets
+function Theme.InvalidateQuestTargets()
+    questTargets = nil
+end
+
+local function pendingKillName(text)
+    -- A kill counter can reach its quota before the objective flag updates.
+    text = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local start, _, current, required = text:find("(%d+)%s*/%s*(%d+)%s*$")
+    if start and tonumber(current) >= tonumber(required) then return nil end
+    local label = start and text:sub(1, start - 1):gsub("%s*:?%s*$", "") or text
+    -- Use the client's own kill objective template when available, including localized word order.
+    local format = QUEST_MONSTERS_KILLED
+    if type(format) == "string" then
+        local prefix, suffix = format:match("^(.-)%%s(.-)%%d")
+        if prefix then
+            suffix = suffix:gsub("%s*:?%s*$", "")
+            if label:sub(1, #prefix) == prefix and (#suffix == 0 or label:sub(-#suffix) == suffix) then
+                return label:sub(#prefix + 1, #label - #suffix)
+            end
+        end
+    end
+    return label:gsub(" slain$", ""):gsub(" killed$", ""):gsub("^Убито%s*:?%s*", "")
+end
+
+local function questTarget(name)
+    if not name or not GetNumQuestLogEntries or not GetNumQuestLeaderBoards or not GetQuestLogLeaderBoard then return false end
+    if not questTargets then
+        questTargets = {}
+        for i = 1, GetNumQuestLogEntries() do
+            local _, _, _, _, header, _, complete = GetQuestLogTitle(i)
+            if not header and (not complete or complete == 0) then
+                for j = 1, GetNumQuestLeaderBoards(i) or 0 do
+                    local text, kind, done = GetQuestLogLeaderBoard(j, i)
+                    if text and kind == "monster" and (not done or done == 0) then
+                        local target = pendingKillName(text)
+                        if target then questTargets[target] = true end
+                    end
+                end
+            end
+        end
+    end
+    return questTargets[name] == true
+end
+
 local function getData() return wfn.Data end
 
 local function getProfile()
@@ -66,6 +116,16 @@ function Theme.SetAnchor(region, anchor, rel)
     region:ClearAllPoints()
     region:SetPoint(side[1], rel, side[2], (anchor and anchor.x) or 0, (anchor and anchor.y) or 0)
     if region.SetJustifyH then region:SetJustifyH(just) end
+end
+
+function Theme.AnchorElite(icon, anchor, health, levelBox)
+    -- The stock offset centers a 22px dragon. Keep that center at any size, and respect custom anchors.
+    if levelBox and (not anchor or (anchor.side == 7 and anchor.x == 11 and anchor.y == -11)) then
+        icon:ClearAllPoints()
+        icon:SetPoint("CENTER", levelBox, "TOPRIGHT", 0, 0)
+    else
+        Theme.SetAnchor(icon, anchor, levelBox or health)
+    end
 end
 
 -- ---------------------------------------------------------------------------
@@ -837,25 +897,15 @@ function Theme.ResolveHealthColor(view, unit, r, g, b, friendly, isPlayer, class
             local mc = colors.miniboss.color
             return mc[1], mc[2], mc[3]
         end
-        if not isBoss and colors.caster and colors.caster.enabled then
-            local key = (view and (view.guid or view.fullName))
-            local isCaster = (key and knownCasters[key]) or (view and view.castShown)
-            if not isCaster and unit and UnitPowerType and UnitPowerMax then
-                if UnitPowerType(unit) == 0 and (UnitPowerMax(unit) or 0) > 0 then
-                    isCaster = true
-                end
-            end
-            if isCaster then
-                if key then knownCasters[key] = true end
-                local cc = colors.caster.color
-                if cc then return cc[1], cc[2], cc[3] end
-            end
+        if not isBoss and colors.caster and colors.caster.enabled and isCaster(view) then
+            local cc = colors.caster.color
+            if cc then return cc[1], cc[2], cc[3] end
         end
         if isElite and colors.elite and colors.elite.enabled and colors.elite.color then
             local ec = colors.elite.color
             return ec[1], ec[2], ec[3]
         end
-        if colors.quest and colors.quest.enabled and view and view.isQuest then
+        if colors.quest and colors.quest.enabled and view and (view.isQuest or questTarget(view.fullName)) then
             local qc = colors.quest.color
             if qc then return qc[1], qc[2], qc[3] end
         end
@@ -926,10 +976,9 @@ function Theme.UpdateCast(view, unit, friendly, now, startMS, endMS, channel, sh
     local colors = profile.colors or {}
     local uCfg = profile.units and profile.units[unitKey(friendly, unit and UnitIsPlayer and UnitIsPlayer(unit))]
 
-    if not friendly and view.guid then
-        knownCasters[view.guid] = true
-    elseif not friendly and view.fullName then
-        knownCasters[view.fullName] = true
+    local guid = view.identityGUID
+    if not friendly and view.casterCast and guid and (not unit or UnitGUID(unit) == guid) then
+        knownCasters[guid] = true
     end
 
     if view.cast and view.cast.art then
@@ -1214,7 +1263,7 @@ function Theme.UpdatePlate(view, unit, friendly, isPlayer, target, hovered, now,
     -- Unit type icon (boss / caster / elite)
     local ti = uCfg and uCfg.typeIcon
     if not friendly and not isPlayer and ti and ti.enabled and Data then
-        local key = boss and "boss" or (knownCasters[view.guid or view.fullName] and "caster") or (elite and "elite")
+        local key = boss and "boss" or (isCaster(view) and "caster") or (elite and "elite")
         local path = key and Data.ICONS.type[key]
         if path then
             if t._tiPath ~= path or t._tiRev ~= rev or t._tiUKey ~= uKey then
@@ -1236,7 +1285,7 @@ function Theme.UpdatePlate(view, unit, friendly, isPlayer, target, hovered, now,
         wfn.Extras.UpdatePlate(view, unit, friendly, isPlayer, boss, view.displayLevel, now, target)
     end
 
-    -- Elite / Rare dragon icon (above levelBox; anchored to levelBox TOPRIGHT in Classic, health TOPRIGHT otherwise)
+    -- The dragon follows the visible level box in every style.
     local el = uCfg and uCfg.eliteIcon
     if not friendly and not isPlayer and el and el.enabled then
         local cls = view.classification
@@ -1244,10 +1293,8 @@ function Theme.UpdatePlate(view, unit, friendly, isPlayer, target, hovered, now,
         local show = boss or elite or rare
         if show and not (cls == "rare" and el.showRare == false) then
             local isSilver = rare and (el.showRare ~= false) and true or false
-            local st = profile.style or {}
             local ex = view.extras
-            local useLvlBox = (st.borderStyle == "classic") and uCfg and uCfg.level and uCfg.level.enabled and uCfg.level.box and ex and ex.levelBox and ex.levelBox:IsShown()
-            local anchorTo = useLvlBox and ex.levelBox or view.health
+            local useLvlBox = uCfg.level and uCfg.level.enabled and uCfg.level.box and ex and ex.levelBox and ex.levelBox:IsShown()
             local elKey = rev .. ":" .. uKey .. ":" .. (isSilver and "S" or "G") .. ":" .. (el.flip and "F" or "N") .. ":" .. (useLvlBox and "L" or "H")
             if t._elKey ~= elKey then
                 t._elKey = elKey
@@ -1264,7 +1311,7 @@ function Theme.UpdatePlate(view, unit, friendly, isPlayer, target, hovered, now,
                 if t.eliteIcon.SetDesaturated then t.eliteIcon:SetDesaturated(false) end
                 t.eliteIcon:SetVertexColor(1, 1, 1, 1)
                 t.eliteIcon:SetSize(sz, sz)
-                Theme.SetAnchor(t.eliteIcon, el.anchor or DEF_ANCHOR_ELITE, anchorTo)
+                Theme.AnchorElite(t.eliteIcon, el.anchor or DEF_ANCHOR_ELITE, view.health, useLvlBox and ex.levelBox)
             end
             if not t.eliteIcon:IsShown() then t.eliteIcon:Show() end
         elseif t.eliteIcon:IsShown() then

@@ -17,6 +17,10 @@ ui.RegisterOptions("unitframes", {
         { title = L("Модуль", "Module"), options = {
             { "toggle", "unitFramesEnabled", L("Оформление WoW: Forever", "WoW: Forever styling"), default = true, reload = true,
                 tooltip = L("Отключает переоформление штатных рамок.", "Turns off the restyling of the stock frames.") },
+            { "toggle", "ufSkinGroupFrames", L("Оформлять штатные фреймы группы и рейда", "Style stock party and raid frames"),
+                default = true, reload = true,
+                tooltip = L("Применяет оформление WoW: Forever к штатным рамкам группы и выносным окнам рейда. Выключите, чтобы оставить их в стандартном виде Blizzard.",
+                    "Applies WoW: Forever styling to stock party frames and raid pullouts. Turn off to keep them in Blizzard's default look.") },
             { "toggle", "ufChromeAll", L("Бронзовая оправа на всех рамках", "Bronze chrome on every frame"), default = true,
                 reload = true, tooltip = L("Фокус, боссы, питомцы и цели целей в той же оправе, что игрок и цель. Выключите для прежнего компактного вида.",
                     "Focus, bosses, pets and targets of targets share the player and target chrome. Turn off for the old compact look.") },

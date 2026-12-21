@@ -894,20 +894,10 @@ Suite.sounds = {
 function Suite.SoundItems()
     local items = {}
     for _, entry in ipairs(Suite.sounds) do items[#items + 1] = { entry[1], entry[2] } end
-    local registry = LibStub and LibStub("LibSharedMedia-3.0", true)
-    for _, name in ipairs(registry and registry:List("sound") or {}) do
-        if name ~= "None" then items[#items + 1] = { "lsm:" .. name, name } end
-    end
     return items
 end
 function Suite.PlayAlert(sound)
-    if type(sound) ~= "string" or sound == "" then return end
-    if sound:sub(1, 4) == "lsm:" then
-        local registry = LibStub and LibStub("LibSharedMedia-3.0", true)
-        local path = registry and registry:Fetch("sound", sound:sub(5), true)
-        if path then PlaySoundFile(path) end
-        return
-    end
+    if type(sound) ~= "string" or sound == "" or sound:sub(1, 4) == "lsm:" then return end
     PlaySound(sound)
 end
 

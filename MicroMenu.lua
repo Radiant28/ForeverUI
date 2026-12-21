@@ -2,26 +2,47 @@ local _, ui = ...
 local art = "Interface\\AddOns\\ForeverUI\\Art\\"
 local atlas = art .. "Micro-Color"
 
--- Cells are column-major, with six rows of four-state icons in the source atlas. Micro-Color.blp holds the
--- WoW Forever bronze icons (uimicromenuc602x) in these cells; the Store cart (60-62) has no Forever version
--- and keeps its own icon on the Forever plate.
+-- WoW Forever UIAtlas_06_extras. Each column holds six 64x82 cells in a 1024x512 sheet.
+-- Normal, pushed, disabled and hover. Nozdor exposes Help and Store together with
+-- the game menu: keep the question mark for Help, the W for the menu and the cart for Store.
+local c60, base = art .. "Micro-C60", art .. "Micro-Base"
 local icons = {
-    Character = { 8, 9, 8 },
-    Spellbook = { 48, 46, 45 },
-    Talent = { 44, 42, 41 },
-    Achievement = { 3, 1, 0 },
-    QuestLog = { 36, 34, 33 },
-    Socials = { 29, 23, 22 },
-    PVP = { 8, 9, 8 },
-    LFD = { 21, 19, 18 },
-    EncounterJournal = { 7, 5, 4 },
-    Store = { 60, 61, 62 },
-    Collections = { 12, 11, 10 },
-    MainMenu = { 40, 39, 37 },
-    Help = { 17, 15, 14 },
+    Character = {}, Spellbook = { 50, 48, 47, 49 }, Talent = { 46, 44, 43, 45 },
+    Achievement = { 3, 1, 0, 2, sheet = base }, QuestLog = { 38, 36, 35, 37 },
+    Socials = { 25, 19, 18, 24 }, PVP = {}, LFD = { 17, 15, 14, 16 },
+    EncounterJournal = { 3, 1, 0, 2 }, Collections = { 9, 7, 6, 8 },
+    Store = { 60, 61, 62, 63, sheet = atlas }, MainMenu = { 42, 40, 39, 41 },
+    Help = { 13, 11, 10, 12 },
 }
+local order = { "Character", "Spellbook", "Talent", "Achievement", "QuestLog", "Socials", "PVP", "LFD",
+    "EncounterJournal", "Collections", "Store", "MainMenu", "Help" }
 local states = { "Normal", "Pushed", "Disabled" }
-local hovers = {}
+local WIDTH, HEIGHT, PADDING = 32, 46, -5
+local guildCells = { 23, 21, 20, 22 }
+-- Tabard colors keyed by the background and emblem indices in the client's file names.
+-- Values from the local WoW Forever 1.2 TabardColors palette.
+local backgrounds = {
+    [0] = { 0.963, 0.125, 0.507 }, { 0.776, 0, 0.343 }, { 0.58, 0, 0.145 }, { 0.982, 0.418, 0.104 },
+    { 0.819, 0.264, 0 }, { 0.625, 0.067, 0 }, { 0.996, 0.676, 0.09 }, { 0.905, 0.499, 0 },
+    { 0.709, 0.303, 0 }, { 0.998, 0.951, 0.077 }, { 0.915, 0.751, 0 }, { 0.719, 0.555, 0 },
+    { 0.991, 0.987, 0.078 }, { 0.81, 0.818, 0 }, { 0.614, 0.621, 0 }, { 0.93, 0.936, 0.094 },
+    { 0.732, 0.733, 0.012 }, { 0.535, 0.536, 0 }, { 0.684, 0.911, 0.106 }, { 0.505, 0.699, 0.012 },
+    { 0.308, 0.503, 0 }, { 0.118, 0.925, 0.415 }, { 0.016, 0.705, 0.267 }, { 0, 0.508, 0.071 },
+    { 0.118, 0.921, 0.744 }, { 0.016, 0.703, 0.55 }, { 0, 0.507, 0.354 }, { 0.129, 0.786, 0.934 },
+    { 0.019, 0.576, 0.708 }, { 0, 0.381, 0.512 }, { 0.307, 0.579, 0.883 }, { 0.165, 0.396, 0.656 },
+    { 0, 0.2, 0.459 }, { 0.898, 0.379, 0.982 }, { 0.676, 0.232, 0.791 }, { 0.48, 0.036, 0.595 },
+    { 0.98, 0.115, 0.954 }, { 0.776, 0, 0.736 }, { 0.58, 0, 0.54 }, { 0.983, 0.121, 0.755 },
+    { 0.775, 0, 0.539 }, { 0.58, 0, 0.343 }, { 0.751, 0.502, 0.189 }, { 0.523, 0.324, 0.073 },
+    { 0.326, 0.127, 0 }, { 0.378, 0.388, 0.341 }, { 0.477, 0.491, 0.447 }, { 0.69, 0.713, 0.645 },
+    { 0.826, 0.848, 0.782 }, { 0.984, 0.985, 0.958 }, { 0.993, 0.637, 0.74 },
+}
+local emblems = {
+    [0] = { 0.701, 0, 0.32 }, { 0.689, 0.162, 0 }, { 0.61, 0.355, 0 }, { 0.699, 0.512, 0 },
+    { 0.684, 0.631, 0 }, { 0.616, 0.681, 0 }, { 0.484, 0.731, 0 }, { 0, 0.708, 0.126 },
+    { 0, 0.753, 0.54 }, { 0, 0.624, 0.746 }, { 0.06, 0.352, 0.615 }, { 0.52, 0.061, 0.633 },
+    { 0.646, 0.062, 0.618 }, { 0.62, 0.347, 0.075 }, { 1, 0.999, 0.954 }, { 0.375, 0.423, 0.383 },
+    { 0.902, 0.912, 0.464 },
+}
 
 -- Retail look: DragonUI's flat micro menu icons (MIT, see Art/CREDITS.md), cells of a 256 x 512 sheet as
 -- left, right, top, bottom pixels.
@@ -52,11 +73,10 @@ retailCells.adventure = extraCells(1)
 local retailNames = { Character = "character", Spellbook = "spellbook", Talent = "talent", Achievement = "achievement",
     QuestLog = "questlog", Socials = "socials", PVP = "pvp", LFD = "lfd", MainMenu = "mainmenu", Help = "help",
     Collections = "collections", Store = "store", EncounterJournal = "adventure" }
-local skins, stockSizes, stockInsets, stockPoints = {}, {}, {}, {}
--- The bronze plate (cell 8) is opaque from pixel 3 to 60 of its 64 px cell; drawn 27 px wide that is 24.47 px seen.
-local PLATE_SEEN = 27 * 58 / 64
--- Classic row: offset from the centre between the page number and the bags, in screen pixels (+x right, +y up).
-local NUDGE_X, NUDGE_Y = -2, -1
+local skins, stockPoints = {}, {}
+local refreshStates, refreshGuild
+-- Only the stock strip needs the horizontal correction, in screen pixels.
+local STOCK_NUDGE_X, NUDGE_Y = -2, -1
 local nudge = {} -- base: the first button's y before the nudge; y: the y the nudge put there
 -- One screen pixel in UIParent-at-scale-1 units (768 units = screen height).
 local function screenPixel()
@@ -66,11 +86,47 @@ local function screenPixel()
     return 768 / height
 end
 
--- Fixed look (user's request 2026-12-07: the size and spacing sliders are gone): 110 % buttons, plates touching
--- in Classic, 4 px between buttons in Retail.
-local SCALE, GAP_CLASSIC, SPACING_RETAIL = 1.1, 0, 4
+local SPACING_RETAIL = 4
+local function foreverClassic()
+    return ui.ActionBars and ui.ActionBars.ForeverClassicEnabled and ui.ActionBars.ForeverClassicEnabled()
+end
 
--- Button size: the micro menu's scale in Edit Mode (editLayout.CharacterMicroButton.scale, all buttons together).
+local function visibleWidth()
+    local count = 0
+    for _, skin in pairs(skins) do if skin.button:IsShown() then count = count + 1 end end
+    return count > 0 and count * (WIDTH + PADDING) - PADDING or 0
+end
+
+local function classicSpace()
+    local forever = foreverClassic()
+    local leftEdge = MainMenuBarPageNumber or ActionBarUpButton
+    local useActions = forever or (ui.ActionBars and ui.ActionBars.pagerLeft)
+    if useActions then leftEdge = ActionButton12 end
+    local rightEdge = CharacterBag3Slot or MainMenuBarBackpackButton
+    if not (leftEdge and rightEdge and leftEdge:GetRight() and rightEdge:GetLeft()) then return end
+    local left = leftEdge:GetRight() * leftEdge:GetEffectiveScale()
+    local right = rightEdge:GetLeft() * rightEdge:GetEffectiveScale()
+    local cut = ui.ActionBars and ui.ActionBars.PagerCut and ui.ActionBars.PagerCut() or 0
+    if not useActions and cut > 0 and MainMenuBar then left = left - cut * MainMenuBar:GetEffectiveScale() end
+    if not forever and KeyRingButton and KeyRingButton:IsShown() and KeyRingButton:GetLeft() then
+        local key = KeyRingButton:GetLeft() * KeyRingButton:GetEffectiveScale()
+        if key > left then right = math.min(right, key) end
+    end
+    if right > left then return left, right end
+end
+
+local function layoutScale()
+    local settings = ui.Settings()
+    if settings.barLayout == "retail" then return 1.1 end
+    local config = settings.editLayout and settings.editLayout.CharacterMicroButton
+    if foreverClassic() or not CharacterMicroButton or (config and config.position) then return 1 end
+    local left, right = classicSpace()
+    if not left then return 1 end
+    -- Only the stock strip has a fixed amount of room.
+    local width = visibleWidth()
+    local room = (right - left - 4 * screenPixel()) / CharacterMicroButton:GetParent():GetEffectiveScale()
+    return math.max(0.4, math.min(1, room / (width + 16)))
+end
 local function scaleConfig()
     local settings = ui.Settings()
     if type(settings.editLayout) ~= "table" then settings.editLayout = {} end
@@ -80,19 +136,30 @@ local function scaleConfig()
 end
 
 ui.MicroMenu = {
-    SCALE = SCALE,
+    SCALE = 1,
+    -- Native row plus both eight-unit bevels, in bar units.
+    ClassicWidth = function()
+        if not (MainMenuBar and CharacterMicroButton and ui.MicroMenu.layout) then return end
+        local width = visibleWidth()
+        if width == 0 then return end
+        local scale = CharacterMicroButton:GetParent():GetEffectiveScale()
+        return (width + 16) * scale / MainMenuBar:GetEffectiveScale()
+    end,
     ApplyScale = function()
         if InCombatLockdown() then return end
-        scaleConfig().scale = SCALE
-        if ui.EditMode and ui.EditMode.SetScale and ui.EditMode.SetScale("CharacterMicroButton", SCALE) then
-            if ui.MicroMenu.Centre then ui.MicroMenu.Centre() end
+        local value = layoutScale()
+        ui.MicroMenu.SCALE = value
+        local entry = ui.EditMode and ui.EditMode.Entry and ui.EditMode.Entry("CharacterMicroButton")
+        if entry then entry.fixedScale = value end
+        scaleConfig().scale = value
+        if ui.EditMode and ui.EditMode.SetScale then ui.EditMode.SetScale("CharacterMicroButton", value) end
+        for _, skin in pairs(skins) do
+            if skin.button:GetScale() ~= value then skin.button:SetScale(value) end
         end
     end,
     ApplyLayout = function() if ui.MicroMenu.layout then ui.MicroMenu.layout() end end,
     ApplyColors = function()
-        local value = ui.Settings().microHoverColor
-        if type(value) ~= "table" then value = { 1, 0.84, 0.65 } end
-        for _, hover in ipairs(hovers) do hover:SetVertexColor(value[1], value[2], value[3]) end
+        if refreshStates then refreshStates() end
     end,
 }
 
@@ -106,31 +173,117 @@ local function setRetailCell(texture, cell, cells)
     texture:SetAllPoints(texture:GetParent())
 end
 
--- Buttons without a flat DragonUI icon (Store, Adventure Guide) keep their colour icon in Retail, but
--- desaturated and without the plate, so they sit with the flat ones.
-local function flatCell(texture, button, cell)
-    local x = 1 + math.floor(cell / 6) * 66
-    local y = 1 + (cell % 6) * 84
-    texture:SetTexture(atlas)
-    texture:SetTexCoord(x / 1024, (x + 64) / 1024, y / 512, (y + 82) / 512)
-    -- Slightly larger than the flat icons and lifted, so the row lines up with them.
-    texture:ClearAllPoints()
-    texture:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
-    texture:SetSize(29, 35)
-    texture:SetDesaturated(1)
-    texture:SetVertexColor(0.92, 0.92, 0.92)
-end
-
-local function setCell(texture, button, cell)
-    local x = 1 + math.floor(cell / 6) * 66
-    local y = 1 + (cell % 6) * 84
-    texture:SetTexture(atlas)
+local function cell(texture, button, sheet, index)
+    local x, y = 1 + math.floor(index / 6) * 66, 1 + (index % 6) * 84
+    texture:SetTexture(sheet)
     texture:SetTexCoord(x / 1024, (x + 64) / 1024, y / 512, (y + 82) / 512)
     texture:ClearAllPoints()
-    texture:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
-    texture:SetSize(27, 35)
+    texture:SetAllPoints(button)
     texture:SetDesaturated(nil)
     texture:SetVertexColor(1, 1, 1)
+end
+
+local retailStates = { "up", "down", "disabled" }
+-- The faction sheet has one crest per side. Use native button textures so the
+-- crest dims and moves with the other icons instead of floating over the rim.
+local function factionFace(t, b, state)
+    local left = UnitFactionGroup("player") == "Horde" and 118 or 0
+    t:SetTexture(art .. "Micro-PvP")
+    t:SetTexCoord(left / 256, (left + 118) / 256, 0, 151 / 256)
+    t:ClearAllPoints()
+    t:SetSize(WIDTH, HEIGHT)
+    local offset = state == 2 and 1 or 0
+    t:SetPoint("CENTER", b, "CENTER", offset, -offset)
+    t:SetDesaturated(state == 3)
+    local shade = state == 2 and 0.75 or 1
+    t:SetVertexColor(shade, shade, shade)
+    t:SetAlpha(1)
+end
+local function face(skin, i)
+    local b = skin.button
+    local t = b["Get" .. states[i] .. "Texture"](b)
+    if not t then return end
+    local cells = skin.cells
+    if skin.retail then
+        t:SetAlpha(1)
+        setRetailCell(t, skin.retail[retailStates[i]], skin.retail)
+    elseif cells == icons.PVP then
+        factionFace(t, b, i)
+    elseif cells[i] then
+        t:SetAlpha(1)
+        cell(t, b, cells.sheet or c60, cells[i])
+        if skin.tint then t:SetVertexColor(unpack(skin.tint)) end
+    else
+        t:SetAlpha(0)
+    end
+end
+
+local function updateState(skin)
+    if skin.retail then return end
+    local b, hover = skin.button, skin.hover
+    local pressed = b:GetButtonState() == "PUSHED"
+    local cells = skin.cells
+    if skin.pressed ~= pressed then
+        skin.pressed = pressed
+        cell(skin.plate, b, c60, pressed and 4 or 5)
+        if cells == icons.PVP then
+            factionFace(hover, b, pressed and 2 or 1)
+            hover:SetBlendMode("ADD")
+            hover:SetAlpha(0.4)
+        elseif cells[4] then
+            cell(hover, b, cells.sheet or c60, pressed and cells[2] or cells[4])
+            hover:SetBlendMode(pressed and "ADD" or "BLEND")
+            hover:SetAlpha(pressed and 0.5 or 1)
+        else
+            cell(hover, b, c60, 4)
+            hover:SetBlendMode("ADD")
+            hover:SetAlpha(0.4)
+        end
+        if skin.pressedShadow then skin.pressedShadow:SetAlpha(pressed and 1 or 0) end
+        if skin.badges then
+            for _, t in ipairs(skin.badges) do
+                t:ClearAllPoints()
+                t:SetPoint("CENTER", b, "CENTER", pressed and 1 or 0, pressed and 1 or 2)
+            end
+        end
+    end
+    if skin.pressedShadow and MicroButtonPortrait then
+        MicroButtonPortrait:SetTexCoord(0.2, 0.8, 0.0666, 0.9)
+    end
+    local tint = skin.tint or ui.Settings().microHoverColor
+    if type(tint) == "table" then hover:SetVertexColor(tint[1], tint[2], tint[3])
+    else hover:SetVertexColor(1, 1, 1) end
+end
+
+refreshStates = function()
+    for _, skin in pairs(skins) do updateState(skin) end
+end
+
+refreshGuild = function()
+    local skin = skins.Socials
+    if not skin then return end
+    local tint, motif, ink
+    if not skin.retail and IsInGuild and IsInGuild() and GetGuildTabardFileNames then
+        local bg, _, emblem = GetGuildTabardFileNames()
+        local id, color = (emblem or ""):lower():match("emblem_(%d+)_(%d+)")
+        motif, ink = tonumber(id), emblems[tonumber(color)]
+        local background = (bg or ""):lower():match("background_(%d+)")
+        if motif and motif < 196 and ink then tint = backgrounds[tonumber(background)] end
+    end
+    skin.tint, skin.cells = tint, tint and guildCells or icons.Socials
+    for _, t in ipairs(skin.badges) do
+        if tint then
+            local x, y = (motif % 14) * 18, math.floor(motif / 14) * 18
+            t:SetTexCoord((x+1)/256, (x+17)/256, (y+1)/256, (y+17)/256)
+            t:SetVertexColor(unpack(ink))
+            t:Show()
+        else t:Hide() end
+    end
+    if not skin.retail then
+        for i = 1, 3 do face(skin, i) end
+        skin.pressed = nil
+        updateState(skin)
+    end
 end
 
 -- Dead zones: a mouse-enabled child frame over a button takes the hover from it. The latency bar frame of the main
@@ -163,54 +316,55 @@ events:SetScript("OnEvent", function(self)
     self:UnregisterEvent("PLAYER_LOGIN")
     local settings = ui.Settings()
     if settings.microEnabled == false then return end
-    local hoverColor = type(settings.microHoverColor) == "table" and settings.microHoverColor or { 1, 0.84, 0.65 }
-    -- Buttons the client patch adds (Store, Collections) may appear after login and get their textures
-    -- re-set by the client later: they are skinned when found and their texture setters are hooked.
-    local late = { Store = true, Collections = true }
+    local late = { Store = true, Collections = true, EncounterJournal = true }
+    local reflow
     local function findButton(name)
         return _G[name .. "MicroButton"] or (name == "Collections" and _G.CollectionMicroButton)
     end
     local function skinButton(name, cells)
         local button = findButton(name)
-        if button and not skins[name] then
-            local plate = button:CreateTexture(nil, "BACKGROUND")
-            setCell(plate, button, 8)
-            local edge = button:CreateTexture(nil, "OVERLAY")
-            ui.ApplySlotEdge(edge)
-            edge:SetAllPoints(plate)
-            local hover = button:CreateTexture(nil, "HIGHLIGHT")
-            ui.ApplySlotEdge(hover)
-            hover:SetAllPoints(plate)
-            hover:SetVertexColor(hoverColor[1], hoverColor[2], hoverColor[3])
-            hovers[#hovers + 1] = hover
-            skins[name] = { plate = plate, edge = edge, hover = hover, button = button, cells = cells }
-            freeMouse(button)
-            button:SetHighlightTexture(hover)
-            hover:SetBlendMode("ADD")
-            for i, state in ipairs(states) do
-                local setter, getter = "Set" .. state .. "Texture", "Get" .. state .. "Texture"
-                local cell = cells[i]
-                button[setter](button, atlas)
-                local texture = button[getter](button)
-                setCell(texture, button, cell)
-                if late[name] then
-                    -- Nozdor assigns the stock store textures on a delayed client update.
-                    hooksecurefunc(button, setter, function(self)
-                        local current = self[getter](self)
-                        if not current then return end
-                        local retail = skins[name] and skins[name].retail
-                        if retail then
-                            setRetailCell(current, retail[({ "up", "down", "disabled" })[i]], retail)
-                        elseif skins[name] and skins[name].flat then
-                            flatCell(current, self, cell)
-                        else
-                            setCell(current, self, cell)
-                        end
-                    end)
-                end
+        if not button or skins[name] then return end
+        local skin = { button = button, cells = cells, level = button:GetFrameLevel() - button:GetParent():GetFrameLevel() }
+        skins[name] = skin
+        skin.plate = button:CreateTexture(nil, "BACKGROUND")
+        skin.hover = button:CreateTexture(nil, "HIGHLIGHT")
+        freeMouse(button)
+        button:SetHighlightTexture(skin.hover)
+        if name == "Character" then
+            skin.shadow = button:CreateTexture(nil, "BORDER")
+            cell(skin.shadow, button, base, 36)
+            skin.pressedShadow = button:CreateTexture(nil, "OVERLAY")
+            cell(skin.pressedShadow, button, base, 35)
+            skin.pressedShadow:ClearAllPoints()
+            skin.pressedShadow:SetSize(WIDTH, HEIGHT)
+            skin.pressedShadow:SetPoint("CENTER", button, "CENTER", 1, -4)
+        elseif name == "Socials" then
+            skin.badges = {}
+            for _, layer in ipairs({ "OVERLAY", "HIGHLIGHT" }) do
+                local badge = button:CreateTexture(nil, layer)
+                badge:SetTexture(art .. "Micro-Guild")
+                badge:SetSize(12, 14)
+                badge:Hide()
+                skin.badges[#skin.badges + 1] = badge
             end
-            return true
         end
+        for i, state in ipairs(states) do
+            local setter = "Set" .. state .. "Texture"
+            button[setter](button, c60)
+            if late[name] then
+                hooksecurefunc(button, setter, function() face(skin, i) end)
+            end
+        end
+        local function changed() updateState(skin) end
+        hooksecurefunc(button, "SetButtonState", changed)
+        button:HookScript("OnMouseDown", changed)
+        button:HookScript("OnMouseUp", changed)
+        local function visibilityChanged()
+            if reflow and not skin.retail then reflow() end
+        end
+        button:HookScript("OnShow", visibilityChanged)
+        button:HookScript("OnHide", visibilityChanged)
+        return true
     end
     for name, cells in pairs(icons) do skinButton(name, cells) end
     -- Late buttons: looked for once a second during the first 30 s after login.
@@ -219,6 +373,7 @@ events:SetScript("OnEvent", function(self)
         waited, total = waited + elapsed, total + elapsed
         if waited < 1 then return end
         waited = 0
+        if InCombatLockdown() then total = 0; return end
         local added, missing = false, false
         for name in pairs(late) do
             if not skins[name] then
@@ -258,17 +413,23 @@ events:SetScript("OnEvent", function(self)
             end
         end
     end
-    -- Classic, with no position saved in Edit Mode: the row (with the client's extra buttons it is wider than the
-    -- stock point allows for) is centred between the page number of the main bar and the bag buttons. Only the
-    -- horizontal offset of the first button changes; the stock point itself is kept for Edit Mode's reset.
+    -- Refit the strip when the client adds or hides buttons. ApplyNarrow itself queues
+    -- a centring pass, so never request another resize for the same width.
+    local lastWidth
     local function centreRow()
         local first = CharacterMicroButton
         local layout = ui.Settings().editLayout
         local saved = type(layout) == "table" and layout.CharacterMicroButton
         if not first or (type(saved) == "table" and saved.position) then return end
-        local leftEdge = MainMenuBarPageNumber or ActionBarUpButton
-        local rightEdge = CharacterBag3Slot or MainMenuBarBackpackButton
-        if not (leftEdge and rightEdge and leftEdge:GetRight() and rightEdge:GetLeft()) then return end
+        local forever = foreverClassic()
+        local width = forever and ui.MicroMenu.ClassicWidth()
+        if width and width ~= lastWidth then
+            lastWidth = width
+            ui.ActionBars.ApplyNarrow()
+        end
+        local leftPx, rightPx = classicSpace()
+        if not leftPx then return end
+        if math.abs(layoutScale() - ui.MicroMenu.SCALE) > 0.0001 then ui.MicroMenu.ApplyScale() end
         local function px(frame, value) return value * frame:GetEffectiveScale() end
         local rowLeft, rowRight
         for _, skin in pairs(skins) do
@@ -279,15 +440,9 @@ events:SetScript("OnEvent", function(self)
             end
         end
         if not rowLeft then return end
-        -- The user's correction (2026-12-07): two screen pixels left of the centre and one pixel down.
         local pixel = screenPixel()
-        -- The bar is narrowed by the hidden page arrows (StockPanels.lua, 2026-12-07): the bags moved left by their
-        -- width, so the space starts that much further left too (the arrows themselves did not move).
-        local cut = ui.ActionBars and ui.ActionBars.PagerCut and ui.ActionBars.PagerCut() or 0
-        local leftPx = px(leftEdge, leftEdge:GetRight())
-        if cut > 0 and MainMenuBar then leftPx = leftPx - cut * MainMenuBar:GetEffectiveScale() end
-        local space = (leftPx + px(rightEdge, rightEdge:GetLeft())) / 2
-            + NUDGE_X * pixel
+        local space = (leftPx + rightPx) / 2
+        if not forever then space = space + STOCK_NUDGE_X * pixel end
         local scale = first:GetEffectiveScale()
         local shift = (space - (rowLeft + rowRight) / 2) / scale
         local point, relative, relativePoint, x, y = first:GetPoint(1)
@@ -332,6 +487,7 @@ events:SetScript("OnEvent", function(self)
     -- scale on a frame later than this login handler (the stock offset of the first button grows with the scale),
     -- and the client puts the stock point back (MoveMicroButtons after a vehicle). In combat it waits for the end.
     local recentre = CreateFrame("Frame")
+    local chainClassic, dirty, vehicle
     ui.MicroMenu.recentre = recentre
     local function centreLater()
         if ui.MicroMenu.centring or (ui.EditMode and ui.EditMode.IsDragging and ui.EditMode.IsDragging()) then return end
@@ -341,6 +497,9 @@ events:SetScript("OnEvent", function(self)
                 self:RegisterEvent("PLAYER_REGEN_ENABLED")
                 return
             end
+            if vehicle then return end
+            if dirty and ui.Settings().barLayout ~= "retail" then chainClassic() end
+            dirty = false
             ui.MicroMenu.Centre()
         end)
     end
@@ -355,135 +514,166 @@ events:SetScript("OnEvent", function(self)
         hooksecurefunc(CharacterMicroButton, "SetScale", centreLater)
     end
     if CharacterBag3Slot then hooksecurefunc(CharacterBag3Slot, "SetPoint", centreLater) end
-    ui.MicroMenu.layout = function()
-        if InCombatLockdown() then return end
-        local retail = ui.Settings().barLayout == "retail"
-        for name, skin in pairs(skins) do
-            local button = skin.button
-            local cells = retailNames[name] and retailCells[retailNames[name]]
-            local flat = retail and cells
-            local desaturated = retail and not cells
-            skin.flat = desaturated
-            skin.retail = flat and cells or nil
-            -- Flat icons carry their own plate; the colour-only buttons get the bronze plate, desaturated.
-            -- The WoW Forever plate (cell 8) has its own bronze rim, so the action-slot edge stays hidden.
-            skin.plate:SetAlpha(flat and 0 or 1)
-            skin.edge:SetAlpha(0)
-            if not stockSizes[button] then stockSizes[button] = { button:GetSize() } end
-            -- The stock buttons are 58 px tall with the top 18 px outside the hit area; a resized button
-            -- must be clickable over its whole face.
-            if not stockInsets[button] then stockInsets[button] = { button:GetHitRectInsets() } end
-            -- Retail spacing: every button chained to another micro button sits exactly `spacing` px away from it
-            -- (the stock chain overlaps the buttons, so the stock offset is replaced, not added to).
-            if not stockPoints[button] then
-                stockPoints[button] = {}
-                for point = 1, button:GetNumPoints() do stockPoints[button][point] = { button:GetPoint(point) } end
-            end
-            local spacing = retail and SPACING_RETAIL or 0
-            -- Classic: the gap is measured between the visible bronze plates (27 px wide, centred, with
-            -- transparent edges in the atlas), not between the button frames.
-            local classicGap = not retail and GAP_CLASSIC or nil
-            -- Only buttons chained to another micro button are re-anchored: the first one belongs to Edit Mode,
-            -- and putting back the point seen at login would undo a reset or a move made there.
-            local chained = false
-            for _, saved in ipairs(stockPoints[button]) do
-                local relative = saved[2]
-                local relativeName = relative and relative.GetName and relative:GetName()
-                if relativeName and relativeName:find("MicroButton$") then chained = true end
-            end
-            if chained then button:ClearAllPoints() end
-            for _, saved in ipairs(chained and stockPoints[button] or {}) do
-                local point, relative, relativePoint, x, y = unpack(saved, 1, 5)
-                local name = relative and relative.GetName and relative:GetName()
-                if classicGap and name and name:find("MicroButton$") and point and relativePoint then
-                    local own = stockSizes[button][1] or (button:GetSize()) or 28
-                    local other = stockSizes[relative] and stockSizes[relative][1] or (relative:GetSize()) or 28
-                    local offset = classicGap - (own + other) / 2 + PLATE_SEEN
-                    if point:find("LEFT") and relativePoint:find("RIGHT") then
-                        x = offset
-                    elseif point:find("RIGHT") and relativePoint:find("LEFT") then
-                        x = -offset
-                    end
-                elseif spacing ~= 0 and name and name:find("MicroButton$") and point and relativePoint then
-                    if point:find("LEFT") and relativePoint:find("RIGHT") then
-                        x = spacing
-                    elseif point:find("RIGHT") and relativePoint:find("LEFT") then
-                        x = -spacing
-                    end
+    if KeyRingButton then
+        KeyRingButton:HookScript("OnShow", centreLater)
+        KeyRingButton:HookScript("OnHide", centreLater)
+    end
+    -- The client's anchors can change after a vehicle. Only the first button belongs
+    -- to Edit Mode. Each subsequent visible button advances exactly 27 units.
+    chainClassic = function()
+        local previous
+        for i, name in ipairs(order) do
+            local skin = skins[name]
+            local b = skin and skin.button
+            if b and b:IsShown() then
+                if previous then
+                    b:ClearAllPoints()
+                    b:SetPoint("LEFT", previous, "RIGHT", PADDING, 0)
                 end
-                button:SetPoint(point, relative, relativePoint, x, y)
-            end
-            if retail then
-                button:SetHitRectInsets(0, 0, 0, 0)
-            else
-                button:SetHitRectInsets(unpack(stockInsets[button], 1, 4))
-            end
-            button:EnableMouse(true)
-            if flat then
-                button:SetSize(24, 32)
-                local faces = { { "GetNormalTexture", cells.up }, { "GetPushedTexture", cells.down },
-                    { "GetDisabledTexture", cells.disabled } }
-                for _, face in ipairs(faces) do
-                    local texture = button[face[1]](button)
-                    if texture then setRetailCell(texture, face[2], cells) end
-                end
-                setRetailCell(skin.hover, cells.mouseover, cells)
-                skin.hover:SetBlendMode("ADD")
-                skin.hover:SetVertexColor(1, 1, 1)
-            elseif desaturated then
-                button:SetSize(24, 32)
-                flatCell(skin.plate, button, 8)
-                for i, state in ipairs(states) do
-                    local texture = button["Get" .. state .. "Texture"](button)
-                    if texture and skin.cells[i] then flatCell(texture, button, skin.cells[i]) end
-                end
-                -- The mouse-over glow reuses the normal icon.
-                local x = 1 + math.floor(skin.cells[1] / 6) * 66
-                local y = 1 + (skin.cells[1] % 6) * 84
-                skin.hover:SetTexture(atlas)
-                skin.hover:SetTexCoord(x / 1024, (x + 64) / 1024, y / 512, (y + 82) / 512)
-                skin.hover:ClearAllPoints()
-                skin.hover:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
-                skin.hover:SetSize(29, 35)
-                skin.hover:SetBlendMode("ADD")
-                skin.hover:SetVertexColor(1, 1, 1)
-            else
-                button:SetSize(unpack(stockSizes[button], 1, 2))
-                setCell(skin.plate, button, 8)
-                for i, state in ipairs(states) do
-                    local texture = button["Get" .. state .. "Texture"](button)
-                    if texture and skin.cells[i] then setCell(texture, button, skin.cells[i]) end
-                end
-                ui.ApplySlotEdge(skin.hover)
-                skin.hover:ClearAllPoints()
-                skin.hover:SetAllPoints(skin.plate)
-                ui.MicroMenu.ApplyColors()
+                b:SetFrameLevel(b:GetParent():GetFrameLevel() + i)
+                previous = b
             end
         end
-        if MicroButtonPortrait then MicroButtonPortrait:SetAlpha(retail and 0 or 1) end
-        if ui.MicroMenu.emblem then ui.MicroMenu.emblem:SetAlpha(retail and 0 or 1) end
-        if not retail then centreRow() end
+    end
+
+    local function retailPoints(button)
+        if button == CharacterMicroButton then return end
+        local points = stockPoints[button]
+        if #points == 0 then return end
+        for _, p in ipairs(points) do
+            local own, relative, other, x, y = unpack(p, 1, 5)
+            local name = relative and relative.GetName and relative:GetName()
+            if name and name:find("MicroButton$") and own and other then
+                if own:find("LEFT") and other:find("RIGHT") then x = SPACING_RETAIL
+                elseif own:find("RIGHT") and other:find("LEFT") then x = -SPACING_RETAIL end
+            end
+            button:SetPoint(own, relative, other, x, y)
+        end
+    end
+
+    local latency, stockLatency = MainMenuBarPerformanceBar, nil
+    local function placeLatency()
+        if not latency or not MainMenuMicroButton then return end
+        if ui.Settings().barLayout == "retail" then
+            if not stockLatency then return end
+            latency:SetTexture(stockLatency.texture)
+            latency:ClearAllPoints()
+            latency:SetSize(stockLatency.w, stockLatency.h)
+            for _, point in ipairs(stockLatency.points) do latency:SetPoint(unpack(point, 1, 5)) end
+            stockLatency = nil
+            return
+        end
+        if not stockLatency then
+            local w, h = latency:GetSize()
+            stockLatency = { texture = latency:GetTexture(), w = w, h = h, points = {} }
+            for i = 1, latency:GetNumPoints() do stockLatency.points[i] = { latency:GetPoint(i) } end
+        end
+        latency:SetTexture(art .. "Micro-Latency")
+        latency:ClearAllPoints()
+        latency:SetSize(19, 96 * screenPixel() / MainMenuMicroButton:GetEffectiveScale())
+        latency:SetPoint("BOTTOM", MainMenuMicroButton, "BOTTOM", 0, 0)
+    end
+
+    ui.MicroMenu.layout = function()
+        if InCombatLockdown() then
+            if ui.RunOutOfCombat then ui.RunOutOfCombat("micro-layout", ui.MicroMenu.layout) end
+            return
+        end
+        local retail = ui.Settings().barLayout == "retail"
+        local scale = layoutScale()
+        if ui.MicroMenu.SCALE ~= scale or scaleConfig().scale ~= scale then ui.MicroMenu.ApplyScale() end
+        -- Break old chains before restoring the client order, which may differ from Classic.
+        for _, skin in pairs(skins) do
+            local b = skin.button
+            if not stockPoints[b] then
+                stockPoints[b] = {}
+                for i = 1, b:GetNumPoints() do stockPoints[b][i] = { b:GetPoint(i) } end
+            end
+            if retail and b ~= CharacterMicroButton and #stockPoints[b] > 0 then b:ClearAllPoints() end
+        end
+        for name, skin in pairs(skins) do
+            local b = skin.button
+            skin.retail = retail and retailCells[retailNames[name]] or nil
+            skin.pressed = nil
+            skin.plate:SetAlpha(retail and 0 or 1)
+            if skin.shadow then
+                skin.shadow:SetAlpha(retail and 0 or 1)
+                skin.pressedShadow:SetAlpha(0)
+            end
+            b:SetHitRectInsets(0, 0, 0, 0)
+            b:EnableMouse(true)
+            if b:GetScale() ~= scale then b:SetScale(scale) end
+            if retail then
+                b:SetSize(24, 32)
+                b:SetFrameLevel(b:GetParent():GetFrameLevel() + skin.level)
+                retailPoints(b)
+                setRetailCell(skin.hover, skin.retail.mouseover, skin.retail)
+                skin.hover:SetBlendMode("ADD")
+                skin.hover:SetAlpha(1)
+            else
+                b:SetSize(WIDTH, HEIGHT)
+            end
+            for i = 1, 3 do face(skin, i) end
+        end
+        if MicroButtonPortrait then
+            MicroButtonPortrait:SetAlpha(retail and 0 or 1)
+            if not retail then
+                MicroButtonPortrait:SetDrawLayer("ARTWORK")
+                MicroButtonPortrait:ClearAllPoints()
+                MicroButtonPortrait:SetPoint("CENTER", CharacterMicroButton, "CENTER", 0, 0)
+                MicroButtonPortrait:SetSize(18, 26)
+            end
+        end
+        placeLatency()
+        refreshGuild()
+        if not retail then
+            chainClassic()
+            refreshStates()
+            centreRow()
+        end
         microBack()
     end
-    if MicroButtonPortrait then
-        MicroButtonPortrait:ClearAllPoints()
-        MicroButtonPortrait:SetPoint("BOTTOM", CharacterMicroButton, "BOTTOM", 0, 7)
-        MicroButtonPortrait:SetSize(18, 25)
+    if PVPMicroButtonTexture then PVPMicroButtonTexture:SetAlpha(0) end
+    if UpdateMicroButtons then hooksecurefunc("UpdateMicroButtons", refreshStates) end
+    if MainMenuMicroButton then hooksecurefunc(MainMenuMicroButton, "SetScale", placeLatency) end
+    for _, name in ipairs({ "MainMenuMicroButton_SetPushed", "MainMenuMicroButton_SetNormal" }) do
+        if _G[name] then hooksecurefunc(name, placeLatency) end
     end
-    if PVPMicroButtonTexture then
-        PVPMicroButtonTexture:SetAlpha(0)
-        -- Above the button faces: the Forever plate is opaque and shares the ARTWORK layer with them.
-        local emblem = PVPMicroButton:CreateTexture(nil, "OVERLAY")
-        local left = UnitFactionGroup("player") == "Horde" and 118 or 0
-        emblem:SetTexture(art .. "Micro-PvP")
-        emblem:SetTexCoord(left / 256, (left + 118) / 256, 0, 151 / 256)
-        emblem:SetPoint("BOTTOM", PVPMicroButton, "BOTTOM", 0, 2)
-        emblem:SetSize(27, 35)
-        ui.MicroMenu.emblem = emblem
+    reflow = function()
+        if ui.Settings().barLayout == "retail" then return end
+        dirty = true
+        centreLater()
     end
+    if VehicleMenuBar_MoveMicroButtons then
+        hooksecurefunc("VehicleMenuBar_MoveMicroButtons", function(skin)
+            vehicle = skin
+            if not vehicle then reflow() end
+        end)
+    end
+    events:RegisterEvent("PLAYER_GUILD_UPDATE")
+    events:RegisterEvent("GUILDTABARD_UPDATE")
+    events:RegisterEvent("PLAYER_ENTERING_WORLD")
+    events:RegisterEvent("UI_SCALE_CHANGED")
+    events:RegisterEvent("DISPLAY_SIZE_CHANGED")
+    events:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_ENTERING_WORLD" then reflow() end
+        if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then centreLater() end
+        if event == "PLAYER_GUILD_UPDATE" or event == "GUILDTABARD_UPDATE" or event == "PLAYER_ENTERING_WORLD" then
+            refreshGuild()
+            -- 3.3.5 can notify us before it has received the new guild tabard.
+            local elapsed, checks = 0, 0
+            self:SetScript("OnUpdate", function(frame, dt)
+                elapsed = elapsed + dt
+                if elapsed < 1 then return end
+                elapsed, checks = 0, checks + 1
+                refreshGuild()
+                if checks >= 3 then frame:SetScript("OnUpdate", nil) end
+            end)
+        end
+        if ui.Settings().barLayout ~= "retail" then placeLatency() end
+    end)
+    ui.MicroMenu.ApplyScale()
     ui.MicroMenu.layout()
-    -- Size and spacing are fixed (no sliders any more): the old keys go, the size is put back on every login.
     settings.microScale105, settings.microScale110 = nil, nil
     settings.microGapClassic, settings.microSpacing = nil, nil
-    ui.MicroMenu.ApplyScale()
 end)

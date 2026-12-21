@@ -357,6 +357,11 @@ function EditModeUI.Build(editor)
                 gearTooltip = L("Копировать раскладку", "Copy Layout"),
                 onGearClick = function() openNameModal("copy", n) end,
             }
+            items[#items + 1] = {
+                kind = "action",
+                text = L("Сбросить %s", "Reset %s to Default"):format((n:gsub(" %(Preset%)$", ""))),
+                onClick = function() EM().ResetPreset(n) end,
+            }
         end
         if ui.Layouts then
             items[#items + 1] = { kind = "divider" }

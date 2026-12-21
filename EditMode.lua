@@ -227,7 +227,17 @@ local function screenScale(frame)
     return frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
 end
 
+local function widthOnly(entry)
+    return entry.name == "MainMenuExpBar" or entry.name == "ReputationWatchBar"
+        or entry.name == "MainMenuBarMaxLevelBar" or entry.name == "WatchFrame"
+end
+
 local function displayedScale(entry)
+    if widthOnly(entry) then
+        local xp = entry.name == "ReputationWatchBar" and settings and settings.barLayout == "retail"
+            and byName.MainMenuExpBar
+        return (entry.config and entry.config.scale) or (xp and xp.config and xp.config.scale) or 1
+    end
     return entry.castOwner and screenScale(entry.frame) or entry.frame:GetScale()
 end
 
@@ -254,7 +264,14 @@ local function move(entry, x, y)
     local point, relative, relativePoint, currentX, currentY = frame:GetPoint()
     if frame:GetNumPoints() == 1 and point == "TOPRIGHT" and relative == UIParent and relativePoint == "TOPRIGHT"
         and math.abs((currentX or 0) - x) < 0.001 and math.abs((currentY or 0) - y) < 0.001 then return end
-    if not entry.points then entry.points = points(frame) end
+    if not entry.points then
+        entry.points = points(frame)
+        -- The client can size the tracker by opposing anchors. Keep its dimensions on a single point.
+        if entry.name == "WatchFrame" and #entry.points > 1 then
+            local w, h = frame:GetSize()
+            if w and h and w > 0 and h > 0 then frame:SetSize(w, h) end
+        end
+    end
     placing = true
     frame:ClearAllPoints()
     frame:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", x, y)
@@ -278,13 +295,29 @@ end
 
 local function groupMembers(names, visit)
     for _, name in ipairs(names or {}) do
-        local member = _G[name]
+        local member = type(name) ~= "string" and name or _G[name]
         if member then visit(member) end
     end
 end
 
 local function setScale(entry, value)
     local frame = entry.frame
+    if widthOnly(entry) then
+        if frame:GetScale() ~= entry.defaultScale then frame:SetScale(entry.defaultScale) end
+        if entry.name ~= "WatchFrame" and ui.ActionBars and ui.ActionBars.ResizeProgress then
+            ui.ActionBars.ResizeProgress(entry.name)
+        else
+            -- Preserve native height, font size and row spacing. Never compound a previous width.
+            local factor = entry.config and entry.config.scale or 1
+            if factor ~= 1 and not entry.baseWidth and frame:GetWidth() > 0 then entry.baseWidth = frame:GetWidth() end
+            if entry.baseWidth then
+                local width = entry.baseWidth * factor
+                if math.abs(frame:GetWidth() - width) > 0.01 then frame:SetWidth(width) end
+                if factor == 1 then entry.baseWidth = nil end
+            end
+        end
+        return
+    end
     if entry.castOwner then value = value / screenScale(entry.castOwner.frame) end
     if frame:GetScale() ~= value then frame:SetScale(value) end
     groupMembers(entry.members, function(member)
@@ -426,13 +459,50 @@ local function auraRows(entry)
     return rows and math.max(1, math.min(auraMaxRows(entry), math.floor(rows))) or auraMaxRows(entry)
 end
 
+-- Keep the latest client anchor for reset, even if the client rewrites it during a drag.
+local function placeDebuff(button, relative, x, y, scale)
+    if InCombatLockdown() and button:IsProtected() then return end
+    if scale then
+        button.foreverDebuffScale = button.foreverDebuffScale or button:GetScale()
+        local value = scale / screenScale(button:GetParent())
+        if math.abs(button:GetScale() - value) > 0.001 then button:SetScale(value) end
+    elseif button.foreverDebuffScale then
+        button:SetScale(button.foreverDebuffScale)
+        button.foreverDebuffScale = nil
+    end
+    local saved = button.foreverDebuffPlacement
+    if not relative and not saved then return end
+    local point, target, corner, dx, dy = button:GetPoint(1)
+    local ours = saved and point == "TOPRIGHT" and target == saved.target and corner == "TOPRIGHT"
+        and dx == saved.x and dy == saved.y and button:GetNumPoints() == 1
+    if not relative then
+        if ours then restorePoints(saved) end
+        button.foreverDebuffPlacement = nil
+        return
+    end
+    if not saved then
+        saved = { frame = button }
+        button.foreverDebuffPlacement = saved
+    end
+    if not ours then saved.points = points(button) end
+    if ours and target == relative and dx == x and dy == y then return end
+    saved.target, saved.x, saved.y = relative, x, y
+    button:ClearAllPoints()
+    button:SetPoint("TOPRIGHT", relative, "TOPRIGHT", x, y)
+end
+
 local function layoutAuras(entry)
     local spec, config = entry and entry.aura, entry and entry.config
     if not spec or not config then return end
     local hidden = config.hidden == true
     for _, name in ipairs(spec.extra or {}) do park(_G[name], hidden) end
-    local custom = config.columns ~= nil or config.rows ~= nil or config.orientation ~= nil
+    local debuff = spec == auraSpecs.DebuffButton1
+    local pinned = debuff and (dragging == entry or getPosition(entry) ~= nil)
+    local scale = debuff and config.scale
+    if not number(scale) or scale < 0.4 or scale > 2 then scale = nil end
+    local custom = pinned or scale ~= nil or config.columns ~= nil or config.rows ~= nil or config.orientation ~= nil
         or config.padding ~= nil or config.direction ~= nil or config.wrap ~= nil or config.limit ~= nil
+    if debuff and custom and not scale then scale = entry.defaultScale end
     local list = {}
     for index = 1, spec.max() do
         local button = _G[spec.prefix .. index]
@@ -455,23 +525,41 @@ local function layoutAuras(entry)
         local overLimit = limit and k > limit
         park(button, hidden or overLimit or (custom and row >= rows))
         if custom and k > 1 and row < rows and not overLimit then
-            button:ClearAllPoints()
             local ox = vert and (row * stepX * dirX) or (col * stepX * dirX)
             local oy = vert and (col * stepY * dirY) or (row * stepY * dirY)
-            button:SetPoint("TOPRIGHT", first, "TOPRIGHT", ox, oy)
+            if debuff then
+                placeDebuff(button, first, ox, oy, scale)
+            else
+                button:ClearAllPoints()
+                button:SetPoint("TOPRIGHT", first, "TOPRIGHT", ox, oy)
+            end
+        elseif debuff then
+            placeDebuff(button, pinned and k == 1 and entry.frame or nil, 0, 0, scale)
         end
-        if spec.prefix == "DebuffButton" then
-            local border = _G[button:GetName() .. "Border"]
+        if debuff then
+            local border = _G[button:GetName() .. "Border"] or button.border or rawget(button, "Border")
             if border then
                 if config.showDispel == false then border:Hide() else border:Show() end
             end
+        end
+    end
+    -- Mirror the unmodified stock position without linking the anchor back to a live icon.
+    if debuff and not pinned and first and editor:IsShown() then
+        local left, bottom, width, height = rect(first)
+        if left then
+            local ratio = screenScale(entry.frame)
+            entry.frame:ClearAllPoints()
+            entry.frame:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", (left + width) / ratio, (bottom + height) / ratio)
         end
     end
     -- Icons the stock UI no longer shows go back to their parent, ready for the next aura.
     if not hidden then
         for index = 1, spec.max() do
             local button = _G[spec.prefix .. index]
-            if button and not button:IsShown() then park(button, false) end
+            if button and not button:IsShown() then
+                park(button, false)
+                if debuff then placeDebuff(button) end
+            end
         end
     end
 end
@@ -500,15 +588,88 @@ local function trimmedRect(entry, frame)
     return left, bottom, width, height
 end
 
-local function boundsRect(entry)
+-- RetailArt follows the last loot page. Its rows can extend past the border when
+-- the client lays them out later, or when the editor substitutes sample items.
+local function lootBounds(frame)
     local left, bottom, right, top
-    groupMembers(entry.bounds, function(member)
+    local level = frame:GetFrameLevel()
+    local scale, count = screenScale(frame), LOOTFRAME_NUMBUTTONS or 4
+    -- Allow the header, paging controls and a full page of generously spaced
+    -- rows. A screen-sized placeholder is not a usable loot window.
+    local rowHeight, gap = 64 * scale, 24 * scale
+    local pageHeight = 80 * scale + count * rowHeight
+    local function include(region, base)
+        if not region or not region:IsVisible() then return end
+        local x, y = region:GetLeft(), region:GetBottom()
+        local w, h = region:GetWidth(), region:GetHeight()
+        if not x or not y or not w or not h or w <= 0 or h <= 0 then return end
+        local ratio = screenScale(region.GetEffectiveScale and region or region:GetParent())
+        if h * ratio > (base and pageHeight or rowHeight) then return end
+        local r, t = (x + w) * ratio, (y + h) * ratio
+        x, y = x * ratio, y * ratio
+        -- Ignore detached buttons and stale card coordinates until they actually
+        -- touch the window or sit within one normal inter-row gap.
+        if left and (x > right + gap or r < left - gap or y > top + gap or t < bottom - gap
+            or math.max(top, t) - math.min(bottom, y) > pageHeight) then return end
+        if region.GetFrameLevel then level = math.max(level, region:GetFrameLevel()) end
+        left, bottom = math.min(left or x, x), math.min(bottom or y, y)
+        right, top = math.max(right or r, r), math.max(top or t, t)
+    end
+    include(ForeverStockUILootChrome, true)
+    if not left then include(frame.RetailArt, true) end
+    if not left then include(frame, true) end
+    for i = 1, count do
+        local button = _G["LootButton" .. i]
+        if button and button:IsVisible() then
+            -- When the panel is still sizing, start at the first usable row.
+            if not left then include(button) end
+            local card = button.RetailCard
+            if left and card then
+                include(card.Bg)
+                include(card.Border)
+            end
+            if left then
+                include(button)
+                include(button.foreverIconRim)
+                include(_G["LootButton" .. i .. "IconTexture"])
+            end
+        end
+    end
+    if not left then return end
+    include(LootFrameCloseButton)
+    include(LootFrameUpButton)
+    include(LootFrameDownButton)
+    return left, bottom, right - left, top - bottom, level
+end
+
+local function boundsRect(entry)
+    if entry.name == "LootFrame" then return lootBounds(entry.frame) end
+    local left, bottom, right, top
+    local function include(member, rim)
         if member.GetParent and member:GetParent() == hider then return end
         local x, y, w, h = rect(member)
         if not x then return end
+        if rim and rim:IsShown() then
+            -- StockPanels centers the stance rim on the button, outside its hit box.
+            local ratio = screenScale(member)
+            local rw = math.max(w, rim:GetWidth() * ratio)
+            local rh = math.max(h, rim:GetHeight() * ratio)
+            x, y, w, h = x + (w - rw) / 2, y + (h - rh) / 2, rw, rh
+        end
         left, bottom = math.min(left or x, x), math.min(bottom or y, y)
         right, top = math.max(right or x + w, x + w), math.max(top or y + h, y + h)
-    end)
+    end
+    if entry.name == "ShapeshiftBarFrame" then
+        -- The stock container includes empty margins and space for unused forms.
+        local count = GetNumShapeshiftForms and GetNumShapeshiftForms() or 10
+        for i = 1, math.min(count, 10) do
+            local button = _G["ShapeshiftButton" .. i]
+            if button and button:IsShown() then include(button, button.foreverStockRim) end
+        end
+        if not left and ShapeshiftButton1 then include(ShapeshiftButton1) end
+    else
+        groupMembers(entry.bounds, include)
+    end
     if left then return left, bottom, right - left, top - bottom end
 end
 
@@ -535,7 +696,6 @@ end
 
 -- Show real native/ForeverUI frames while Edit Mode is open and restore them on close
 local editOpened = {}
-local ensureDebuffAnchor
 
 local BUFF_PREVIEW_ICONS = {
     "Interface\\Icons\\Spell_Holy_WordFortitude",
@@ -737,18 +897,14 @@ end
 
 local function enterEditPreviews()
     if InCombatLockdown() then return end
-    if ensureDebuffAnchor then ensureDebuffAnchor() end
     for _, auraName in ipairs({ "ConsolidatedBuffs", "DebuffButton1" }) do
         local entry = byName[auraName]
         if entry and entry.frame and not (entry.config and entry.config.hidden == true) then
-            if not entry.frame:IsShown() then
+            if auraName == "DebuffButton1" then
+                layoutAuras(entry)
+            elseif not entry.frame:IsShown() then
                 local origAlpha = (entry.frame.GetAlpha and entry.frame:GetAlpha()) or 1
-                local origOnUpdate = (auraName == "DebuffButton1" and entry.frame.GetScript)
-                    and entry.frame:GetScript("OnUpdate") or nil
-                if origOnUpdate and entry.frame.SetScript then entry.frame:SetScript("OnUpdate", nil) end
-                editOpened[entry.frame] = {
-                    kind = "auraanchor", name = auraName, origAlpha = origAlpha, origOnUpdate = origOnUpdate,
-                }
+                editOpened[entry.frame] = { kind = "auraanchor", origAlpha = origAlpha }
                 if entry.frame.SetAlpha then entry.frame:SetAlpha(0) end
                 entry.frame:Show()
             end
@@ -817,7 +973,7 @@ local function enterEditPreviews()
                 btn:Show()
             end
         end
-        for i = 3, 4 do
+        for i = 3, LOOTFRAME_NUMBUTTONS or 4 do
             local btn = _G["LootButton" .. i]
             if btn then btn:Hide() end
         end
@@ -843,12 +999,8 @@ local function exitEditPreviews()
         local function restore()
             if info.kind == "auraanchor" then
                 if f.SetAlpha and info.origAlpha ~= nil then f:SetAlpha(info.origAlpha) end
-                if info.name == "DebuffButton1" then
-                    if not (UnitDebuff and UnitDebuff("player", 1)) then f:Hide() end
-                elseif info.name == "ConsolidatedBuffs" then
-                    f:Hide()
-                    if BuffFrame_UpdateAllBuffAnchors then BuffFrame_UpdateAllBuffAnchors() end
-                end
+                f:Hide()
+                if BuffFrame_UpdateAllBuffAnchors then BuffFrame_UpdateAllBuffAnchors() end
             elseif info.kind == "unit" then
                 if info.wasWatched and RegisterUnitWatch then RegisterUnitWatch(f) end
                 if not (UnitExists and info.unit and UnitExists(info.unit)) then
@@ -859,7 +1011,11 @@ local function exitEditPreviews()
             elseif info.kind == "cast" then
                 if not f.casting and not f.channeling then f:Hide() end
             elseif info.kind == "loot" then
-                if not (GetNumLootItems and GetNumLootItems() > 0) then f:Hide() end
+                if not (GetNumLootItems and GetNumLootItems() > 0) then
+                    f.foreverClosingPreview = true
+                    f:Hide()
+                    f.foreverClosingPreview = nil
+                end
             else
                 f:Hide()
             end
@@ -911,12 +1067,11 @@ end
 refreshOverlay = function(entry)
     local overlay = entry.overlay
     if not overlay or dragging == entry then return end
-    -- entry.isActive: the module says the frame is switched off right now (hidden gryphon ends); no outline then.
     if entry.removed or (entry.isActive and not entry.isActive()) then
         overlay:Hide()
         return
     end
-    if entry.config and entry.config.hidden == true then
+    if not entry.artShown and entry.config and entry.config.hidden == true then
         overlay:Hide()
         if entry.auraPreview then entry.auraPreview:Hide() end
         return
@@ -927,12 +1082,13 @@ refreshOverlay = function(entry)
         return
     end
     local right, top = left + width, bottom + height
-    local off = entry.config and entry.config.hidden == true
+    local off = entry.artShown and not entry.artShown()
     if overlay.label then
         overlay.label:SetText(off and (entry.label .. (ru and " (скрыт)" or " (hidden)")) or entry.label)
         overlay.label:SetAlpha(off and 0.6 or 1)
     end
-    local visible = entry.frame:IsVisible()
+    local visible = entry.artShown ~= nil or entry.frame:IsVisible()
+    local contentLevel
     local function include(member)
         if not member:IsShown() then return end
         local x, y, w, h = trimmedRect(entry, member)
@@ -952,21 +1108,16 @@ refreshOverlay = function(entry)
             bottom, top = ay + ext.minY * ratio, ay + ext.maxY * ratio
             visible = true
         end
-    elseif entry.boundsOnly then
-        if entry.name == "LootFrame" then
-            local target = (_G.ForeverStockUILootChrome and _G.ForeverStockUILootChrome:IsShown() and _G.ForeverStockUILootChrome)
-                or (entry.frame and entry.frame.RetailArt and entry.frame.RetailArt:IsShown() and entry.frame.RetailArt)
-                or entry.frame
-            local x, y, w, h = rect(target)
-            if x then left, bottom, right, top = x, y, x + w, y + h end
-        else
-            local x, y, w, h = boundsRect(entry)
-            if x then left, bottom, right, top = x, y, x + w, y + h end
-        end
+    elseif entry.boundsOnly or entry.name == "ShapeshiftBarFrame" then
+        local x, y, w, h, level = boundsRect(entry)
+        if not x and entry.name == "LootFrame" then overlay:Hide() return end
+        contentLevel = level
+        if x then left, bottom, right, top = x, y, x + w, y + h end
     else
         groupMembers(entry.bounds, include)
     end
-    overlay:SetFrameLevel((visible and 80 or 40) + ((right - left) * (top - bottom) < 6500 and 10 or 0))
+    local level = (visible and 80 or 40) + ((right - left) * (top - bottom) < 6500 and 10 or 0)
+    overlay:SetFrameLevel(contentLevel and math.max(level, contentLevel + 1) or level)
     overlay:ClearAllPoints()
     overlay:SetSize(math.max(26, right - left), math.max(22, top - bottom))
     overlay:SetPoint("CENTER", UIParent, "BOTTOMLEFT", (left + right) / 2, (bottom + top) / 2)
@@ -1119,14 +1270,7 @@ local reset = button(options, 104, ru and "Сбросить" or "Reset", functio
         entry.config.columns, entry.config.rows = nil, nil
         entry.config.orientation, entry.config.wrap, entry.config.direction = nil, nil, nil
         entry.config.padding, entry.config.limit, entry.config.showDispel = nil, nil, nil
-        -- The stock layout comes back with the next anchor update.
-        if entry.aura.prefix == "BuffButton" and BuffFrame_UpdateAllBuffAnchors then BuffFrame_UpdateAllBuffAnchors()
-        elseif DebuffButton_UpdateAnchors then
-            for index = 1, entry.aura.max() do
-                local button = _G["DebuffButton" .. index]
-                if button and button:IsShown() then DebuffButton_UpdateAnchors("DebuffButton", index) end
-            end
-        end
+        if entry.aura.prefix == "BuffButton" and BuffFrame_UpdateAllBuffAnchors then BuffFrame_UpdateAllBuffAnchors() end
         layoutAuras(entry)
         layoutAuraPreview(entry)
     end
@@ -1356,6 +1500,7 @@ local function stopDrag(commit)
     if not entry then return end
     local detached = draggingDetached
     entry.overlay:StopMovingOrSizing()
+    if entry.name == "LootFrame" then entry.overlay:SetClampedToScreen(false) end
     entry.overlay:SetScript("OnUpdate", nil)
     hideGuides()
     if commit and not InCombatLockdown() then
@@ -1560,7 +1705,8 @@ local function createOverlay(entry)
     local overlay = CreateFrame("Button", nil, editor)
     overlay:SetFrameStrata("HIGH")
     overlay:SetMovable(true)
-    overlay:SetClampedToScreen(true)
+    -- Clamping just the handle shifts it away from the loot window at screen edges.
+    overlay:SetClampedToScreen(entry.name ~= "LootFrame")
     overlay:EnableMouse(true)
     overlay:RegisterForDrag("LeftButton")
     overlay:RegisterForClicks("RightButtonUp")
@@ -1681,6 +1827,7 @@ local function createOverlay(entry)
         draggingDetached = detachClientDependents(entry)
         entry.x, entry.y = nil, nil
         if entry.onDragStart then entry.onDragStart() end
+        if entry.name == "LootFrame" then self:SetClampedToScreen(true) end
         self:StartMoving()
         self:SetScript("OnUpdate", function() preview(entry) end)
     end)
@@ -1688,8 +1835,8 @@ local function createOverlay(entry)
     entry.overlay = overlay
 end
 
-function ui.RegisterEditFrame(frame, label, category, slider, legacyPosition)
-    local name = frame and frame:GetName()
+function ui.RegisterEditFrame(frame, label, category, slider, legacyPosition, layoutKey)
+    local name = layoutKey or (frame and frame:GetName())
     if not name then return end
     local entry = byName[name]
     if not entry then
@@ -1762,7 +1909,31 @@ add("MultiBarBottomLeft", "Нижняя левая панель", "Bottom left b
 add("MultiBarBottomRight", "Нижняя правая панель", "Bottom right bar")
 add("MultiBarLeft", "Левая боковая панель", "Left side bar")
 add("MultiBarRight", "Правая боковая панель", "Right side bar")
-add("ShapeshiftBarFrame", "Стойки и формы", "Stances and forms")
+do
+    local stance = add("ShapeshiftBarFrame", "Стойки и формы", "Stances and forms")
+    if stance then
+        -- Wait for the client to finish showing and positioning the new buttons.
+        local watcher = CreateFrame("Frame", nil, editor)
+        local function update(self)
+            self:SetScript("OnUpdate", nil)
+            refreshOverlay(stance)
+        end
+        local function queueUpdate()
+            if editor:IsShown() then watcher:SetScript("OnUpdate", update) end
+        end
+        watcher:RegisterEvent("UPDATE_SHAPESHIFT_FORMS")
+        watcher:RegisterEvent("UPDATE_SHAPESHIFT_FORM")
+        watcher:SetScript("OnEvent", queueUpdate)
+        stance.frame:HookScript("OnSizeChanged", queueUpdate)
+        for i = 1, 10 do
+            local button = _G["ShapeshiftButton" .. i]
+            if button then
+                button:HookScript("OnShow", queueUpdate)
+                button:HookScript("OnHide", queueUpdate)
+            end
+        end
+    end
+end
 add("PetActionBarFrame", "Панель питомца", "Pet action bar")
 add("PossessBarFrame", "Управление", "Possess bar")
 add("MultiCastActionBarFrame", "Панель тотемов", "Totem bar")
@@ -1778,10 +1949,9 @@ local micro = add("CharacterMicroButton", "Микроменю", "Micro menu", {
     -- Buttons of the Nozdor client patch (they may appear after login; names are looked up when used).
     "EncounterJournalMicroButton", "StoreMicroButton", "CollectionsMicroButton", "CollectionMicroButton",
 })
--- After a reset the stock point is back; the micro menu centres its (wider) row again. Its size is fixed at
--- 110 % (user's request 2026-12-07): the scale slider stands still and a reset or a saved layout keeps it.
+-- MicroMenu.ApplyScale updates the fixed scale when switching layouts or fitting the Classic row.
 if micro then
-    micro.fixedScale = 1.1
+    micro.fixedScale = 1
     micro.useHitInsets = true
     micro.resetPosition = function()
         if ui.MicroMenu and ui.MicroMenu.Centre then ui.MicroMenu.Centre() end
@@ -1792,7 +1962,7 @@ end
 local gryphonEntries = {}
 local gryphonBox -- the "Show gryphons" switch of the editor panel (PLAYER_LOGIN)
 -- An end is shown when both editor switches allow it and its own "Show" switch is on (capAlpha in
--- StockPanels.lua). A hidden end has no outline; the "Show gryphons" switch brings both ends back.
+-- StockPanels.lua). The outline remains selectable even when the artwork is hidden.
 local function gryphonShown(entry)
     return settings ~= nil and settings.showGryphons ~= false and settings.barArtHidden ~= true
         and not (entry.config and entry.config.hidden == true)
@@ -1825,7 +1995,7 @@ for index, name in ipairs(ui.GryphonHolders or {}) do
             local position = entry.config and entry.config.position
             if type(position) == "table" then gryphonSpots(entry)[barLayoutKey()] = { position[1], position[2] } end
         end
-        entry.isActive = function() return gryphonShown(entry) end
+        entry.artShown = function() return gryphonShown(entry) end
         entry.onShownChanged = refreshGryphonBox
         gryphonEntries[#gryphonEntries + 1] = entry
     end
@@ -1880,7 +2050,24 @@ if buffs then
     buffs.bounds = { "TempEnchant1", "TempEnchant2", "TempEnchant3" }
     for i = 1, BUFF_MAX_DISPLAY or 32 do buffs.bounds[#buffs.bounds + 1] = "BuffButton" .. i end
 end
-pinBack(add("WatchFrame", "Отслеживание заданий", "Quest tracker"))
+do
+    local watch = add("WatchFrame", "Отслеживание заданий", "Quest tracker")
+    pinBack(watch)
+    if watch then
+        local function checkWidth(frame)
+            local saved = watch.config and watch.config.scale
+            if number(saved) and (math.abs(frame:GetScale() - watch.defaultScale) > 0.001
+                or (watch.baseWidth and math.abs(frame:GetWidth() - watch.baseWidth * saved) > 0.01)) then
+                schedule()
+            end
+        end
+        hooksecurefunc(watch.frame, "SetScale", checkWidth)
+        watch.frame:HookScript("OnSizeChanged", function()
+            checkWidth(watch.frame)
+            if editor:IsShown() and not dragging then refreshOverlay(watch) end
+        end)
+    end
+end
 pinBack(add("DurabilityFrame", "Прочность", "Durability"))
 if ChatFrame1 then
     local cf = add("ChatFrame1", "Окно чата", "Chat Frame")
@@ -1900,7 +2087,21 @@ if LootFrame then
     if lf then
         lf.noToggle = true
         lf.boundsOnly = true
-        lf.bounds = { "ForeverStockUILootChrome" }
+        -- Position-only changes do not fire OnSizeChanged. Track the final client
+        -- layout only while editing and leave the moving handle to the drag code.
+        editor:HookScript("OnUpdate", function()
+            local overlay = lf.overlay
+            if not overlay or dragging == lf or not LootFrame:IsVisible() then return end
+            local x, y, w, h, level = lootBounds(LootFrame)
+            if not x then overlay:Hide() return end
+            local _, _, _, cx, cy = overlay:GetPoint(1)
+            if not overlay:IsShown() or overlay:GetFrameLevel() <= level or not cx or not cy
+                or math.abs(cx - x - w / 2) > 0.01 or math.abs(cy - y - h / 2) > 0.01
+                or math.abs(overlay:GetWidth() - math.max(26, w)) > 0.01
+                or math.abs(overlay:GetHeight() - math.max(22, h)) > 0.01 then
+                refreshOverlay(lf)
+            end
+        end)
     end
 end
 
@@ -1913,7 +2114,10 @@ for _, name in ipairs({ "TargetFrameToT", "FocusFrameToT" }) do
     if byName[name] then byName[name].noToggle = true end
 end
 if BuffFrame_UpdateAllBuffAnchors then
-    hooksecurefunc("BuffFrame_UpdateAllBuffAnchors", function() layoutAuras(byName.ConsolidatedBuffs) end)
+    hooksecurefunc("BuffFrame_UpdateAllBuffAnchors", function()
+        layoutAuras(byName.ConsolidatedBuffs)
+        layoutAuras(byName.DebuffButton1)
+    end)
 end
 
 local function pinCastBar(bar)
@@ -1959,62 +2163,55 @@ if FocusFrame_SetSmallSize and FocusFrame then
     end)
 end
 
-local debuffs = {}
-for i = 2, DEBUFF_MAX_DISPLAY or 16 do debuffs[#debuffs + 1] = "DebuffButton" .. i end
-local function registerDebuffs()
-    if DebuffButton1 and not byName.DebuffButton1 then
-        local entry = add("DebuffButton1", "Дебафы", "Debuffs", debuffs)
-        if entry then entry.aura = auraSpecs.DebuffButton1 end
-        if editor:IsShown() then createOverlay(byName.DebuffButton1) end
+-- Keep the saved layout key even when the client has not created a single debuff yet.
+if BuffFrame then
+    local anchor = CreateFrame("Frame", "ForeverStockUIDebuffAnchor", UIParent)
+    anchor:SetSize(30, 30)
+    anchor:EnableMouse(false)
+    anchor:SetPoint("TOPRIGHT", ConsolidatedBuffs or BuffFrame, "BOTTOMRIGHT", 0, -148)
+    local entry = ui.RegisterEditFrame(anchor, ru and "Дебафы" or "Debuffs", nil, nil, nil, "DebuffButton1")
+    entry.aura = auraSpecs.DebuffButton1
+    local function refreshDebuffs() layoutAuras(entry) end
+    entry.onDragStart = refreshDebuffs
+    entry.resetPosition = refreshDebuffs
+    if DebuffButton_UpdateAnchors then
+        hooksecurefunc("DebuffButton_UpdateAnchors", refreshDebuffs)
     end
-end
-ensureDebuffAnchor = function()
-    if not DebuffButton1 and BuffFrame and CreateFrame then
-        local ok, btn = pcall(CreateFrame, "Button", "DebuffButton1", BuffFrame, "DebuffButtonTemplate")
-        if not ok or not btn then
-            btn = CreateFrame("Button", "DebuffButton1", BuffFrame)
-        end
-        if btn then
-            if (btn:GetWidth() or 0) <= 0 or (btn:GetHeight() or 0) <= 0 then
-                btn:SetSize(30, 30)
-            end
-            btn.timeLeft = 0
-            btn:ClearAllPoints()
-            local anchorTo = ConsolidatedBuffs or BuffFrame
-            btn:SetPoint("TOPRIGHT", anchorTo, "BOTTOMRIGHT", 0, -148)
-            btn:Hide()
-        end
+    -- The client may show new buttons or update borders after it finishes anchoring.
+    local watcher = CreateFrame("Frame")
+    watcher:RegisterEvent("UNIT_AURA")
+    local function afterUpdate(self)
+        self:SetScript("OnUpdate", nil)
+        refreshDebuffs()
+        if editor:IsShown() then refreshOverlay(entry) end
     end
-    registerDebuffs()
-end
-ensureDebuffAnchor()
-if DebuffButton_UpdateAnchors then
-    hooksecurefunc("DebuffButton_UpdateAnchors", function(_, index)
-        layoutAuras(byName.DebuffButton1)
-        if index ~= 1 then return end
-        ensureDebuffAnchor = function()
-    if not DebuffButton1 and BuffFrame and CreateFrame then
-        local ok, btn = pcall(CreateFrame, "Button", "DebuffButton1", BuffFrame, "DebuffButtonTemplate")
-        if not ok or not btn then
-            btn = CreateFrame("Button", "DebuffButton1", BuffFrame)
-        end
-        if btn then
-            if (btn:GetWidth() or 0) <= 0 or (btn:GetHeight() or 0) <= 0 then
-                btn:SetSize(30, 30)
-            end
-            btn.timeLeft = 0
-            btn:ClearAllPoints()
-            local anchorTo = ConsolidatedBuffs or BuffFrame
-            btn:SetPoint("TOPRIGHT", anchorTo, "BOTTOMRIGHT", 0, -148)
-            btn:Hide()
-        end
-    end
-    registerDebuffs()
-end
-ensureDebuffAnchor()
-        layoutAuras(byName.DebuffButton1)
-        schedule()
+    watcher:SetScript("OnEvent", function(self, _, unit)
+        if unit == "player" or unit == "vehicle" then self:SetScript("OnUpdate", afterUpdate) end
     end)
+end
+
+local function deepCopy(value)
+    if type(value) ~= "table" then return value end
+    local result = {}
+    for k, v in pairs(value) do result[k] = deepCopy(v) end
+    return result
+end
+
+local function captureSession(activeProfile)
+    local swingBars = {}
+    if ui.SwingTimer then
+        for key in pairs(ui.SwingTimer.Bars()) do
+            swingBars[key] = deepCopy(ui.SwingTimer.BarConfig(key))
+        end
+    end
+    return {
+        editLayout = deepCopy(settings.editLayout),
+        barLayout = settings.barLayout,
+        showGryphons = settings.showGryphons,
+        barArtHidden = settings.barArtHidden,
+        activeProfile = activeProfile,
+        swingBars = swingBars,
+    }
 end
 
 editor:SetScript("OnShow", function()
@@ -2022,21 +2219,10 @@ editor:SetScript("OnShow", function()
     redrawGrid()
     refreshGryphonBox()
     if settings and not sessionSnapshot then
-        local function copyTbl(t)
-            if type(t) ~= "table" then return t end
-            local r = {}
-            for k, v in pairs(t) do r[k] = copyTbl(v) end
-            return r
-        end
-        sessionSnapshot = {
-            editLayout = copyTbl(settings.editLayout),
-            barLayout = settings.barLayout,
-            showGryphons = settings.showGryphons,
-            barArtHidden = settings.barArtHidden,
-            activeProfile = settings.editProfiles and settings.editProfiles.active or nil,
-        }
+        sessionSnapshot = captureSession(settings.editProfiles and settings.editProfiles.active)
         sessionDirty = false
     end
+    if ui.SwingTimer then ui.SwingTimer.SetEditing(true) end
     enterEditPreviews()
     for _, entry in ipairs(entries) do
         if not entry.overlay then createOverlay(entry) end
@@ -2049,6 +2235,7 @@ editor:SetScript("OnHide", function()
     hideGuides()
     selectEntry(nil)
     exitEditPreviews()
+    if ui.SwingTimer then ui.SwingTimer.SetEditing(false) end
     if ui.EditModePopups and ui.EditModePopups.Close then ui.EditModePopups.Close() end
     options:Hide()
     grid:Hide()
@@ -2087,15 +2274,9 @@ end
 
 -- Copies a saved layout into the live table in place: every module keeps its reference to layout[name].
 -- skip(name) leaves an entry as it is (the Cooldown Manager swaps its own spots per talent tree).
-local function deepCopy(value)
-    if type(value) ~= "table" then return value end
-    local result = {}
-    for k, v in pairs(value) do result[k] = deepCopy(v) end
-    return result
-end
-
 local function loadLayout(source, skip)
     if not settings then return false end
+    layoutWait:SetScript("OnUpdate", nil)
     if type(settings.editLayout) ~= "table" then settings.editLayout = {} end
     local live = settings.editLayout
     source = type(source) == "table" and source or {}
@@ -2288,13 +2469,7 @@ ui.EditMode = {
             ep.layouts[ep.active].layout = deepCopy(settings.editLayout)
             ep.layouts[ep.active].barLayout = settings.barLayout or "retail"
         end
-        sessionSnapshot = {
-            editLayout = deepCopy(settings.editLayout),
-            barLayout = settings.barLayout,
-            showGryphons = settings.showGryphons,
-            barArtHidden = settings.barArtHidden,
-            activeProfile = ep.active,
-        }
+        sessionSnapshot = captureSession(ep.active)
         sessionDirty = false
         if ui.EditMode._onStateChanged then ui.EditMode._onStateChanged() end
         return true
@@ -2307,6 +2482,15 @@ ui.EditMode = {
         settings.barArtHidden = sessionSnapshot.barArtHidden
         local ep = ensureProfiles()
         if ep and sessionSnapshot.activeProfile then ep.active = sessionSnapshot.activeProfile end
+        if ui.EditModePopups then ui.EditModePopups.Close() end
+        if ui.SwingTimer then
+            for key, savedBar in pairs(sessionSnapshot.swingBars) do
+                local config = ui.SwingTimer.BarConfig(key)
+                for field in pairs(config) do config[field] = nil end
+                for field, value in pairs(savedBar) do config[field] = deepCopy(value) end
+            end
+            ui.SwingTimer.Apply()
+        end
         loadLayout(sessionSnapshot.editLayout)
         if ui.ActionBars and ui.ActionBars.Apply then ui.ActionBars.Apply() end
         if editor:IsShown() then
@@ -2367,6 +2551,17 @@ ui.EditMode = {
             return true
         end
         return false
+    end,
+    ResetPreset = function(name)
+        if InCombatLockdown() or not settings then return false end
+        if name ~= "Modern (Preset)" and name ~= "Classic (Preset)" then return false end
+        stopDrag(false)
+        settings.barArtHidden = nil
+        settings.barXpWidth = nil
+        settings.fpsPosition = nil
+        settings.pingPosition = nil
+        loadLayout({})
+        return ui.EditMode.SelectLayout(name)
     end,
     CreateLayout = function(name, charSpecific, copyFromName)
         if not settings or not name or name == "" then return false end
@@ -2512,7 +2707,7 @@ ui.EditMode = {
         if entry.slider then return entry.slider:GetValue() end
         return math.floor(displayedScale(entry) * 100 + 0.5)
     end,
-    SetEntryScale = function(entry, pct)
+    SetEntryScale = function(entry, pct, restoring)
         if not entry or InCombatLockdown() or held(entry) then return false end
         local val = math.floor((pct or 100) + 0.5)
         if entry.slider then
@@ -2520,11 +2715,23 @@ ui.EditMode = {
         elseif not entry.changeScale or not entry.changeScale(val / 100) then
             local left, bottom, width, height = rect(entry.frame)
             local hadPos = getPosition(entry)
-            entry.config.scale = val / 100
+            if not restoring and not hadPos and left and entry.name == "WatchFrame" then
+                -- Detach before scaling so opposing client anchors cannot shrink the tracker's local size.
+                hadPos = { left + width - UIParent:GetRight(), bottom + height - UIParent:GetTop() }
+                entry.config.position = hadPos
+                move(entry, hadPos[1], hadPos[2])
+                unmanage(entry)
+            end
+            if not restoring then entry.config.scale = val / 100 end
             setScale(entry, val / 100)
             if hadPos then
                 move(entry, hadPos[1], hadPos[2])
-            elseif left and not entry.native and not entry.castOwner then
+            elseif restoring and not entry.native and not entry.castOwner then
+                restorePoints(entry)
+                if entry.name == "ReputationWatchBar" and ui.ActionBars and ui.ActionBars.ResizeProgress then
+                    ui.ActionBars.ResizeProgress(entry.name)
+                end
+            elseif left and not entry.native and not entry.castOwner and not widthOnly(entry) then
                 local cx, cy = left + width / 2, bottom + height / 2
                 local ratio = screenScale(entry.frame)
                 local w2 = (entry.frame:GetWidth() or 0) * ratio
@@ -2541,6 +2748,7 @@ ui.EditMode = {
         if entry.name == "ForeverStockUIRaidAnchor" and ui.GroupFrames and ui.GroupFrames.SyncScale then
             ui.GroupFrames.SyncScale()
         end
+        if entry.aura == auraSpecs.DebuffButton1 then layoutAuras(entry) end
         if editor:IsShown() then
             if entry.aura then layoutAuraPreview(entry) end
             refreshOverlay(entry)

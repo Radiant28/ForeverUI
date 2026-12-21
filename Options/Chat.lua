@@ -108,7 +108,7 @@ ui.RegisterOptions("chatextras", {
         .. "/fuicopy — текст текущей вкладки, /fuichat — проверка.",
         "Links, name colours, smileys, time, copying and sounds of the chat window. Applies to new messages. "
         .. "/fuicopy shows the current tab text, /fuichat checks."),
-    icon = "Interface\\Icons\\INV_Misc_Note_02",
+    icon = "Interface\\Icons\\INV_Feather_04",
     group = "social", order = 15,
     enable = "chatExtras",
     apply = applyExtras,

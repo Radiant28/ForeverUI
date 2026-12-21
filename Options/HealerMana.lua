@@ -19,7 +19,7 @@ ui.RegisterOptions("healermana", {
         .. "message). Healers without it are checked by the mana of your subgroup only when the client assigned them "
         .. "the healer role (dungeon finder): healers are not guessed from the class or the mana. The healer never "
         .. "sees its own alert."),
-    icon = "Interface\\Icons\\INV_Drink_18",
+    icon = "Interface\\Icons\\INV_Potion_76",
     group = "combat", order = 25,
     enable = "hmEnabled",
     apply = apply,

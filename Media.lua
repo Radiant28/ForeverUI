@@ -8,11 +8,16 @@ ui.foreverCastFill = "Interface\\AddOns\\ForeverUI\\Art\\CastBar-Fill"
 local builtins = {
     font = {
         names = { "Friz Quadrata", "Arial Narrow", "Morpheus" },
-        paths = { STANDARD_TEXT_FONT, "Fonts\\ARIALN.TTF", "Fonts\\MORPHEUS.TTF" },
+        paths = { STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF", "Fonts\\ARIALN.TTF", "Fonts\\MORPHEUS.TTF" },
     },
     statusbar = {
         names = ru and { "Штатная", "WoW: Forever", "Гладкая" } or { "Classic", "WoW: Forever", "Flat" },
         paths = { "Interface\\TargetingFrame\\UI-StatusBar", ui.foreverCastFill, "Interface\\Buttons\\WHITE8X8" },
+    },
+    swingbar = {
+        names = { ru and "Сатин" or "Satin" },
+        paths = { "Interface\\AddOns\\ForeverUI\\Art\\SwingTimer\\SatinFill.tga" },
+        mediaType = "statusbar",
     },
     unitbar = {
         names = { ru and "Зеркальный градиент" or "Mirrored fade", "WoW: Forever", "Fade Left", "Fade Right" },
@@ -43,23 +48,28 @@ local builtins = {
     },
 }
 
-local function sharedMedia()
-    return LibStub and LibStub("LibSharedMedia-3.0", true)
+local function bundled(kind)
+    return ui.bundledMedia and ui.bundledMedia[kind]
 end
 
-function ui.MediaPath(kind, selection, ignoreGlobal)
+function ui.MediaNames(kind)
+    local names = {}
+    for name in pairs(bundled(kind) or {}) do names[#names + 1] = name end
+    table.sort(names)
+    return names
+end
+
+function ui.MediaPath(kind, selection, exact)
     local media = builtins[kind]
-    local mediaType = media.mediaType or kind
-    local registry = sharedMedia()
-    local bundled = ui.bundledMedia[mediaType]
-    local registered = registry and registry:HashTable(mediaType)
-    if ignoreGlobal then
-        return media.paths[selection] or bundled[selection] or (registered and registered[selection])
+    local catalog = bundled(media.mediaType or kind)
+    local path = media.paths[selection] or (catalog and catalog[selection])
+    if not path and type(selection) == "string" then
+        for index, name in ipairs(media.names) do
+            if name == selection then path = media.paths[index]; break end
+        end
     end
-    local key = registry and registry:GetGlobal(mediaType) or (type(selection) == "string" and selection)
-    local path = key and (bundled[key] or (registered and registered[key]))
-    local paths = media.paths
-    return path or paths[selection] or paths[media.default or 1]
+    if path or exact then return path end
+    return media.paths[media.default or 1]
 end
 
 function ui.UnitBarFill(frame, selection)
@@ -82,7 +92,7 @@ function ui.MediaHasIndex(kind, value)
 end
 
 -- Dropdown entries { value, label, font = path | texture = path } for the widget factory.
-function ui.MediaItems(kind, ignoreGlobal)
+function ui.MediaItems(kind)
     local media = builtins[kind]
     local mediaType = media.mediaType or kind
     local items, seen = {}, {}
@@ -104,8 +114,7 @@ function ui.MediaItems(kind, ignoreGlobal)
             add(index, name)
         end
     end
-    local registry = sharedMedia()
-    for _, name in ipairs(registry and registry:List(mediaType) or {}) do
+    for _, name in ipairs(ui.MediaNames(mediaType)) do
         if not seen[name] then add(name, name) end
     end
     return items
@@ -118,24 +127,8 @@ function ui.MediaPreview(kind, value)
     if path and path ~= "" then return { texture = path } end
 end
 
-function ui.MediaLabel(kind, value, ignoreGlobal)
+function ui.MediaLabel(kind, value)
     local media = builtins[kind]
-    local registry = sharedMedia()
-    local active = not ignoreGlobal and registry and registry:GetGlobal(media.mediaType or kind)
-    if active then return active end
-    if type(value) == "string" then return value end
+    if type(value) == "string" and ui.MediaPath(kind, value, true) then return value end
     return media.names[value] or media.names[media.default or 1]
-end
-
--- Calls back when LibSharedMedia registers the selected file late or changes its global override.
-function ui.WatchMedia(owner, kind, callback, isSelected, ignoreGlobal)
-    local registry = sharedMedia()
-    if not registry then return end
-    local mediaType = builtins[kind].mediaType or kind
-    registry.RegisterCallback(owner, "LibSharedMedia_Registered", function(_, registeredType, registered)
-        if registeredType == mediaType and isSelected(registered) then callback() end
-    end)
-    registry.RegisterCallback(owner, "LibSharedMedia_SetGlobal", function(_, changedType)
-        if not ignoreGlobal and changedType == mediaType then callback() end
-    end)
 end

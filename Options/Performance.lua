@@ -5,7 +5,7 @@ local function apply() if ui.Performance then ui.Performance.Apply() end end
 ui.RegisterOptions("performance", {
     title = L("Производительность", "Performance"),
     description = L("Индикаторы FPS и пинга под миникартой.", "FPS and latency readouts below the minimap."),
-    icon = "Interface\\Icons\\INV_Gizmo_02",
+    icon = "Interface\\Icons\\Ability_Rogue_Sprint",
     group = "general", order = 30,
     enable = "perfEnabled",
     apply = apply,

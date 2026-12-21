@@ -36,9 +36,8 @@ local DEFAULTS = {
 
     -- Анимация и позиция
     anchorToNameplates = true,
-    animStyle = "FOUNTAIN", -- "FOUNTAIN", "VERTICAL", "DIAGONAL"
+    damageAnimation = "fountain",
     duration = 1.35,
-    floatHeight = 65,
     fallbackOffsetX = 0,
     fallbackOffsetY = 140,
     nameplateOffsetY = 18,
@@ -51,6 +50,28 @@ local DEFAULTS = {
     colorPet = { 1.00, 0.65, 0.20 },
     colorMana = { 0.30, 0.69, 1.00 },
 }
+
+local function FountainMotion(progress)
+    return progress, math.sin(progress * math.pi * 0.85)
+end
+
+local function ColumnMotion(progress)
+    local arc = math.sin(progress * math.pi)
+    return arc, arc
+end
+
+local DAMAGE_ANIMATIONS = {
+    { "fountain", "Фонтан", "Fountain", FountainMotion },
+    { "columns", "Столбики", "Columns", ColumnMotion },
+    { "diagonal", "Диагональ", "Diagonal", function(progress) return progress, progress end },
+    { "vertical", "Ровное всплытие", "Straight rise", function(progress) return 0, progress end },
+    { "lift", "Подъём с паузой", "Rise and hold", function(progress)
+        local remaining = 1 - math.min(1, progress / 0.55)
+        return 0, 1 - remaining * remaining
+    end },
+}
+local damageMotion = {}
+for _, animation in ipairs(DAMAGE_ANIMATIONS) do damageMotion[animation[1]] = animation[4] end
 
 local SCHOOL_COLORS = {
     [1]  = { 1.00, 0.92, 0.25 }, -- Physical (Жёлтый / Золотой)
@@ -79,7 +100,18 @@ local MISS_TRANSLATIONS = {
 
 
 local db
-local activeFrames, framePool = {}, {}
+local activeFrames, framePool, layouts, pending = {}, {}, {}, {}
+local occupiedText = {}
+local MAX_ACTIVE, MAX_PENDING = 120, 40
+local TEXT_LEVEL = UIParent:GetFrameLevel() + 1
+local CELL_GAP, COMPACT_GAP = 8, 4
+local RISE, RISE_TIME = 10, 0.24
+local COLUMN_SPREAD, COLUMN_RISE = 14, 28
+local COMPACT_COLUMN_SWAY, COMPACT_COLUMN_RISE = 5, 14
+local FOUNTAIN_RELEASE = 0.65
+local CRITICAL_DURATION_SCALE = 1.15
+local CRITICAL_QUEUE_LIFETIMES = 3
+local fountainSides = { damage = 1, critical = -1, healing = 1 }
 local stockFont = DAMAGE_TEXT_FONT or STANDARD_TEXT_FONT or [[Fonts\FRIZQT__.TTF]]
 local originalFont, originalSize, originalFlags
 
@@ -127,6 +159,9 @@ local function GetDamageColor(school, isHeal, isCrit, isPet)
         end
         return Colour("colorHeal")
     end
+    if isCrit then
+        return Colour("colorCrit")
+    end
     if isPet and not db.colorBySchool then
         return Colour("colorPet")
     end
@@ -140,9 +175,6 @@ local function GetDamageColor(school, isHeal, isCrit, isPet)
                 return Colour("colorSchool" .. bit)
             end
         end
-    end
-    if isCrit then
-        return Colour("colorCrit")
     end
     return Colour("colorNormal")
 end
@@ -202,6 +234,7 @@ local function AcquireSCTFrame()
     if not f then
         f = CreateFrame("Frame", nil, UIParent)
         f:SetFrameStrata("HIGH")
+        f:SetFrameLevel(TEXT_LEVEL)
         f:SetWidth(200)
         f:SetHeight(40)
 
@@ -215,18 +248,20 @@ local function AcquireSCTFrame()
 
         -- Текст урона / хила
         f.text = f:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        f:Hide()
     end
-    f:Show()
     return f
 end
 
 local function ReleaseSCTFrame(f)
     f:Hide()
     f:ClearAllPoints()
+    if f.drawLevel then
+        f:SetFrameLevel(TEXT_LEVEL)
+        f.drawLevel = nil
+    end
     table.insert(framePool, f)
 end
-
-local fountainDir = 1
 
 -- ============================================================================
 -- Same-named units (2026-12-02). A 3.3.5 plate has no GUID unless it was the target or under the cursor, so the
@@ -265,33 +300,222 @@ local function HasNamesake(guid, name, now)
     return false
 end
 
-local function SpawnCombatText(textStr, iconTex, r, g, b, isCrit, destGUID, destName, isIncomingOnPlayer)
-    if not db or not db.enabled then return end
-
-    -- Pick the anchor first: with "only on units" text without a unit is dropped.
-    local anchorFrame
-    local baseOffsetY = 0
-    if isIncomingOnPlayer then
-        anchorFrame = playerAnchor
-    else
+local function FindAnchor(destGUID, destName, isIncomingOnPlayer, requireEdge)
+    if isIncomingOnPlayer then return playerAnchor end
+    local wfn = ui.wfn
+    if db.anchorToNameplates and wfn then
         local now = CombatText.logTime or 0
         local byName = not (destGUID and HasNamesake(destGUID, destName, now)) and destName or nil
-        local plate = db.anchorToNameplates and ui.wfn.FindCombatTextAnchor(destGUID, byName)
-        if plate then
-            anchorFrame = plate
-            baseOffsetY = db.nameplateOffsetY or 18
-        elseif db.onlyOnUnits then
-            return
-        else
-            anchorFrame = fallbackAnchor
+        local edge = wfn.topEdge
+        local edgePlate = edge and edge.FindCombatTextAnchor and edge.FindCombatTextAnchor(destGUID, byName)
+        if not requireEdge or edgePlate then
+            local plate = wfn.FindCombatTextAnchor and wfn.FindCombatTextAnchor(destGUID, byName)
+            if plate or edgePlate then return plate or edgePlate end
         end
     end
+    if not db.onlyOnUnits then return fallbackAnchor end
+end
 
+local function UsesDamageColumns(anchor)
+    return anchor == fallbackAnchor or (not anchor.textPoint and not anchor.infoFriendly)
+end
+
+local function FindRow(anchor, isCrit)
+    local layout = layouts[anchor]
+    if not layout then
+        local useColumns = UsesDamageColumns(anchor)
+        layout = { normal = { useColumns = useColumns }, critical = { useColumns = useColumns } }
+        layouts[anchor] = layout
+    end
+    return isCrit and layout.critical or layout.normal
+end
+
+-- Other zones fit each entry into the nearest free gap.
+local function FindCell(row, width)
+    local half = width / 2
+    local function fits(x)
+        for _, other in ipairs(row) do
+            if math.abs(x - other.x) < half + other.width / 2 + CELL_GAP - 0.01 then return false end
+        end
+        return true
+    end
+    if fits(0) then return 0 end
+    local best
+    for _, other in ipairs(row) do
+        local step = half + other.width / 2 + CELL_GAP
+        local left, right = other.x - step, other.x + step
+        if (not best or math.abs(left) < math.abs(best)) and fits(left) then best = left end
+        if (not best or math.abs(right) < math.abs(best)) and fits(right) then best = right end
+    end
+    return best or 0
+end
+
+local function DamageColumn(row, width)
+    local occupied = {}
+    for _, hit in ipairs(row) do occupied[hit.column] = true end
+    row.pitch = math.max(#row > 0 and row.pitch or 0, width + COMPACT_GAP)
+    if not occupied[0] then return 0 end
+    return not occupied[-1] and -1 or 1
+end
+
+local function Detach(f, keepLayout)
+    if not f.row then return end
+    local layout = layouts[f.anchorFrame]
+    for index, other in ipairs(f.row) do
+        if other == f then table.remove(f.row, index); break end
+    end
+    if not keepLayout and #layout.normal == 0 and #layout.critical == 0 then layouts[f.anchorFrame] = nil end
+end
+
+local function BindAnchor(f, anchor)
+    f.anchorFrame = anchor
+    f.anchorPoint = anchor.textPoint or "TOP"
+    f.anchorName, f.anchorGUID = anchor.identityName, anchor.identityGUID
+end
+
+local function PlaceFountain(f, anchor)
+    BindAnchor(f, anchor)
+    f.y = anchor.textPoint and 0 or db.nameplateOffsetY
+    if f.motion == ColumnMotion then
+        if f.isCrit then
+            f.y = f.y + f.normalHeight + f.fountainHeight + COMPACT_GAP + f.height / 2
+        else
+            f.y = f.y + f.normalHeight / 2
+        end
+    elseif anchor ~= playerAnchor and f.isCrit then
+        f.y = f.y + (f.normalHeight + f.height) / 2 + CELL_GAP
+    end
+end
+
+local function PlaceCompactColumn(f)
+    if f.isCrit then
+        f.column, f.x = 0, 0
+        return
+    end
+    local occupants = { [0] = 0, [-1] = 0, [1] = 0 }
+    local pitch
+    for _, hit in ipairs(activeFrames) do
+        if hit.motion == ColumnMotion and not hit.isCrit and hit.anchorFrame == f.anchorFrame
+            and hit.anchorGUID == f.anchorGUID and hit.anchorName == f.anchorName then
+            occupants[hit.column] = occupants[hit.column] + 1
+            pitch = hit.columnPitch
+        end
+    end
+    local column = 0
+    if occupants[-1] < occupants[column] then column = -1 end
+    if occupants[1] < occupants[column] then column = 1 end
+    f.column, f.columnPitch = column, pitch or f.width + COMPACT_GAP
+    f.x = column * f.columnPitch
+end
+
+local function Attach(f, anchor, row)
+    BindAnchor(f, anchor)
+    f.row = row
+    f.column, f.x = nil, 0
+    if not f.isCrit then
+        if row.useColumns then
+            f.column = DamageColumn(row, f.width)
+        else
+            f.x = FindCell(row, f.width)
+        end
+    end
+    local baseY = anchor.textPoint and 0 or db.nameplateOffsetY
+    f.y = baseY + f.normalHeight / 2
+    f.fountainSpread, f.fountainHeight = nil, nil
+    if row.useColumns then
+        f.fountainSpread = (f.column or 0) * COLUMN_SPREAD
+        f.fountainHeight = math.max(COLUMN_RISE, f.height + 5)
+    end
+    if f.isCrit then
+        local lowerRise = row.useColumns and math.max(COLUMN_RISE, f.normalHeight + 7) or RISE
+        f.y = baseY + f.normalHeight + lowerRise + 6 + f.height / 2
+    end
+    row[#row + 1] = f
+end
+
+local function ReserveTextSpace(f, xOffset, yOffset)
+    if f.freeFountain then return true end
+    local anchor = f.anchorFrame
+    local x, y = anchor:GetCenter()
+    if f.anchorPoint == "TOP" then y = anchor:GetTop() end
+    if not x or not y then return true end
+    local anchorScale, scale = anchor:GetEffectiveScale(), UIParent:GetEffectiveScale()
+    x, y = x * anchorScale + xOffset * scale, y * anchorScale + yOffset * scale
+    local halfWidth, halfHeight = f.width * scale / 2, f.height * scale / 2
+    local left, right, bottom, top = x - halfWidth, x + halfWidth, y - halfHeight, y + halfHeight
+    for _, other in ipairs(occupiedText) do
+        if left < other.textRight and right > other.textLeft and bottom < other.textTop and top > other.textBottom then
+            return false
+        end
+    end
+    f.textLeft, f.textRight, f.textBottom, f.textTop = left, right, bottom, top
+    occupiedText[#occupiedText + 1] = f
+    return true
+end
+
+local function EdgeTextOffset(anchor, scale)
+    return (anchor.topRoom or 0) * anchor:GetEffectiveScale() / scale
+end
+
+local function UpdateEdgeTextRoom()
+    local edge = ui.wfn and ui.wfn.topEdge
+    if not edge or not edge.SetCombatTextRoom then return end
+    local scale = UIParent:GetEffectiveScale()
+    local targetRoom, markerRoom = 0, 0
+    for _, f in ipairs(activeFrames) do
+        local anchor = f.anchorFrame
+        if anchor.combatTextEdge then
+            local rise = f.fountainHeight or RISE
+            local pixels = (f.y + EdgeTextOffset(anchor, scale) + f.height / 2 + rise + 4) * scale
+            if anchor == edge.target then
+                targetRoom = math.max(targetRoom, pixels)
+            else
+                markerRoom = math.max(markerRoom, pixels)
+            end
+        end
+    end
+    edge.SetCombatTextRoom(targetRoom, markerRoom)
+end
+
+local function DrawHit(f, progress)
+    local alpha = progress <= 0.70 and 1 or (1 - progress) / 0.30
+    local x = f.column and f.row and f.column * f.row.pitch or f.x
+    local y = f.y
+    if f.fountainHeight then
+        local dx, dy = f.motion(progress)
+        x = x + f.fountainSpread * dx
+        y = y + f.fountainHeight * dy
+    else
+        local rise = 1 - math.min(1, f.elapsed / RISE_TIME)
+        y = y + RISE * (1 - rise * rise)
+    end
+    if f.anchorFrame.combatTextEdge then
+        y = y + EdgeTextOffset(f.anchorFrame, UIParent:GetEffectiveScale())
+    end
+    f.obstructed = not ReserveTextSpace(f, x, y)
+    if f.obstructed then
+        f:Hide()
+        return
+    end
+    f:SetAlpha(alpha)
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", f.anchorFrame, f.anchorPoint, x, y)
+    f:Show()
+    f.hasDrawn = true
+end
+
+local function ShowHit(anchorFrame, row, textStr, iconTex, r, g, b, isCrit, destGUID, destName)
     local f = AcquireSCTFrame()
     local fontPath = GetConfiguredFontPath()
-    local baseSize = db.fontSize or 20
-    local finalSize = isCrit and math.floor(baseSize * (db.critScale or 1.45) + 0.5) or baseSize
+    local scale = anchorFrame.textPoint and anchorFrame:GetScale() or 1
+    local critScale = isCrit and db.critScale or 1
+    local finalSize = math.max(1, math.floor(db.fontSize * scale * critScale + 0.5))
     local outline = db.fontOutline or "OUTLINE"
+    local stream, motion = nil, FountainMotion
+    if not row then
+        stream = anchorFrame == playerAnchor and "healing" or (isCrit and "critical" or "damage")
+        if stream ~= "healing" then motion = damageMotion[db.damageAnimation] or FountainMotion end
+    end
 
     local ok = f.text:SetFont(fontPath, finalSize, outline)
     if not ok then
@@ -312,9 +536,10 @@ local function SpawnCombatText(textStr, iconTex, r, g, b, isCrit, destGUID, dest
     f.iconBorder:ClearAllPoints()
     f.text:ClearAllPoints()
 
-    local showIcon = db.showIcons and iconTex
-    if showIcon then
-        local iSize = isCrit and math.floor((db.iconSize or 22) * math.min(db.critScale or 1.35, 1.35) + 0.5) or (db.iconSize or 22)
+    local iconWidth, iconHeight = 0, 0
+    if db.showIcons and iconTex then
+        local iSize = math.floor(db.iconSize * scale * math.min(critScale, 1.35) + 0.5)
+        iconWidth, iconHeight = iSize + 7, iSize + 3
         f.icon:SetTexture(iconTex)
         f.icon:SetWidth(iSize)
         f.icon:SetHeight(iSize)
@@ -324,7 +549,13 @@ local function SpawnCombatText(textStr, iconTex, r, g, b, isCrit, destGUID, dest
         f.iconBorder:SetPoint("BOTTOMRIGHT", f.icon, "BOTTOMRIGHT", 1.5, -1.5)
         f.iconBorder:Show()
 
-        if db.iconPosition == "RIGHT" then
+        if isCrit and motion == ColumnMotion then
+            -- Align icons to the column so a different number width cannot shift them sideways.
+            local right = db.iconPosition == "RIGHT"
+            local iconEdge, textEdge = right and "LEFT" or "RIGHT", right and "RIGHT" or "LEFT"
+            f.icon:SetPoint(iconEdge, f, "CENTER", right and 2 or -2, 0)
+            f.text:SetPoint(textEdge, f.icon, iconEdge, right and -4 or 4, 0)
+        elseif db.iconPosition == "RIGHT" then
             f.text:SetPoint("CENTER", f, "CENTER", -(iSize * 0.5 + 2), 0)
             f.icon:SetPoint("LEFT", f.text, "RIGHT", 4, 0)
         else
@@ -337,97 +568,164 @@ local function SpawnCombatText(textStr, iconTex, r, g, b, isCrit, destGUID, dest
         f.text:SetPoint("CENTER", f, "CENTER", 0, 0)
     end
 
-    f.anchorFrame = anchorFrame
-    f.anchorPoint = anchorFrame.textPoint or "TOP"
-    f.zoneScale = anchorFrame.textPoint and anchorFrame:GetScale() or 1
-    f.anchorName, f.anchorGUID = anchorFrame.identityName, anchorFrame.identityGUID
+    f.width = f.text:GetStringWidth() + iconWidth + 4
+    local textHeight = f.text.GetStringHeight and f.text:GetStringHeight() or finalSize
+    f.height = math.max(finalSize, textHeight) + 4
+    f.height = math.max(f.height, iconHeight + 2)
+    f.normalHeight = math.max(db.fontSize * scale + 4, db.showIcons and db.iconSize * scale + 3 or 0)
     f.elapsed = 0
-    f.duration = isCrit and ((db.duration or 1.35) * 1.15) or (db.duration or 1.35)
+    f.destGUID, f.destName = destGUID, destName
+    f.obstructed, f.obstructedTime, f.retiring, f.hasDrawn = nil, 0, nil, nil
+    f.duration = db.duration * (isCrit and CRITICAL_DURATION_SCALE or 1)
     f.isCrit = isCrit
-    f.baseY = baseOffsetY + math.random(-6, 8)
-    f.baseX = math.random(-12, 12)
+    f.freeFountain = not row
+    f.motion = motion
+    if row then
+        Attach(f, anchorFrame, row)
+    else
+        f.fountainHeight = (f.motion == ColumnMotion and COMPACT_COLUMN_RISE or 58) * scale
+        PlaceFountain(f, anchorFrame)
+        f.row = nil
+        f.column = nil
+        if f.motion == ColumnMotion then
+            PlaceCompactColumn(f)
+            f.fountainSpread = f.column * COMPACT_COLUMN_SWAY * scale
+        else
+            f.x = math.random(-6, 6) * scale
+            fountainSides[stream] = -fountainSides[stream]
+            f.fountainSpread = fountainSides[stream] * math.random(28, 52) * scale
+        end
+    end
+    activeFrames[#activeFrames + 1] = f
+end
 
-    fountainDir = -fountainDir
-    f.dir = fountainDir
-    f.spreadX = math.random(28, 56) * f.dir
+local function RowLimit(row, isCrit)
+    if isCrit then return 1 end
+    if row.useColumns then return 3 end
+    return 5
+end
 
-    f:SetAlpha(1)
-    f:SetScale((isCrit and 1.35 or 1.0) * f.zoneScale)
-    f:SetPoint("CENTER", anchorFrame, f.anchorPoint, f.baseX, f.baseY)
+local function OpenCell(row, isCrit)
+    if #row < RowLimit(row, isCrit) then return true end
+    if isCrit then return false end
+    local oldest = row[1]
+    if row.useColumns then
+        if not oldest.hasDrawn or oldest.elapsed < oldest.duration * FOUNTAIN_RELEASE then return false end
+        if oldest.column then oldest.x = oldest.column * row.pitch end
+        Detach(oldest, true)
+        oldest.row, oldest.retiring = nil, true
+        return true
+    else
+        oldest.duration = math.min(oldest.duration, math.max(oldest.elapsed, 0.30) + 0.20)
+    end
+    return false
+end
 
-    table.insert(activeFrames, f)
+local function SpawnCombatText(textStr, iconTex, r, g, b, isCrit, destGUID, destName, isIncomingOnPlayer, fountain)
+    if not db or not db.enabled then return end
+    local anchor = FindAnchor(destGUID, destName, isIncomingOnPlayer)
+    if not anchor or #activeFrames >= MAX_ACTIVE then return end
+    local row = not fountain and FindRow(anchor, isCrit) or nil
+    if not row or OpenCell(row, isCrit) then
+        ShowHit(anchor, row, textStr, iconTex, r, g, b, isCrit, destGUID, destName)
+    elseif #pending < MAX_PENDING then
+        pending[#pending + 1] = {
+            text = textStr, icon = iconTex, r = r, g = g, b = b, isCrit = isCrit,
+            guid = destGUID, name = destName, incoming = isIncomingOnPlayer, age = 0,
+        }
+    end
     CombatText:SetScript("OnUpdate", CombatText.OnUpdate)
 end
 
 function CombatText:OnUpdate(elapsed)
-    local count = #activeFrames
-    if count == 0 then
-        self:SetScript("OnUpdate", nil)
-        return
-    end
-
-    local floatH = db.floatHeight or 65
-    local style = db.animStyle or "FOUNTAIN"
-
-    for i = count, 1, -1 do
+    for i = #activeFrames, 1, -1 do
         local f = activeFrames[i]
-        f.elapsed = f.elapsed + elapsed
-        local progress = f.elapsed / f.duration
-
-        if progress >= 1 then
-            table.remove(activeFrames, i)
-            ReleaseSCTFrame(f)
-        else
-            -- Эффект "удара" (pop) для критов в начале анимации
-            if f.isCrit then
-                if progress < 0.12 then
-                    local pop = 1.0 + 0.45 * (progress / 0.12)
-                    f:SetScale(pop * f.zoneScale)
-                elseif progress < 0.25 then
-                    local pop = 1.45 - 0.45 * ((progress - 0.12) / 0.13)
-                    f:SetScale(math.max(1.0, pop) * f.zoneScale)
-                else
-                    f:SetScale(f.zoneScale)
+        if f.obstructed and not f.retiring and not (f.isCrit and f.hasDrawn) then
+            f.obstructedTime = f.obstructedTime + elapsed
+        elseif not f.isCrit or f.hasDrawn then
+            f.elapsed = f.elapsed + elapsed
+        end
+        local anchor = f.anchorFrame
+        local done = not db.enabled or f.elapsed >= f.duration
+            or f.obstructedTime > db.duration * CRITICAL_DURATION_SCALE + 0.25
+        if not done and anchor ~= playerAnchor then
+            local unavailable = not anchor.textPoint and (not db.anchorToNameplates or not anchor:IsVisible()
+                or anchor.identityName ~= f.anchorName or anchor.identityGUID ~= f.anchorGUID)
+            if unavailable or anchor.combatTextEdge or anchor == fallbackAnchor then
+                local nextAnchor = FindAnchor(f.destGUID, f.destName, false, anchor == fallbackAnchor)
+                if unavailable and nextAnchor == anchor then
+                    nextAnchor = not db.onlyOnUnits and fallbackAnchor or nil
                 end
-            end
-
-            -- Плавное затухание в конце
-            if progress > 0.65 then
-                local alpha = 1 - ((progress - 0.65) / 0.35)
-                f:SetAlpha(math.max(0, alpha))
-            else
-                f:SetAlpha(1)
-            end
-
-            -- Траектория движения
-            local dx, dy = f.baseX, f.baseY
-            if style == "FOUNTAIN" then
-                dx = f.baseX + f.spreadX * progress
-                local arc = math.sin(progress * math.pi * 0.85) * floatH
-                dy = f.baseY + arc
-            elseif style == "DIAGONAL" then
-                dx = f.baseX + (f.dir * 38 * progress)
-                dy = f.baseY + (floatH * progress)
-            else -- VERTICAL
-                dy = f.baseY + (floatH * progress)
-            end
-
-            local anchor, point = f.anchorFrame, f.anchorPoint
-            if not anchor.textPoint and (not anchor:IsVisible() or anchor.identityName ~= f.anchorName or anchor.identityGUID ~= f.anchorGUID) then
-                anchor, point = fallbackAnchor, ZONE_POINT
-                if db.onlyOnUnits then
-                    -- The unit's plate is gone and the user does not want text on the screen.
-                    table.remove(activeFrames, i)
-                    ReleaseSCTFrame(f)
-                    anchor = nil
+                if nextAnchor ~= anchor then
+                    if not nextAnchor or f.retiring then
+                        done = true
+                    elseif f.freeFountain then
+                        PlaceFountain(f, nextAnchor)
+                    else
+                        local row = FindRow(nextAnchor, f.isCrit)
+                        if #row < RowLimit(row, f.isCrit) then
+                            Detach(f)
+                            Attach(f, nextAnchor, row)
+                        else
+                            done = true
+                        end
+                    end
                 end
-            end
-            if anchor then
-                f:ClearAllPoints()
-                f:SetPoint("CENTER", anchor, point, dx, dy)
             end
         end
+        if done then
+            Detach(f)
+            table.remove(activeFrames, i)
+            ReleaseSCTFrame(f)
+        end
     end
+
+    local i = 1
+    while i <= #pending do
+        local hit = pending[i]
+        hit.age = hit.age + elapsed
+        local maxAge = hit.isCrit and db.duration * CRITICAL_DURATION_SCALE * CRITICAL_QUEUE_LIFETIMES
+            or math.max(db.duration, 1)
+        local anchor = db.enabled and hit.age <= maxAge
+            and FindAnchor(hit.guid, hit.name, hit.incoming)
+        if not anchor then
+            table.remove(pending, i)
+        elseif #activeFrames < MAX_ACTIVE then
+            local row = FindRow(anchor, hit.isCrit)
+            if OpenCell(row, hit.isCrit) then
+                ShowHit(anchor, row, hit.text, hit.icon, hit.r, hit.g, hit.b, hit.isCrit, hit.guid, hit.name)
+                table.remove(pending, i)
+            else
+                i = i + 1
+            end
+        else
+            i = i + 1
+        end
+    end
+    UpdateEdgeTextRoom()
+    -- Existing criticals keep their space. Departing normal hits yield to fresh numbers.
+    local criticalLevel = TEXT_LEVEL
+    for _, f in ipairs(activeFrames) do
+        if f.isCrit then
+            -- Active hits are in spawn order, even when their frames came from the pool.
+            if f.motion == ColumnMotion then
+                criticalLevel = criticalLevel + 1
+                if f.drawLevel ~= criticalLevel then
+                    f:SetFrameLevel(criticalLevel)
+                    f.drawLevel = criticalLevel
+                end
+            end
+            DrawHit(f, f.elapsed / f.duration)
+        end
+    end
+    for _, f in ipairs(activeFrames) do
+        if not f.isCrit and not f.retiring then DrawHit(f, f.elapsed / f.duration) end
+    end
+    for _, f in ipairs(activeFrames) do
+        if f.retiring then DrawHit(f, f.elapsed / f.duration) end
+    end
+    wipe(occupiedText)
+    if #activeFrames == 0 and #pending == 0 then self:SetScript("OnUpdate", nil) end
 end
 
 -- ============================================================================
@@ -460,8 +758,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                     local icon = GetSkillIcon(nil, true, false)
                     local r, g, b = GetDamageColor(school or 1, false, critical, isPetSource)
                     local text = FormatAmount(amount)
-                    if critical then text = text .. "!" end
-                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, false)
+                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, false, true)
                 end
                 return
             elseif eventType == "RANGE_DAMAGE" or eventType == "SPELL_DAMAGE" or eventType == "SPELL_PERIODIC_DAMAGE" or eventType == "DAMAGE_SHIELD" or eventType == "DAMAGE_SPLIT" then
@@ -470,8 +767,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                     local icon = GetSkillIcon(spellId, false, eventType == "RANGE_DAMAGE")
                     local r, g, b = GetDamageColor(spellSchool or school or 1, false, critical, isPetSource)
                     local text = FormatAmount(amount)
-                    if critical then text = text .. "!" end
-                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, false)
+                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, false, true)
                 end
                 return
             end
@@ -484,7 +780,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                 local label = ui.russian and MISS_TRANSLATIONS[missType] or missType
                 if label then
                     local icon = GetSkillIcon(nil, true, false)
-                    SpawnCombatText(label, icon, 0.85, 0.85, 0.85, false, destGUID, destName, false)
+                    SpawnCombatText(label, icon, 0.85, 0.85, 0.85, false, destGUID, destName, false, true)
                 end
                 return
             elseif eventType == "RANGE_MISSED" or eventType == "SPELL_MISSED" or eventType == "SPELL_PERIODIC_MISSED" then
@@ -492,7 +788,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                 local label = ui.russian and MISS_TRANSLATIONS[missType] or missType
                 if label then
                     local icon = GetSkillIcon(spellId, false, eventType == "RANGE_MISSED")
-                    SpawnCombatText(label, icon, 0.85, 0.85, 0.85, false, destGUID, destName, false)
+                    SpawnCombatText(label, icon, 0.85, 0.85, 0.85, false, destGUID, destName, false, true)
                 end
                 return
             end
@@ -506,8 +802,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                     local icon = GetSkillIcon(spellId, false, false)
                     local r, g, b = GetDamageColor(spellSchool, true, critical, false)
                     local text = "+" .. FormatAmount(amount)
-                    if critical then text = text .. "!" end
-                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, isPlayerDest)
+                    SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, isPlayerDest, isPlayerDest)
                 end
                 return
             end
@@ -533,7 +828,7 @@ function CombatText:COMBAT_LOG_EVENT_UNFILTERED(timestamp, eventType, sourceGUID
                 local icon = GetSkillIcon(spellId, false, false)
                 local r, g, b = GetDamageColor(spellSchool, true, critical, false)
                 local text = "+" .. FormatAmount(amount)
-                SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, true)
+                SpawnCombatText(text, icon, r, g, b, critical, destGUID, destName, true, true)
             end
         elseif not isPlayerSource and db.showIncomingDamage and (eventType == "SPELL_DAMAGE" or eventType == "SPELL_PERIODIC_DAMAGE" or eventType == "RANGE_DAMAGE" or eventType == "SWING_DAMAGE") then
             local spellId, amount, critical, spellSchool
@@ -554,28 +849,39 @@ end
 -- Демо-тест урона и исцеления
 -- ============================================================================
 local TEST_SPELLS = {
-    { id = 47540, amount = 8420,  school = 2,  crit = true,  heal = false }, -- Исповедь / Penance
-    { id = 48666, amount = 14850, school = 4,  crit = true,  heal = false }, -- Огненная глыба / Pyroblast
-    { id = 49998, amount = 6230,  school = 1,  crit = false, heal = false }, -- Удар смерти / Death Strike
-    { id = 48441, amount = 9540,  school = 8,  crit = true,  heal = true  }, -- Омоложение / Rejuvenation
-    { id = 42897, amount = 11920, school = 16, crit = true,  heal = false }, -- Ледяная стрела / Frostbolt
-    { id = 47809, amount = 7310,  school = 32, crit = false, heal = false }, -- Стрела Тьмы / Shadow Bolt
+    { id = 48158, amount = 2360, school = 32 }, -- Shadow Word: Death
+    { id = 48127, amount = 7840, school = 32, crit = true }, -- Mind Blast
+    { id = 48158, amount = 6120, school = 32, crit = true }, -- Shadow Word: Death
+    { id = 48125, amount = 2480, school = 32, crit = true, columnsOnly = true }, -- Shadow Word: Pain
+    { id = 48160, amount = 1920, school = 32, crit = true, columnsOnly = true }, -- Vampiric Touch
+    { id = 48300, amount = 1430, school = 32, crit = true, columnsOnly = true }, -- Devouring Plague
+    { id = 48125, amount = 1240, school = 32 }, -- Shadow Word: Pain
+    { id = 48160, amount = 960, school = 32 }, -- Vampiric Touch
+    { id = 48300, amount = 715, school = 32 }, -- Devouring Plague
+    { id = 47811, amount = 580, school = 4 }, -- Immolate
+    { id = 48156, amount = 1130, school = 32 }, -- Mind Flay
 }
 
 local function RunTestBurst()
     local targetGUID = UnitExists("target") and UnitGUID("target") or nil
     local targetName = UnitExists("target") and UnitName("target") or nil
-    for i, sample in ipairs(TEST_SPELLS) do
-        local _, _, icon = GetSpellInfo(sample.id)
-        local r, g, b = GetDamageColor(sample.school, sample.heal, sample.crit, false)
-        local txt = (sample.heal and "+" or "") .. FormatAmount(sample.amount) .. (sample.crit and "!" or "")
-        SpawnCombatText(txt, icon or "Interface\\Icons\\Spell_Fire_FlameBolt", r, g, b, sample.crit, targetGUID, targetName, false)
+    for _, sample in ipairs(TEST_SPELLS) do
+        if not sample.columnsOnly or db.damageAnimation == "columns" then
+            local _, _, icon = GetSpellInfo(sample.id)
+            local r, g, b = GetDamageColor(sample.school, false, sample.crit, false)
+            local txt = FormatAmount(sample.amount)
+            SpawnCombatText(txt, icon or "Interface\\Icons\\Spell_Fire_FlameBolt", r, g, b, sample.crit, targetGUID, targetName, false, true)
+        end
     end
-    -- Samples for the incoming zone: damage taken and mana restored.
+    -- Samples for the incoming zone, including the healing fountain.
     local r, g, b = Colour("colorMana")
     SpawnCombatText("-1520", "Interface\\Icons\\Spell_Fire_FlameBolt", 1.0, 0.25, 0.25, false, nil, nil, true)
     SpawnCombatText("+3200", select(3, GetSpellInfo(29166)) or "Interface\\Icons\\Spell_Nature_Lightning", r, g, b,
         false, nil, nil, true)
+    r, g, b = Colour("colorHeal")
+    local healIcon = GetSkillIcon(48071, false, false)
+    SpawnCombatText("+4800", healIcon, r, g, b, false, nil, nil, true, true)
+    SpawnCombatText("+2150", healIcon, r, g, b, false, nil, nil, true, true)
 end
 
 
@@ -605,7 +911,6 @@ local sliders = {
     {"critScale", "Размер критического удара", "Critical hit scale", 1.1, 2.2, 0.05},
     {"iconSize", "Размер иконки", "Icon size", 12, 42, 1},
     {"duration", "Длительность анимации", "Animation duration", 0.6, 2.5, 0.05},
-    {"floatHeight", "Высота анимации", "Animation height", 25, 140, 5},
     {"nameplateOffsetY", "Отступ над неймплейтом", "Nameplate offset", -50, 100, 1},
     {"fallbackOffsetX", "Смещение по X без неймплейта", "Screen offset X", -300, 300, 1},
     {"fallbackOffsetY", "Смещение по Y без неймплейта", "Screen offset Y", -200, 350, 1},
@@ -626,6 +931,7 @@ CombatText:SetScript("OnEvent", function(self, event, ...)
     for key, value in pairs(DEFAULTS) do
         if type(db[key]) ~= type(value) and not (key == "fontName" and type(db[key]) == "number") then db[key] = value end
     end
+    if not damageMotion[db.damageAnimation] then db.damageAnimation = DEFAULTS.damageAnimation end
     for _, option in ipairs(sliders) do
         local key, v = option[1], db[option[1]]
         db[key] = v == v and math.max(option[4], math.min(option[5], v)) or DEFAULTS[key]
@@ -639,8 +945,9 @@ CombatText:SetScript("OnEvent", function(self, event, ...)
     end
 
     ui.CombatText.active = true
-    SLASH_FOREVERUICOMBAT1 = "/nd"
-    SLASH_FOREVERUICOMBAT2 = "/nicedamage"
+    SLASH_FOREVERUICOMBAT1 = "/fuict"
+    SLASH_FOREVERUICOMBAT2 = "/nd"
+    SLASH_FOREVERUICOMBAT3 = "/nicedamage"
     SlashCmdList.FOREVERUICOMBAT = function(input)
         if (input or ""):match("^%s*test%s*$") then RunTestBurst(); return end
         ui.OpenOptions("combattext")
@@ -649,6 +956,7 @@ end)
 
 ui.CombatText = {
     defaults = DEFAULTS, switches = switches, sliders = sliders, schools = SCHOOL_COLORS,
+    damageAnimations = DAMAGE_ANIMATIONS,
     Apply = function() if db then ApplySystemDamageFont(); PlaceZones() end end,
     Test = function() if db then RunTestBurst() end end,
 }

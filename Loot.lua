@@ -844,6 +844,11 @@ LootFrame:HookScript("OnUpdate", function(frame, elapsed)
     end
 end)
 LootFrame:HookScript("OnHide", function()
+    -- The editor's sample window has no loot animation to finish.
+    if LootFrame.foreverClosingPreview then
+        restoreOpenAlpha()
+        return
+    end
     closedAt = GetTime()
     backgroundAlpha = LootFrame:GetAlpha()
     restoreOpenAlpha()

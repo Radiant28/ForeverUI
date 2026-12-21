@@ -18,7 +18,7 @@ end
 ui.RegisterOptions("cursor", {
     title = L("Курсор", "Cursor"),
     description = L("Обводка и след курсора (CursorUZ). Команда: /cursoruz.", "Cursor outline and trail (CursorUZ). Command: /cursoruz."),
-    icon = "Interface\\Icons\\Spell_Arcane_Blink",
+    icon = "Interface\\Icons\\INV_Gauntlets_04",
     group = "combat", order = 40,
     db = function() return Cursor.settings end,
     enable = "cursorEnabled",

@@ -11,7 +11,7 @@ ui.RegisterOptions("general", {
     title = L("Общие", "General"),
     description = L("Окно настроек и обслуживание аддона. Команда: /fui [раздел].",
         "The settings window and maintenance. Command: /fui [section]."),
-    icon = "Interface\\Icons\\INV_Misc_Gear_01",
+    icon = "Interface\\Icons\\Trade_Engineering",
     group = "general", order = 1,
     sections = {
         { title = L("Установка", "Setup"), options = {

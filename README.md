@@ -122,7 +122,6 @@
    - **Встроенные библиотеки (`Libs/`):** каждая библиотека распространяется под собственной лицензией (файлы `LICENSE.txt` приложены в соответствующих папках):
      - `LibStub` — **Public Domain**
      - `CallbackHandler-1.0` — **MIT License**
-     - `LibSharedMedia-3.0` (Elkano) — **LGPL v2.1**
      - `LibTalentQuery-1.0` (Rich Martel) — **LGPL v2.1**
      - `LibGroupTalents-1.0` (Zek) — **GPL v3**
    - **Сторонняя графика и ассеты:** ресурсы **DragonUI** (MIT), **pretty_actionbar**, **CursorUZ**, **MidUI**, **Cell / MattUI / MiirGui**, **SharedMedia** и др. сохраняют права и лицензии своих авторов. Подробности — в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) и [Art/CREDITS.md](Art/CREDITS.md).
@@ -146,7 +145,6 @@
    - **Embedded Libraries (`Libs/`):** each bundled library retains its original copyright and license (with `LICENSE.txt` included in each library folder):
      - `LibStub` — **Public Domain**
      - `CallbackHandler-1.0` — **MIT License**
-     - `LibSharedMedia-3.0` (Elkano) — **LGPL v2.1**
      - `LibTalentQuery-1.0` (Rich Martel) — **LGPL v2.1**
      - `LibGroupTalents-1.0` (Zek) — **GPL v3**
    - **Third-Party Artwork:** assets from **DragonUI** (MIT), **pretty_actionbar**, **CursorUZ**, **MidUI**, **Cell / MattUI / MiirGui**, **SharedMedia**, etc. remain under their respective authors' rights and licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [Art/CREDITS.md](Art/CREDITS.md) for full details.

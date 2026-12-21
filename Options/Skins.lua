@@ -47,7 +47,7 @@ ui.RegisterOptions("skins", {
     title = L("Скины", "Skins"),
     description = L("Окна клиента в стиле WoW Forever: отметьте окна, к которым применяется скин.",
         "The client's windows in WoW Forever style: tick the windows the skin applies to."),
-    icon = "Interface/Icons/INV_Misc_Book_09",
+    icon = "Interface\\Icons\\INV_Shield_06",
     group = "items", order = 35,
     apply = applyWindows,
     sections = {

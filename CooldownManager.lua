@@ -437,12 +437,11 @@ local UNCATEGORISED_RANK = 2.5
 -- Display modes: which starting groups a mode shows ("custom" = the user's own groups) and which
 -- cooldown categories it hides. A group may override its own visibility per mode (group.modes).
 local ALL_GROUPS = { essential = true, utility = true, buffs = true, bars = true, missing = true, custom = true }
-CDM.modes = {
-    { "full", L("Полный", "Full") }, { "combat", L("Только бой", "Combat") }, { "raid", L("Рейд", "Raid") },
-    { "dungeon", L("Подземелье", "Dungeon") }, { "pvp", "PvP" }, { "minimal", L("Минимум", "Minimal") },
+CDM.modeNames = {
+    auto = L("Авто", "Auto"),
+    full = L("Полный", "Full"), combat = L("Только бой", "Combat"), raid = L("Рейд", "Raid"),
+    dungeon = L("Подземелье", "Dungeon"), pvp = "PvP", minimal = L("Минимум", "Minimal"),
 }
-CDM.modeNames = { auto = L("Авто", "Auto") }
-for _, entry in ipairs(CDM.modes) do CDM.modeNames[entry[1]] = entry[2] end
 local MODE_RULES = {
     full = { groups = ALL_GROUPS },
     combat = { groups = { essential = true, utility = true, buffs = true, bars = true, custom = true }, combatOnly = true },
@@ -618,11 +617,10 @@ Suite.RegisterProfilePart("cdm", function(db)
     end
     -- Auto-adaptation, role, display mode and per-spec positions.
     if db.autoAdapt == nil then db.autoAdapt = true end
-    if db.modeButton == nil then db.modeButton = true end
+    db.mode, db.modeButton = nil, nil
     if type(db.soundReady) ~= "string" then db.soundReady = "" end
     if db.soundCombatOnly == nil then db.soundCombatOnly = false end
     if not CDM.roleNames[db.role or ""] then db.role = "auto" end
-    if not CDM.modeNames[db.mode or ""] then db.mode = "auto" end
     if type(db.autoModes) ~= "table" then db.autoModes = {} end
     for zone, mode in pairs(AUTO_MODES) do
         if not MODE_RULES[db.autoModes[zone] or ""] then db.autoModes[zone] = mode end
@@ -1362,14 +1360,11 @@ end
 CDM.KeybindFor = lookupKeybind
 function CDM.InvalidateKeybinds() keybindDirty = true end
 
--- Display mode: the user's choice, or the mode bound to the kind of zone ("auto").
+-- Display mode follows the current zone.
 local currentMode
 function CDM.ActiveMode()
     local db = live()
-    local mode = db.mode
-    if mode == "auto" or not MODE_RULES[mode or ""] then
-        mode = db.autoModes[Suite.ZoneType()] or "full"
-    end
+    local mode = db.autoModes[Suite.ZoneType()]
     return MODE_RULES[mode] and mode or "full"
 end
 local function modeNow()
@@ -1576,6 +1571,12 @@ local function evaluate(group, entry, r, now)
     elseif kind == "buff" or kind == "debuff" then
         local unit = entry.unit or (kind == "debuff" and "target" or "player")
         local strictMissing = kind == "debuff" and entry.showMissing
+        -- A missing-debuff reminder only applies to a live attackable target or focus.
+        -- Reject invalid units before consulting cached auras or creating a fixed slot.
+        if strictMissing and unit ~= "player" and (not UnitExists(unit) or not UnitCanAttack("player", unit)
+            or (UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit))) then
+            return r
+        end
         if strictMissing and group.kind == "icons" then
             local spId = tonumber(list[1])
             if entry.hideUnknown ~= false and not PASSIVE_DEBUFF_DOTS[spId or 0] then
@@ -1584,14 +1585,8 @@ local function evaluate(group, entry, r, now)
                     return r
                 end
             end
-            if unit ~= "player" and (not UnitExists(unit) or not UnitCanAttack("player", unit)
-                or (UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit))) then
-                local name, icon = Suite.SpellInfo(list[1])
-                r.name, r.icon, r.show, r.ready = name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", true, true
-                return r
-            end
         end
-        if unit ~= "player" and not UnitExists(unit) then
+        if not strictMissing and unit ~= "player" and not UnitExists(unit) then
             if group.layout == "fixed" and group.kind == "icons" then
                 local name, icon = Suite.SpellInfo(list[1])
                 r.name, r.icon, r.show, r.inactive = name, icon, true, true
@@ -1621,8 +1616,7 @@ local function evaluate(group, entry, r, now)
                     end
                 end
             end
-        elseif strictMissing and UnitCanAttack("player", unit)
-            and not (UnitIsDeadOrGhost and UnitIsDeadOrGhost(unit)) then
+        elseif strictMissing and unit ~= "player" then
             local name, icon = Suite.SpellInfo(list[1])
             r.show, r.name, r.icon = true, name, icon or "Interface\\Icons\\INV_Misc_QuestionMark"
             r.warn, r.urgent, r.trigger = true, true, "missingDebuff"
@@ -2786,73 +2780,7 @@ function CDM.SetEdit(on)
 end
 
 ---------------------------------------------------------------------------------------------------
--- Display mode switcher: a small button (left click: next mode, right click: automatic).
----------------------------------------------------------------------------------------------------
-local modeButton
-
-local function refreshModeButton()
-    local db = data()
-    local enabled = ui.IsModuleEnabled and ui.IsModuleEnabled("cooldowns")
-    if not (enabled and (db.modeButton or testing)) then
-        if modeButton then modeButton:Hide() end
-        return
-    end
-    if not modeButton then
-        modeButton = CreateFrame("Button", "ForeverStockUICDMMode", UIParent)
-        modeButton:SetWidth(96)
-        modeButton:SetHeight(16)
-        modeButton:SetPoint("BOTTOM", UIParent, "CENTER", 0, -104)
-        modeButton:SetBackdrop({ bgFile = Suite.art.white, edgeFile = Suite.art.white, edgeSize = 1 })
-        modeButton:SetBackdropColor(0, 0, 0, 0.55)
-        modeButton:SetBackdropBorderColor(0, 0, 0, 0.9)
-        modeButton.text = modeButton:CreateFontString(nil, "OVERLAY")
-        modeButton.text:SetFont(Suite.art.font, 10, "OUTLINE")
-        modeButton.text:SetPoint("CENTER", 0, 0)
-        modeButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        modeButton:SetAlpha(0.55)
-        modeButton:SetScript("OnClick", function(_, mouse)
-            if testing then
-                CDM.SetTest(false)
-            elseif mouse == "RightButton" then
-                CDM.SetMode("auto")
-            else
-                CDM.NextMode()
-            end
-        end)
-        modeButton:SetScript("OnEnter", function(self)
-            self:SetAlpha(1)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
-            GameTooltip:AddLine("Cooldown Manager")
-            if testing then
-                GameTooltip:AddLine(L("Идёт тест: группы можно перетаскивать мышью. Клик — закончить.",
-                    "Test is running: drag the groups with the mouse. Click to finish."), 1, 1, 1, true)
-            else
-                GameTooltip:AddLine(L("Режим показа панелей. ЛКМ — следующий режим, ПКМ — авто по типу зоны.",
-                    "Display mode of the panels. Left click: next mode, right click: automatic by zone."), 1, 1, 1, true)
-            end
-            GameTooltip:Show()
-        end)
-        modeButton:SetScript("OnLeave", function(self)
-            self:SetAlpha(0.55)
-            GameTooltip:Hide()
-        end)
-        if ui.RegisterEditFrame then
-            ui.RegisterEditFrame(modeButton, L("Cooldown Manager: режим", "Cooldown Manager: mode"), "cooldowns")
-        end
-    end
-    if testing then
-        modeButton.text:SetText(L("ТЕСТ — закончить", "TEST - finish"))
-        modeButton.text:SetTextColor(1, 0.82, 0.2)
-    else
-        local name = CDM.modeNames[modeNow()] or modeNow()
-        modeButton.text:SetText(db.mode == "auto" and (CDM.modeNames.auto .. ": " .. name) or name)
-        modeButton.text:SetTextColor(0.9, 0.86, 0.75)
-    end
-    modeButton:Show()
-end
-
--- Re-reads the mode (zone or setting changed). Tracker frames are not protected, so the switch is
--- safe in combat too and needs no queue.
+-- Updates group visibility on a zone or profile change.
 function CDM.UpdateMode()
     local mode = CDM.ActiveMode()
     if mode ~= currentMode then
@@ -2860,24 +2788,6 @@ function CDM.UpdateMode()
         dirty = true
         ui.Fire("CooldownManagerMode", mode)
     end
-    refreshModeButton()
-end
-
-function CDM.SetMode(mode)
-    if mode ~= "auto" and not MODE_RULES[mode or ""] then return false end
-    data().mode = mode
-    CDM.UpdateMode()
-    return true
-end
-
-function CDM.NextMode()
-    local current = data().mode
-    local list = { "auto" }
-    for _, entry in ipairs(CDM.modes) do list[#list + 1] = entry[1] end
-    for index, mode in ipairs(list) do
-        if mode == current then return CDM.SetMode(list[index % #list + 1]) end
-    end
-    return CDM.SetMode("auto")
 end
 
 ---------------------------------------------------------------------------------------------------
@@ -2887,13 +2797,12 @@ function CDM.SetTest(on)
     on = on and true or false
     if on == testing then return end
     testing, testStart = on, GetTime()
-    refreshModeButton()
     ui.Fire("CooldownManagerTest", on)
     CDM.Rebuild()
 end
 function CDM.IsTesting() return testing end
 
--- Settings of the module itself changed (auto-adaptation, role, mode, mode button).
+-- Settings of the module itself changed.
 function CDM.SettingsChanged()
     currentRole = resolveRole()
     CDM.UpdateMode()
@@ -3142,19 +3051,14 @@ end
 SLASH_FOREVERUICDM1 = "/fcdm"
 -- /fcdm            options
 -- /fcdm test       test mode on / off
--- /fcdm mode X     auto, full, combat, raid, dungeon, pvp, minimal (no X: next mode)
+-- /fcdm mode       report the automatic mode for the current zone
 SlashCmdList.FOREVERUICDM = function(text)
-    local command, argument = (text or ""):lower():match("^%s*(%S*)%s*(%S*)")
+    local command = (text or ""):lower():match("^%s*(%S*)")
     if command == "test" then
         CDM.SetTest(not testing)
     elseif command == "mode" then
-        if argument == "" then
-            CDM.NextMode()
-        elseif not CDM.SetMode(argument) then
-            ui.Print("Cooldown Manager: auto, full, combat, raid, dungeon, pvp, minimal")
-            return
-        end
-        ui.Print("Cooldown Manager: " .. data().mode .. " -> " .. modeNow())
+        local mode = CDM.ActiveMode()
+        ui.Print("Cooldown Manager: " .. CDM.modeNames.auto .. " > " .. CDM.modeNames[mode])
     else
         ui.OpenOptions("cooldowns")
     end

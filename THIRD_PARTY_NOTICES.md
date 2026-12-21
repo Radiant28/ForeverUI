@@ -17,7 +17,6 @@ The MIT License does **not** override or replace the copyright and license terms
 |---|---|---|---|---|
 | **LibStub** (r2) | `Libs/LibStub/LibStub.lua` | Kaelten, Cladhaire, ckknight, Mikk, Ammo, Nevcairiel, joshborke | Public Domain | [Libs/LibStub/LICENSE.txt](Libs/LibStub/LICENSE.txt) |
 | **CallbackHandler-1.0** (r3) | `Libs/CallbackHandler-1.0/CallbackHandler-1.0.lua` | Ace3 Development Team / Nevcairiel | MIT License | [Libs/CallbackHandler-1.0/LICENSE.txt](Libs/CallbackHandler-1.0/LICENSE.txt) |
-| **LibSharedMedia-3.0** (r62 / 3.3.5) | `Libs/LibSharedMedia-3.0/LibSharedMedia-3.0.lua` | Elkano (inspired by SurfaceLib by Haste/Otravi) | LGPL v2.1 | [Libs/LibSharedMedia-3.0/LICENSE.txt](Libs/LibSharedMedia-3.0/LICENSE.txt) |
 | **LibTalentQuery-1.0** (r84) | `Libs/LibGroupTalents-1.0/LibTalentQuery-1.0.lua` | Rich Martel | LGPL v2.1 | [Libs/LibGroupTalents-1.0/LICENSE.txt](Libs/LibGroupTalents-1.0/LICENSE.txt) |
 | **LibGroupTalents-1.0** (r56) | `Libs/LibGroupTalents-1.0/LibGroupTalents-1.0.lua` | Zek | GPL v3 | [Libs/LibGroupTalents-1.0/LICENSE.txt](Libs/LibGroupTalents-1.0/LICENSE.txt) |
 

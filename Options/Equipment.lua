@@ -38,7 +38,7 @@ ui.RegisterOptions("labels", {
     title = L("Подписи предметов", "Item labels"),
     description = L("Уровень предмета и прочность в окне персонажа и в сумках.",
         "Item level and durability on the character sheet and in bags."),
-    icon = "Interface\\Icons\\INV_Misc_Note_01",
+    icon = "Interface\\Icons\\INV_Chest_Plate04",
     group = "items", order = 20,
     sections = {
         { title = L("Окно персонажа", "Character sheet"), options = {
